@@ -10,7 +10,7 @@
 
 ### v3.1 (2026-11-07)
 
-Corrections from an end-to-end gap review. This version fixes contradictions and fills in engineering defaults. It does **not** take any captain decision: each open one is marked inline as **OPEN Cn** with its options and a recommendation.
+Corrections from an end-to-end gap review. This version fixes contradictions and fills in engineering defaults. It takes **none of the twelve captain decisions (C1–C12)**: each is marked inline as **OPEN Cn** with its options and a recommendation. It does adopt engineering defaults, including the player-visible ones listed at the end of this entry.
 
 - **Lifecycle (§1.1, §1.3, §12):** "current puzzle" is now separate from `ACTIVE`, so an early-completed puzzle no longer breaks "exactly one ACTIVE". Added `DRAFT`, `READY` and `WITHDRAWN`; dropped `ARCHIVED` (the archive is every past puzzle). Completion happens inside the move transaction. The midnight cutoff is a conditional database update.
 - **IDs, units and coordinates (§6.4, §7.2):** UUID puzzle IDs; integer group IDs scoped to a puzzle; world units are pixels of the solved image; a rule for which group ID survives a merge.
@@ -20,9 +20,20 @@ Corrections from an end-to-end gap review. This version fixes contradictions and
 - **Identity (§2.1, §4, §5):** identities created at first interaction; session lifetime; rename rules; avatars that don't depend on emoji; bot-check API; sanctions; a new retention and deletion section (§5.8).
 - **Data model (§12):** the current-state tables are the recovery truth. `puzzle_events` doubles as the outbox and the idempotency record, so `move_commands` and `outbox_events` are removed and `puzzle_snapshots` is deferred. Added the missing columns and tables.
 - **Activity (§8):** one list of domain event kinds, one list of public kinds with a mapping between them, and projection names that match §12.
-- **Scale (§10):** accepted moves are bounded by puzzle size, so spatial partitioning of moves is dropped. Redis arrives only with a second server node.
+- **Scale (§10):** one serialized coordinator stays the plan, checked by a reveal-burst load test instead of spatial partitioning of moves. Redis arrives only with a second server node.
 - **Operations (§11, §15, §19):** deploy rules, backups, admin sign-in with roles and an audit log, a pause-moves switch, failure modes, reserve puzzles, reveal secrecy, and the missing metrics.
 - **Roadmap (§5, §21, §22):** §5's "Phase 2" is renamed "post-launch hardening". A minimal session and names now come before two-browser play. Added Epic I (platform and delivery) and Epic J (policy and operations).
+
+**Player-visible defaults adopted in v3.1 (the captain may revise):**
+1. One name reroll, only before the identity's first public action; no later rerolls (§4).
+2. Finishing early is never shown publicly; only using all five moves appears in activity (§6.1, §8.2).
+3. A drop that would join a group someone else is holding is rejected with `TARGET_BUSY`, never turned into a plain reposition (§16 Scenario C).
+4. Chat clears at rollover and is not archived (§3.3, §9).
+5. Chat is plain text with no links (§9).
+6. The archive launches without time-lapse replays; they come in Phase 8 (§3.3, §21).
+7. WCAG 2.2 AA outside the canvas, and a read-only board for browsers without WebGL (§7.5).
+8. No third-party analytics (§21 Phase 8).
+9. A piece or group can be held for at most 30 seconds (§7.3).
 
 **OPEN Cn** marks a decision only the captain can make. The block lists the options and a recommendation; nothing in this version decides it.
 
@@ -66,7 +77,7 @@ World Jigsaw is a browser-based, collaborative daily jigsaw puzzle. At a server-
 
 - Example `puzzle_day`: `2026-11-07` (UTC date).
 - `starts_at = 2026-11-07T00:00:00Z` and `ends_at = 2026-11-08T00:00:00Z`.
-- At any instant there is exactly one **current** puzzle (the one whose `[starts_at, ends_at)` contains now) and at most one `ACTIVE` puzzle. The current puzzle is `ACTIVE` until it is solved, then `COMPLETED` until `ends_at`. Each puzzle has a globally unique `puzzle_id` (a UUID) independent of its day.
+- At any instant there is exactly one **current** puzzle (the `SCHEDULED`, `ACTIVE` or `COMPLETED` puzzle whose `[starts_at, ends_at)` contains now; a `WITHDRAWN` puzzle is never current) and at most one `ACTIVE` puzzle. The current puzzle is `ACTIVE` until it is solved, then `COMPLETED` until `ends_at`. Each puzzle has a globally unique `puzzle_id` (a UUID) independent of its day.
 - Everyone sees the same server-supplied `ends_at`. The browser updates a smooth local countdown using an estimated server offset; the server never pushes every tick.
 - At the boundary, an unsolved `ACTIVE` puzzle transitions to `EXPIRED` (a solved one is already `COMPLETED`), and the next `SCHEDULED` puzzle transitions to `ACTIVE` in an idempotent, serialized rollover operation.
 - If a rollover scheduler is late or fails, *any* read or command path should detect the expired active puzzle and fail closed for old moves; a leader/scheduler reconciles missing activation. Never accept an old puzzle move after `ends_at`.
@@ -119,10 +130,12 @@ EXPIRED
 Any state -- content withdrawn --> WITHDRAWN
 ```
 
-A reserve puzzle waits in `READY` with no day. When swapped in, it is assigned the current day and passes through `SCHEDULED` to `ACTIVE` in one transaction.
+A reserve puzzle waits in `READY` with no day. It is used in two ways:
+- If no puzzle is `SCHEDULED` for tomorrow by 23:00 UTC, a reserve is assigned tomorrow and becomes `SCHEDULED` (§14).
+- If the current puzzle is withdrawn, a reserve is assigned the current day and passes through `SCHEDULED` to `ACTIVE` in the same transaction that withdraws the old one.
 
-- `ARCHIVED` is no longer a state: the archive is every puzzle whose day has ended, whether `COMPLETED` or `EXPIRED`.
-- Invariants: exactly one current puzzle; at most one `ACTIVE` puzzle; commands commit only while the puzzle is `ACTIVE`.
+- `ARCHIVED` is no longer a state: the archive is every puzzle whose day has ended, whether `COMPLETED` or `EXPIRED`. `WITHDRAWN` puzzles are never in the archive.
+- Invariants: exactly one current puzzle; at most one `ACTIVE` puzzle, enforced by a partial unique index (§12); commands commit only while the puzzle is `ACTIVE`.
 - Completion happens inside the move transaction that anchors the last piece.
 - `WITHDRAWN` covers a rights complaint or an offensive detail found after scheduling. If the withdrawn puzzle is current, a reserve `READY` puzzle takes over (§15; the policy is OPEN C8).
 - A puzzle day may have one withdrawn puzzle plus its replacement, so uniqueness is a partial unique index on `puzzle_day` that ignores `WITHDRAWN` and `DRAFT` rows (§12).
@@ -137,6 +150,9 @@ Rollover and completion must be idempotent. Never let the same puzzle be complet
 
 1. Visitor loads home page. No account wall, no personal-data form.
 2. HTTPS cookie is checked. If it is absent, the visitor watches through an anonymous spectator connection. The server creates the anonymous identity and session at the first interaction (Join, first grab, or chat), so crawlers, link-preview bots and drive-by tabs don't each burn a permanent name.
+   - A spectator socket may only send read-only and presence messages (§5.2).
+   - On that first interaction the browser calls `POST /api/v1/identity/session`, which sets the cookie. It then reopens the WebSocket so the new handshake carries the cookie (never a token in the URL, §13.2), and only then sends `group.grab` or `chat.send`.
+   - The local drag preview runs meanwhile (§7.3). If the grab is denied, or a bot check is needed first (§5.5), the piece springs back.
 3. Server assigns a unique display name like **CuriousLychee317** and an avatar/color. Optionally establish a browser cryptographic key during post-launch hardening (§5.3).
 4. Visitor sees today's place, global countdown, live worldwide occupancy and progress.
 5. Large **Join today's puzzle** button opens the same global board; the viewer is a spectator by default until they grab a movable piece.
@@ -250,10 +266,10 @@ Key: activity ticker is **below the board** as requested; it expands into the re
 `avatar` is an icon key, not an emoji. Unicode has only about twenty fruit emoji, so most of a 100-fruit list has no emoji; avatars are drawn fruit icons, or a cursor color plus the name's initial when no icon exists.
 
 - `identityId`: server-generated UUID v4 or similar random 128-bit opaque identifier; only for internal association. Not shown to users. Never use username as authorization key.
-- `displayName`: unique public alias. `UNIQUE(display_name)` in PostgreSQL. All usernames are generated and allocated by server transaction; retry collisions, or allocate from an indexed pool. A name that has appeared in any public record (activity, chat, archive) is never reissued, even after its identity is deleted.
+- `displayName`: unique public alias. Every name ever assigned, current or retired, has a row in `name_history` (§12). Its primary key on `display_name` is the one reservation that both the allocator and the reroll insert into. All usernames are generated and allocated by server transaction; retry collisions, or allocate from an indexed pool. A name that has appeared in any public record (activity, chat, archive) is never reissued, even after its identity is deleted (§5.8).
 - E.g., 150 adjectives × 100 fruits × 1,000 suffixes = 15 million possible names. Expansion requires more word combinations, not a fourth digit. Track the share of the namespace used as a metric (§19).
 - Names are capped at 20 characters so the ticker and cursor labels stay readable. Curated lists carry an adjective×fruit pair blocklist (fruit words invite innuendo, e.g. "Juicy"/"Moist" with "Peach"/"Melon"/"Banana") and a suffix blocklist (e.g. 069, 420, 666). The lists are approved by the captain (OPEN C9).
-- Name is stable across days as long as the anonymous identity persists. One reroll is permitted, and only before the identity's first public action (an accepted move or a chat message), so nobody can post abuse and then reroll away from reports. It is implemented as an atomic unique-name replacement recorded in `name_history` (§12). There are no later rerolls; the retired name is never reissued. Public event attribution keeps the name used at event time.
+- Name is stable across days as long as the anonymous identity persists. One reroll is permitted, and only before the identity's first public action (an accepted move or a chat message), so nobody can post abuse and then reroll away from reports. It is implemented in one transaction: insert the new name into `name_history`, mark the old row retired, and update the identity's current name. There are no later rerolls. The retired name keeps its `name_history` row, so it stays reserved like the current one. Public event attribution keeps the name used at event time.
 - Public chat, cursors and activity show the `displayName`; never expose IP, user-agent, cookie, real location or internal identifiers.
 - Multiple tabs using the same identity share the same move allowance even if they display duplicate avatars; participant count de-duplicates identity IDs.
 
@@ -264,15 +280,16 @@ begin transaction
   identity_id = cryptographicallyRandomUUID()
   repeat:
      proposed = random(adjectives) + random(fruits) + pad3(randomInt(0,999))
-     INSERT anonymous_identities(identity_id,display_name,...)
+     INSERT name_history(display_name,identity_id,assigned_at)
      ON CONFLICT (display_name) DO NOTHING
   until inserted
+  INSERT anonymous_identities(identity_id,display_name = proposed,...)
 commit
 ```
 
 Use bounded retries (e.g. 10) and a safe fallback allocation strategy, such as picking from a pre-generated pool of free names. Never spin infinitely when a small namespace fills.
 
-Identities that never made an accepted move or sent a chat message are deleted after a period of inactivity (30 days recommended, OPEN C7); their names were never public, so they return to the pool.
+Identities that never made an accepted move or sent a chat message are deleted after a period of inactivity (30 days recommended, OPEN C7), together with their `name_history` rows. None of their names was ever public, so they return to the pool. This is the only way a name is released.
 
 ---
 
@@ -290,6 +307,7 @@ Optimize for deterring casual abuse, protecting the shared puzzle from bots, and
 - Keep identity and quota in PostgreSQL; session token only authenticates an existing server-side identity. Store session token *hash* rather than raw token server-side, with session rotation/revocation support.
 - Cookies identify browser sessions, not real-world people. A second cookie should not create a separate quota; multiple sessions for same identity map to one identity.
 - Session is validated on HTTP and WSS handshakes; check message-level authorization thereafter.
+- A socket opened without a session is a spectator socket. It may send only `session.hello`, `puzzle.subscribe`, `viewport.update`, `presence.heartbeat` and `time.ping`; anything else is refused with `NOT_AUTHENTICATED`. A socket never gains an identity mid-connection: the browser reconnects after creating the session (§2.1).
 - If storage is deleted, the server can't automatically trust a new user is the same person.
 - Lifetime defaults:
   - Cookie `Max-Age` of 400 days, re-set on every visit so active players never lose their name. Chrome caps cookie lifetimes at 400 days anyway.
@@ -381,7 +399,7 @@ The solution can't be kept secret: everyone sees the full reference photo and ea
 
 ### 5.8 Retention and deletion
 
-Every store of personal or pseudonymous data has a retention period, enforced by scheduled cleanup jobs and date-partitioned tables. Raw IP addresses never enter the database. A **Delete my data** action (`DELETE /api/v1/identity/me`) removes the identity, its sessions, browser keys and chat messages. Its accepted moves stay, with the identity ID replaced by a placeholder; the public name remains in the archive.
+Every store of personal or pseudonymous data has a retention period, enforced by scheduled cleanup jobs and date-partitioned tables. Raw IP addresses never enter the database. A **Delete my data** action (`DELETE /api/v1/identity/me`) removes the identity's sessions, browser keys and chat messages, and clears its profile fields. The identity row stays only as a tombstone with `status = DELETED`, and its `name_history` rows stay, so its names are never reissued (§4). Its accepted moves stay, with the identity ID replaced by a placeholder; the public name remains in the archive.
 
 > **OPEN C7 — captain decision: legal and privacy setup.**
 > - **Needed:** who the operator is in the terms and privacy policy (person or company, which country); minimum age; the retention periods to publish; who drafts the terms and privacy policy, and whether to pay for a legal review before launch.
@@ -443,11 +461,11 @@ After the fifth move: immediately disable group grabs and display a small celebr
 At `group.drop`:
 
 1. Resolve authenticated `identity_id` and the server-current `puzzle_id`.
-2. Check if this identity already committed this `command_id`. The lookup is keyed by `(identity_id, command_id)`; if found, return the original result. A command ID already used by a different identity is rejected `MALFORMED`.
+2. Check if this identity already committed this `command_id`. The lookup is keyed by `(identity_id, command_id)`; if found, return the original result.
 3. In the coordinator's in-memory state, verify the group lease, expected revisions and puzzle status/deadline.
 4. Compute canonical new transforms, joins and anchor status server-side, from in-memory state and outside any database lock.
 5. Begin PostgreSQL transaction. Fence on the puzzle row with the conditional update from §1.1 (`status = 'ACTIVE'`, matching `owner_epoch`, `clock_timestamp() < ends_at`); zero rows updated means reject. Insert-or-lock the contribution row (`INSERT ... ON CONFLICT DO NOTHING`, then `SELECT ... FOR UPDATE`) and verify `moves_used` is below the puzzle's `move_quota` and the contribution is not finished.
-6. Atomically update groups, membership, puzzle version and counters, insert the `puzzle_events` row (it is both the move history and the outbox, §10.5), set `moves_used += 1`, and mark the puzzle `COMPLETED` if this move anchored the last piece.
+6. Atomically update groups, membership, the puzzle's `state_version` and `anchored_count`, insert the `puzzle_events` row (it is both the move history and the outbox, §10.5), set `moves_used += 1`, and mark the puzzle `COMPLETED` if this move anchored the last piece.
 7. Commit, acknowledge, then asynchronously broadcast. If publishing fails, consumers catch up from `puzzle_events` by version without applying anything twice.
 8. If client-reported result differs from authority, send correction/rollback.
 
@@ -485,9 +503,11 @@ Success ack:
   "commandId": "94f3b0f7-2fb5-4a86-852f-bacb260099b3",
   "puzzleVersion": 18422,
   "remainingMoves": 2,
-  "event": { "kind": "GROUPS_JOINED", "piecesJoined": 3 }
+  "event": { "kind": "GROUPS_JOINED", "piecesJoined": 3, "anchored": true }
 }
 ```
+
+`event` carries the stored event's kind and flags (§8.2).
 
 Failure ack (`move.rejected`) has a stable machine-readable code from the single error-code list in §13.3, such as `GROUP_BUSY`, `TARGET_BUSY`, `STALE_REVISION`, `LEASE_EXPIRED`, `OUT_OF_BOUNDS`, `DAILY_LIMIT`, `DAY_ENDED`, `NO_EFFECT`, or `RISK_CHECK_REQUIRED`; no quota charged.
 
@@ -560,17 +580,19 @@ pointerdown -> try_grab -> lease granted -> live drag preview
 
 ### 7.4 Snapping and progress
 
-A snap succeeds only when correctly neighboring pieces/groups are within configured relative-translation/rotation thresholds. The starting threshold is 20% of a piece's edge length, tunable at runtime (§11). Solve using canonical transforms, not visual approximations supplied by client. A single drop may produce multiple joins (one quota move); each merge persists all membership changes atomically.
+A snap succeeds only when correctly neighboring pieces/groups are within configured relative-translation/rotation thresholds. The threshold is the puzzle's `snap_threshold` column (§12), the one value both the coordinator and the browser's predictive snap use. It is sent in the snapshot, and an operator change during the day is applied by the coordinator and re-sent in `puzzle.patch`. New puzzles copy the default, 20% of a piece's edge length, from `runtime_settings` (§11). Solve using canonical transforms, not visual approximations supplied by client. A single drop may produce multiple joins (one quota move); each merge persists all membership changes atomically.
 
 Anchoring uses the same threshold against the frame: a group anchors when its transform is within it of `(0,0)`. Under the recommended OPEN C3(a) rule that is the only condition. Under the alternative, the group must also touch the frame border or an already-anchored group. Anchored groups need not touch each other. Each anchored island stays its own group, so every group remains a connected component (§12 invariant 2), and islands merge when an anchored piece connects them. The puzzle is complete when one anchored group contains every piece.
 
 Track distinct metrics:
-- `anchored_piece_count` = pieces fixed in correct final image frame / total pieces (primary progress bar).
+- `anchored_pieces` = pieces fixed in correct final image frame / total pieces (primary progress bar).
 - `largest_group_size` = size of biggest assembly (secondary fun metric).
-- `connected_piece_count` = pieces belonging to a group of size >= 2 (do not misleadingly call this anchored progress).
-- `successful_connections` = number of pair/group merges, deduplicated.
-- `total_valid_moves` = accepted drops.
-- `unique_contributors` = distinct recognized identity IDs with accepted moves.
+- `connected_pieces` = pieces belonging to a group of size >= 2 (do not misleadingly call this anchored progress).
+- `merged_groups` = number of successful pair/group merges, deduplicated.
+- `accepted_moves` = accepted drops.
+- `contributors` = distinct recognized identity IDs with accepted moves.
+
+The activity projector keeps these in `daily_stats` (§8.5), the only source for dashboard totals. The puzzle row keeps only `anchored_count`, because the move transaction needs it to detect completion; the dashboard never reads it.
 
 ### 7.5 Controls and polish
 
@@ -626,34 +648,38 @@ Accessibility target: WCAG 2.2 AA for everything outside the canvas (lobby, chat
 ### 8.2 Canonical event → projection
 
 ```text
-Committed MoveEvent (PostgreSQL + outbox)
+Committed puzzle_events row (PostgreSQL; also the outbox, §10.5)
         |
         v
 Activity Projector
-  - classify event
-  - deduplicate by event ID
-  - group by identity + event category + 5s window
+  - classify event, expanding payload flags
+  - deduplicate by event version
+  - coalesce per identity over a 5s window, across categories (§8.3)
   - aggregate important counts
         |
-        +-- recent activity read model (Redis or PostgreSQL)
+        +-- recent activity read model (PostgreSQL activity_events, §8.5)
         +-- compact activity.changed event to WS gateways (<= 1 Hz)
         +-- minute rollups for chart
 ```
 
 Public types: `PIECES_PLACED`, `PIECES_JOINED`, `GROUPS_MERGED`, `GROUP_ANCHORED`, `CONTRIBUTION_FINISHED`, `PUZZLE_COMPLETED`, `DAILY_REVEAL`. Ordinary `GROUP_MOVED` should not become an individual ticker event unless especially meaningful; count it in total stats. A grab, click, drag preview, or invalid move does not enter the public event log.
 
-**Domain event kinds** are what `puzzle_events.kind` stores. One accepted drop writes one event; its payload carries flags when a single drop does several things.
+**Domain event kinds** are what `puzzle_events.kind` stores. One accepted drop writes one event.
+- Its kind is the first that applies, in this order: `GROUPS_JOINED`, `GROUP_ANCHORED`, `PIECE_PLACED_FROM_BAG`, `GROUP_MOVED`.
+- Its payload carries a boolean flag for each other thing the drop did: `fromBag`, `anchored`, `contributionFinished` (the identity's fifth move) and `puzzleCompleted` (the last piece anchored).
+- The projector emits one public item for the kind and one for each set flag. A final drop that joins and anchors is stored as `GROUPS_JOINED` with `anchored` and `puzzleCompleted` set, and yields `PIECES_JOINED` or `GROUPS_MERGED`, `GROUP_ANCHORED` and `PUZZLE_COMPLETED` (plus `CONTRIBUTION_FINISHED` if it was the player's fifth move).
+- Rollover writes `PUZZLE_ACTIVATED` and `PUZZLE_EXPIRED` as system events with no identity or command ID.
 
-| Domain event kind | Meaning | Public activity kind |
+| Domain kind or payload flag | Meaning | Public activity kind |
 |---|---|---|
-| `PIECE_PLACED_FROM_BAG` | A bag piece dropped on the table | `PIECES_PLACED` (coalesced) |
-| `GROUP_MOVED` | A loose group repositioned, no join | none (counted in stats) |
-| `GROUPS_JOINED` | One or more joins; payload lists merged and removed group IDs | `PIECES_JOINED` if every merged group was a single piece, otherwise `GROUPS_MERGED` |
-| `GROUP_ANCHORED` | A group anchored into the frame (may accompany a join) | `GROUP_ANCHORED` |
-| `CONTRIBUTION_FINISHED` | Fifth move used (early finishes are not public) | `CONTRIBUTION_FINISHED` |
-| `PUZZLE_ACTIVATED` | Rollover activated the puzzle | `DAILY_REVEAL` |
-| `PUZZLE_COMPLETED` | Last piece anchored | `PUZZLE_COMPLETED` |
-| `PUZZLE_EXPIRED` | Day ended unsolved | none |
+| kind `GROUPS_JOINED` | One or more joins; payload lists merged and removed group IDs | `PIECES_JOINED` if every merged group was a single piece, otherwise `GROUPS_MERGED` |
+| kind `GROUP_ANCHORED`, or flag `anchored` | A group anchored into the frame | `GROUP_ANCHORED` |
+| kind `PIECE_PLACED_FROM_BAG`, or flag `fromBag` | A bag piece dropped on the table | `PIECES_PLACED` (coalesced) |
+| kind `GROUP_MOVED` | A loose group repositioned, no join | none (counted in stats) |
+| flag `contributionFinished` | Fifth move used (early finishes are not public) | `CONTRIBUTION_FINISHED` |
+| flag `puzzleCompleted` | Last piece anchored | `PUZZLE_COMPLETED` |
+| kind `PUZZLE_ACTIVATED` | Rollover activated the puzzle | `DAILY_REVEAL` |
+| kind `PUZZLE_EXPIRED` | Day ended unsolved | none |
 
 Every event payload carries `schema_version` and the group's resulting transform, so archived puzzles can be replayed later (time-lapse).
 
@@ -705,7 +731,7 @@ Never insert raw IP, UUID, session token, browser metadata, or public geolocatio
 These names match the tables in §12:
 
 - `activity_minute_rollups(puzzle_id, minute_bucket, accepted_moves, merges, anchors, unique_contributor_estimate)`.
-- `daily_stats(puzzle_id, online_count_estimate, contributors, accepted_moves, merged_groups, anchored_pieces, completion_pct, last_event_at)`.
+- `daily_stats(puzzle_id, online_count_estimate, contributors, accepted_moves, merged_groups, anchored_pieces, connected_pieces, largest_group_size, completion_pct, last_event_at)` holds the §7.4 metrics and is the only source of dashboard totals.
 - `activity_events(puzzle_id, id, public_name, actor_avatar, kind, summary, payload, created_at, source_event_version)` is the recent-activity read model, with capped retention.
 - The activity projector reads `puzzle_events` in version order and records its position in `projector_checkpoints`, so a restart or replay never duplicates feed items (§10.5).
 - On reconnect, fetch last 20 projected activities via HTTP; subscribe for new batches; deduplicate by `activityId`.
@@ -723,7 +749,7 @@ Metrics are updated asynchronously for dashboard only. **Game integrity never de
 - Messages render as plain text only, with no links.
 - "Mute" for yourself is a browser-side setting. A moderator mute is a `CHAT_MUTE` sanction (§5.5).
 - Each message has a `status` and `removed_reason`, and reports go to `chat_reports` (§12). A message removed after broadcast is retracted with `chat.removed`.
-- Durable recent chat messages in PostgreSQL with an explicit retention period (§5.8); optional ephemeral typing indicator in Redis.
+- Durable recent chat messages in PostgreSQL with an explicit retention period (§5.8); optional ephemeral typing indicator in memory, or in Redis once there is a second node (§10.5).
 - Counting online means approximate distinct active recognized identities, not socket count (same user with two tabs counts once), plus anonymous spectator connections that have no identity yet (§2.1). Heartbeat every 20 seconds and expire after 60 seconds; debounce count updates.
 - UI allows hide chat and hide remote cursor overlays without leaving shared puzzle.
 
@@ -779,7 +805,8 @@ Everyone must converge on one durable board, but not necessarily receive every t
 - New images are pre-loaded into the CDN before midnight, and browsers spread their image fetches over 0–5 seconds.
 - Tomorrow's destination must not leak before its reveal:
   - Image and definition URLs use unguessable paths and are published only at activation.
-  - The public API never returns `SCHEDULED` or `READY` puzzles.
+  - The public API lists the states it serves rather than the ones it hides: the current puzzle only while `ACTIVE` or `COMPLETED`, and past puzzles only if `COMPLETED` or `EXPIRED`. `DRAFT`, `READY`, `SCHEDULED` and `WITHDRAWN` puzzles are never returned.
+  - Withdrawing a puzzle unpublishes its assets: they are removed from their public storage paths and purged from the CDN, so links already shared stop working (§15).
 
 ### 10.4 Room owner and actor model
 
@@ -795,11 +822,12 @@ If measurement demands higher mutation throughput:
 - Use epoch/fencing IDs for actor ownership transitions and database-backed conditional commits.
 - Treat spatially partitioned game mutation as a later, separately load-tested optimization; start with a single actor per global puzzle.
 
-**v3.1: the write path is bounded by puzzle size, so partitioning is not planned.**
-- Accepted moves per day are at most min(5 × contributors, moves needed to finish the board). For a 600-piece board that is roughly 600–3,000 accepted moves a day.
-- A single serialized coordinator with transactions of about 5 ms handles hundreds of moves per second, far above any realistic peak.
-- The real load is grab/lease requests, drag previews, cursors and fanout to spectators, so Phase 7 load tests target those.
-- Spatial partitioning of mutations stays out of the roadmap unless measurements prove otherwise.
+**v3.1: one coordinator is expected to be enough, so partitioning is not planned, but the reveal burst must be measured.**
+- Accepted moves per day are at most 5 × contributing identities. Board size does not cap them, because repositioning moves count without making progress, and fresh bot identities multiply the cap (§5.7).
+- What matters is the peak rate at reveal, not the daily total. For example, 10,000 visitors at reveal each making five drops in the first five minutes is about 170 drops a second.
+- A single serialized coordinator with transactions of about 5 ms handles about 200 drops a second, so that burst is close to its ceiling.
+- Phase 7 load tests therefore measure a reveal-burst drop rate, as well as grab/lease requests, drag previews, cursors and fanout to spectators.
+- Spatial partitioning of mutations stays out of the roadmap unless those measurements prove otherwise.
 
 ### 10.5 Redis vs durable stream
 
@@ -872,8 +900,8 @@ Components (start modular in one Spring Boot binary, split when ready):
   - Roles: curator, moderator, operator.
   - An append-only `admin_audit_log`.
   - API under `/api/admin/v1`.
-  - "Repair" is limited to named operations the coordinator performs: revoke leases, force rollover, rebuild projections, pause moves. Early on, these can be command-line scripts.
-- **Runtime settings:** snap thresholds, coalescing window, cursor caps and risk thresholds live in `runtime_settings` (§12). Admins can edit them, and every change is audited.
+  - "Repair" is limited to named operations the coordinator performs: revoke leases, force rollover, rebuild projections, pause moves, set the live snap threshold. Early on, these can be command-line scripts.
+- **Runtime settings:** the default snap threshold copied into new puzzles, coalescing window, cursor caps and risk thresholds live in `runtime_settings` (§12). Admins can edit them, and every change is audited. A live puzzle's threshold is its own `snap_threshold` column; changing it is a named coordinator operation, also audited (§7.4).
 - **Pause-moves switch:** a global operator switch that rejects grabs and drops with `MOVES_PAUSED` while spectating and chat continue.
 - **Failure modes:**
   - Database down: watch-only, with a banner.
@@ -895,7 +923,7 @@ Components (start modular in one Spring Boot binary, split when ready):
 >   - The region. Players far from it wait about 250–400 ms for a move to be confirmed; dragging stays smooth because it is local.
 >   - The domain name, and whether "World Jigsaw" is clear to use as a name.
 > - **Recommendation:** A, in a region near the expected beta audience. Buy the domain early.
-> - **Needed by:** before Phase 5, so a staging environment exists for the beta; Phase 7 at the latest.
+> - **Needed by:** before Phase 5, which sets up the first hosted staging environment.
 
 ---
 
@@ -912,8 +940,8 @@ anonymous_identities(
 )
 
 name_history(
-  identity_id UUID FK, display_name TEXT UNIQUE, retired_at,
-  PRIMARY KEY(identity_id, display_name)
+  display_name TEXT PK, identity_id UUID FK DEFERRABLE INITIALLY DEFERRED,
+  assigned_at, retired_at nullable
 )
 
 identity_sanctions(
@@ -943,9 +971,7 @@ daily_puzzles(
   seed, generator_version, piece_count, grid_rows, grid_cols,
   image_width, image_height, snap_threshold, move_quota INT DEFAULT 5,
   asset_manifest_key,
-  owner_epoch, state_version,
-  anchored_count, connected_count, largest_group_size,
-  successful_connections, unique_contributors, accepted_moves
+  owner_epoch, state_version, anchored_count
 )
 
 piece_definitions(
@@ -995,7 +1021,8 @@ activity_minute_rollups(
 
 daily_stats(
   puzzle_id UUID PK, online_count_estimate, contributors, accepted_moves,
-  merged_groups, anchored_pieces, completion_pct, last_event_at
+  merged_groups, anchored_pieces, connected_pieces, largest_group_size,
+  completion_pct, last_event_at
 )
 
 chat_messages(
@@ -1037,11 +1064,14 @@ runtime_settings(
 - **`puzzle_snapshots` is deferred** until time-lapse replays or very large boards need it.
 - **Rejected commands are not stored** (§6.3).
 - **`move_quota` is stored per puzzle (default 5)** and enforced inside the move transaction, instead of a hard-coded `CHECK`.
+- **Dashboard totals live only in `daily_stats`**, written by the activity projector (§7.4, §8.5). The puzzle row keeps only what the move transaction needs: `state_version`, and `anchored_count` to detect completion.
+- **`name_history` holds every name ever assigned**, current or retired. Its primary key is the one name reservation, and a deleted identity stays as a `DELETED` tombstone, so no name that went public is reissued (§4, §5.8).
 - **The browser public key lives only in `identity_browser_keys`**, so `optional_public_key_id` is removed.
 - **Derived assets** (thumbnail, image tiers, texture atlas) are listed in the asset manifest named by `asset_manifest_key`.
 
 Indexes:
 - Partial unique index on `daily_puzzles(puzzle_day)` where `status NOT IN ('WITHDRAWN','DRAFT')`, so a withdrawn puzzle can be replaced the same day.
+- Partial unique index on `daily_puzzles(status)` where `status = 'ACTIVE'`, so at most one puzzle is ever `ACTIVE`. A rollover or withdrawal swap must move the old puzzle out of `ACTIVE` before activating the new one, in the same transaction; a racing attempt that would leave two puzzles `ACTIVE` fails on this index.
 - `daily_puzzles(status)`.
 - `puzzle_groups(puzzle_id)`.
 - `chat_messages(puzzle_id,created_at DESC)`.
@@ -1062,7 +1092,7 @@ Primary keys already cover `puzzle_events(puzzle_id,event_version)` and `daily_c
 7. No command may commit unless its puzzle is `ACTIVE` and `clock_timestamp() < ends_at`.
 8. Last committed position can always be reconstructed.
 9. Activity/feed projection never changes canonical puzzle state.
-10. At any instant there is exactly one current puzzle and at most one `ACTIVE` puzzle.
+10. At any instant there is exactly one current puzzle (never a `WITHDRAWN` one, §1.1) and at most one `ACTIVE` puzzle (enforced by the partial unique index above).
 
 ---
 
@@ -1071,7 +1101,7 @@ Primary keys already cover `puzzle_events(puzzle_id,event_version)` and `daily_c
 ### 13.1 HTTP
 
 ```text
-POST   /api/v1/identity/session     create/restore recognized anonymous visitor (called at first interaction, §2.1)
+POST   /api/v1/identity/session     create/restore recognized anonymous visitor (called at first interaction; the client then reopens its socket, §2.1)
 GET    /api/v1/identity/me          public profile + today's quota
 DELETE /api/v1/identity/me          delete my data (§5.8)
 POST   /api/v1/identity/rename      one-time alias reroll, only before first public action
@@ -1085,8 +1115,8 @@ GET    /api/v1/daily/activity       recent aggregated public activity
 GET    /api/v1/daily/stats          dashboard totals and chart buckets
 GET    /api/v1/daily/chat           recent moderated global chat
 POST   /api/v1/daily/chat/{id}/report  report a chat message
-GET    /api/v1/archive              paginated past puzzles (never SCHEDULED or READY ones)
-GET    /api/v1/archive/{date}       read-only solved/uncompleted state + credits
+GET    /api/v1/archive              paginated past puzzles, COMPLETED or EXPIRED only (§10.3)
+GET    /api/v1/archive/{date}       that day's COMPLETED or EXPIRED puzzle: read-only state + credits; NOT_FOUND otherwise, including for a withdrawn puzzle
 /api/admin/v1/...                   admin API; separate sign-in and roles (§11)
 ```
 
@@ -1105,7 +1135,7 @@ Every message uses one envelope: `{ "v": 1, "type": "...", "id": "optional clien
 Client → server:
 
 ```text
-session.hello          bind cookie-authenticated session, protocolVersion, clientBuild, optional key proof
+session.hello          bind the session the handshake cookie authenticated (none for a spectator socket, §5.2), protocolVersion, clientBuild, optional key proof
 puzzle.subscribe       subscribe to daily state/selected viewport cells
 viewport.update        change interest subscription for nearby cursors
 cursor.move            throttled and best effort
@@ -1125,7 +1155,7 @@ Server → client:
 ```text
 session.ready          public identity + serverTime + daily quota
 puzzle.snapshot        full immutable/mutable state + version
-puzzle.patch           authoritative changed group(s) + version
+puzzle.patch           authoritative changed group(s) or snap threshold (§7.4) + version
 group.granted          lease token and expiration
 group.denied           busy or invalid state, with code (§13.3)
 group.dragging         sampled remote movement
@@ -1166,18 +1196,22 @@ LEASE_LIMIT              this identity already holds a lease (one per identity)
 ANCHORED                 anchored groups cannot move
 OUT_OF_BOUNDS            outside the table bounds, or resting over the frame (OPEN C3)
 NO_EFFECT                no movement above epsilon and no join/anchor
-DAILY_LIMIT              no moves left today, or finished early
-NO_MOVES_LEFT            grab refused because no moves remain
+DAILY_LIMIT              no moves left today, or finished early; refuses both grabs and drops
 DAY_ENDED                the puzzle's day ended before the move committed
 PUZZLE_NOT_ACTIVE        the puzzle is not ACTIVE (scheduled, expired or withdrawn)
 PUZZLE_COMPLETED         the puzzle is already solved
 WRONG_PUZZLE             the command names a puzzle that is not current
 RISK_CHECK_REQUIRED      a bot check is needed first (§5.5)
+VERIFICATION_FAILED      the bot-check token was invalid, expired or already used (§5.5)
+NOT_AUTHENTICATED        no valid session; a spectator socket or cookieless request may only watch (§5.2)
+RENAME_NOT_ALLOWED       the one reroll is used, or the identity already made a public action (§4)
+CHAT_NOT_ALLOWED         chat rules refused the message, e.g. a blocked word or not a preset phrase (OPEN C6)
+NOT_FOUND                no such puzzle, archive date or chat message
 RATE_LIMITED             too many requests
 SUSPENDED                a sanction blocks this action (§5.5)
 MOVES_PAUSED             an operator paused moves (§11)
 COORDINATOR_UNAVAILABLE  ownership is changing hands; retry shortly
-MALFORMED                schema, size, or command-ID misuse
+MALFORMED                schema or size violation
 ```
 
 ---
@@ -1192,11 +1226,11 @@ Test cases:
 - Player drags before midnight and releases after: reject no quota, rollback old piece, transition to new puzzle.
 - Network delay causes an ack after midnight for a move committed before midnight: it remains accepted in old puzzle history, but old board is now archive; don't apply it as a new puzzle command.
 - User disconnects at reset: next HTTP load or reconnect fetches new puzzle and quota.
-- Two scheduler instances try same rollover: unique day/active fencing ensures only one wins.
-- Next image is not prepared: fail safe to explicitly announced maintenance/fallback approved asset, not a broken board. Concretely, at least three reserve puzzles are kept `READY`. If no scheduled puzzle is `READY` an hour before midnight, the scheduler swaps in a reserve and alerts the operator.
+- Two scheduler instances try same rollover, or a rollover races a withdrawal swap: the partial unique indexes on day and on `ACTIVE` (§12) ensure only one wins.
+- Next image is not prepared: fail safe to explicitly announced maintenance/fallback approved asset, not a broken board. Concretely, at least three reserve puzzles are kept `READY`. If no puzzle is `SCHEDULED` for tomorrow by 23:00 UTC, the scheduler assigns a `READY` reserve to tomorrow (it becomes `SCHEDULED`) and alerts the operator.
 - Server restarts at midnight: DB-driven active-puzzle reconciliation restores correct day.
 - Completed puzzle at 13:00 UTC: preserve finished event and celebrate; don't falsely give new moves until next day's reset. `GET /api/v1/daily` keeps returning it as the current puzzle until `ends_at`.
-- Current puzzle withdrawn at 10:00 UTC: it becomes `WITHDRAWN`, a reserve puzzle becomes `ACTIVE` with fresh moves for everyone, and clients receive `puzzle.rolled_over` (the policy is OPEN C8).
+- Current puzzle withdrawn at 10:00 UTC: it becomes `WITHDRAWN`, a reserve puzzle is assigned today and becomes `ACTIVE` with fresh moves for everyone, and clients receive `puzzle.rolled_over` (the policy is OPEN C8). The withdrawn puzzle's assets are unpublished (§10.3).
 
 ---
 
@@ -1221,10 +1255,10 @@ Admin flow:
    - The puzzle becomes `READY` only after this step succeeds.
 6. Preview solved/unsolved puzzle and rendering performance.
 7. Schedule for a date; enforce unique puzzle per UTC day (ignoring withdrawn and draft puzzles, §12).
-8. Audit that following days have at least seven approved images queued; alert when fewer remain, and keep at least three reserve puzzles `READY` (§14).
+8. Audit that following days have at least seven approved images queued; alert when fewer remain, and keep at least three reserve puzzles `READY` for a day with nothing scheduled or a takedown (§1.3, §14).
 9. Show photographer attribution and license links on preview and archive.
 
-Avoid real-time scraping when users visit. Every daily puzzle asset should be ready before reveal and cached through CDN, at unguessable paths published only at activation (§10.3).
+Avoid real-time scraping when users visit. Every daily puzzle asset should be ready before reveal and cached through CDN, at unguessable paths published only at activation and unpublished again (storage paths removed, CDN purged) if the puzzle is withdrawn (§10.3).
 
 Never use flag emoji: Windows renders them as two letters (e.g. "VN"). The header mock in §3.1 is only a sketch. Whether to show a drawn flag icon next to the country name or text only, and how to treat disputed places, is OPEN C8.
 
@@ -1349,7 +1383,7 @@ MoveResult handleDrop(Identity id, DropCommand c) {
 
         groupRepo.apply(mutation);
         quota.incrementMove();
-        puzzleRepo.updateProgressAndCompleteIfSolved(puzzle, mutation);
+        puzzleRepo.updateAnchoredCountAndCompleteIfSolved(puzzle, mutation);
         // puzzle_events row = move history + outbox + idempotency record
         eventRepo.insertUnique(c.commandId(), id.id(), puzzle.id(), puzzle.stateVersion(), mutation);
         return MoveResult.accepted(c.commandId(), puzzle.stateVersion(), puzzle.moveQuota() - quota.movesUsed());
@@ -1405,6 +1439,7 @@ Visual game state should separate authoritative `committedGroups` from `localDra
 - Activity ticker <= 1 broadcast/s to each gateway subscription; chat independently rate limited.
 - Reliable replay from snapshot + durable events, no double charges, no lost accepted moves.
 - Load test 100, 1,000, 10,000 viewers and separately 10, 50, 200 simultaneous *active dragging* visitors, since viewer and editor loads differ.
+- Load test a reveal burst: 10,000 visitors each making five drops within five minutes of reveal, about 170 accepted drops a second against one coordinator (§10.4).
 
 Metrics:
 
@@ -1472,20 +1507,20 @@ SLO-focused alerts should watch move success/latency, stuck active puzzle or rol
 - Crash after commit before ack: same `commandId` returns original outcome.
 - Gateway misses a patch: resync and exact state convergence.
 - Old owner tries writing after lease transfer: fenced out.
-- Multiple rollover attempts: exactly one active puzzle.
+- Multiple rollover attempts, or a rollover racing a withdrawal swap: exactly one current puzzle and at most one `ACTIVE`.
 - Drop crosses UTC boundary: no accepted old-day mutation after deadline.
 - Activity projector restarts/replays: no duplicated public feed items.
 - Redis outage: durable game data not lost; degrade ephemeral features gracefully.
 - Database outage: board turns watch-only with a banner; no move is acknowledged without a commit.
 - Pause-moves switch: grabs and drops rejected with `MOVES_PAUSED`; chat and spectating continue.
 - Puzzle completes early: `COMPLETED` inside the last move's transaction; further drops rejected `PUZZLE_COMPLETED`; `GET /api/v1/daily` still returns it.
-- Current puzzle withdrawn: reserve puzzle activates with fresh quota for everyone.
-- No `READY` puzzle an hour before midnight: reserve swapped in and operator alerted.
+- Current puzzle withdrawn: reserve puzzle activates with fresh quota for everyone; the withdrawn puzzle is absent from `/daily` and `/archive`, and its asset URLs stop resolving.
+- No puzzle `SCHEDULED` for tomorrow at 23:00 UTC: a reserve is assigned to tomorrow and the operator alerted.
 - Old client after a deploy: receives `client.outdated`.
 
 ### Features that need tests when they are built
 
-Chat moderation and reports, ticker coalescing, finishing early, renaming (only before first public action), refusing commands on archived puzzles over WebSocket, data deletion, admin sign-in and roles, rate limits, the bot-check flow, and retention cleanup jobs.
+Chat moderation and reports, ticker coalescing (including a single drop that joins, anchors and completes the puzzle, which must yield the join, anchor and completion items), finishing early, renaming (only before first public action; a retired name stays reserved while its identity exists, and the name of an identity that used Delete my data is never reallocated), refusing commands on archived puzzles over WebSocket, spectator sockets refused with `NOT_AUTHENTICATED`, data deletion, admin sign-in and roles, rate limits, the bot-check flow, and retention cleanup jobs.
 
 ### UX automation (Playwright)
 
@@ -1582,7 +1617,7 @@ A fresh visitor joins with `AdjectiveFruitNNN`, sees one global daily destinatio
 
 - Outbox replay, Redis gateway signaling (Redis arrives here, with the second node), multi-node WS scale, fencing/leader handoff, backpressure, observability.
 - Introduce browser signing key, optional passkey, nuanced abuse rules.
-- Large-puzzle profiling, many-viewer and grab-contention load tests, coordinated crash tests. Spatial partitioning of moves is not planned (§10.4).
+- Large-puzzle profiling, many-viewer, grab-contention and reveal-burst drop-rate load tests (§19), coordinated crash tests. Spatial partitioning of moves is not planned unless those tests show it is needed (§10.4).
 
 **Exit:** measured capacity at explicit loads, reliable failover, clear degradation modes, no data loss and no double move charge.
 
@@ -1600,7 +1635,7 @@ A fresh visitor joins with `AdjectiveFruitNNN`, sees one global daily destinatio
 
 **Epic A — Core engine:** shape generator, deterministic seed, group transform, snap validator, bag, anchors, camera, UI input, tests.
 
-**Epic B — Persistence:** DB schema/migrations, command IDs, event store, snapshots, transactional quota, outbox.
+**Epic B — Persistence:** DB schema/migrations, command IDs, the `puzzle_events` store (also the outbox and idempotency record), transactional quota; snapshots deferred (§12).
 
 **Epic C — Real time:** WS auth/protocol, remote cursors, leases, stale revision rejection, reconnect/resync.
 
@@ -1636,7 +1671,7 @@ A fresh visitor joins with `AdjectiveFruitNNN`, sees one global daily destinatio
 
 ### README elevator pitch
 
-> World Jigsaw is a distributed, real-time collaborative daily puzzle where anonymous visitors worldwide share a single canvas, receive five authoritative moves per day, and race a common UTC countdown. Java/Spring Boot coordinates concurrent group movement and transactional contribution limits; React/PixiJS renders jigsaw geometry and WebSocket interactions; PostgreSQL events make accepted moves replayable; Redis and interest-based fanout keep cursor, presence and chat responsive; an aggregated activity projector powers a live ticker and dashboard.
+> World Jigsaw is a distributed, real-time collaborative daily puzzle where anonymous visitors worldwide share a single canvas, receive five authoritative moves per day, and race a common UTC countdown. Java/Spring Boot coordinates concurrent group movement and transactional contribution limits; React/PixiJS renders jigsaw geometry and WebSocket interactions; PostgreSQL events make accepted moves replayable; interest-based fanout (with Redis once there is more than one server node) keeps cursor, presence and chat responsive; an aggregated activity projector powers a live ticker and dashboard.
 
 ### The three most interesting engineering deep dives
 
