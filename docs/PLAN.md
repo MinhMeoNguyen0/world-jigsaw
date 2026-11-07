@@ -12,7 +12,7 @@
 
 ### v3.2 (2026-11-07)
 
-Records the captain’s decisions on local deployment, puzzle size and feel, popup chat, moderation, art, records, language and MIT. Corrects move admission, transaction rollback and deletion. The v3.1 changelog below is historical.
+Records the captain’s decisions on local deployment, puzzle size and feel, popup chat, moderation, art, records, language and MIT. Corrects move admission, transaction rollback and deletion. Player attribution is anonymized at 30 days or immediately on request, and all public-exposure prerequisites precede the beta. The v3.1 changelog below is historical.
 
 ### v3.1 (2026-11-07)
 
@@ -225,7 +225,7 @@ Key: activity ticker is **below the board** as requested; it expands into the re
 - `displayName`: unique public alias. Every name ever assigned, current or retired, has a row in `name_history` (§12). Its primary key on `display_name` is the one reservation that both the allocator and the reroll insert into. All usernames are generated and allocated by server transaction; retry collisions, or allocate from an indexed pool. A name that has appeared in any public record (activity, chat, archive) is never reissued, even after its identity is deleted (§5.8).
 - E.g., 150 adjectives × 100 fruits × 1,000 suffixes = 15 million possible names. Expansion requires more word combinations, not a fourth digit. Track the share of the namespace used as a metric (§19).
 - Names are capped at 20 characters so the ticker and cursor labels stay readable. Curated lists carry an adjective×fruit pair blocklist (fruit words invite innuendo, e.g. "Juicy"/"Moist" with "Peach"/"Melon"/"Banana") and a suffix blocklist (e.g. 069, 420, 666). The lists are approved by the captain (OPEN C9).
-- Name is stable across days as long as the anonymous identity persists. One reroll is permitted, and only before the identity's first public action (an accepted move or a chat message), so nobody can post abuse and then reroll away from reports. It is implemented in one transaction: insert the new name into `name_history`, mark the old row retired, and update the identity's current name. There are no later rerolls. The retired name keeps its `name_history` row, so it stays reserved like the current one. Public event attribution keeps the name used at event time until Delete my data (§5.8).
+- Name is stable across days as long as the anonymous identity persists. One reroll is permitted, and only before the identity's first public action (an accepted move or a chat message), so nobody can post abuse and then reroll away from reports. It is implemented in one transaction: insert the new name into `name_history`, mark the old row retired, and update the identity's current name. There are no later rerolls. The retired name keeps its `name_history` row, so it stays reserved like the current one. Public event attribution uses the name from event time for at most 30 days, or until Delete my data (§5.8).
 - Public chat, cursors and activity show the `displayName`; never expose IP, user-agent, cookie, real location or internal identifiers.
 - Multiple tabs using the same identity share the same move allowance even if they display duplicate avatars; participant count de-duplicates identity IDs.
 
@@ -336,12 +336,13 @@ The solution can't be kept secret: everyone sees the full reference image and ea
 
 ### 5.8 Retention and deletion
 
-Every store of personal or pseudonymous data has a retention period, enforced by scheduled cleanup jobs and date-partitioned tables. Raw IP addresses never enter the database. A **Delete my data** action (`DELETE /api/v1/identity/me`) leaves no record that links the person's identity or name to their activity. This is the engineering default; the final retention and deletion rules are still set by OPEN C7.
+Every store of personal or pseudonymous data has a retention period, enforced by scheduled cleanup jobs and date-partitioned tables. Raw IP addresses never enter the database. Player attribution is anonymized at 30 days; a **Delete my data** action (`DELETE /api/v1/identity/me`) anonymizes it immediately and leaves no record that links the person's identity or name to their activity. Other legal and privacy rules remain OPEN C7.
 - **Deleted:** the identity's sessions, browser keys, chat messages, risk events and sanctions. Both deletion and retention cleanup clear reporter references and resolutions for reports of each deleted message in the same transaction as deleting it; the foreign key clears the message reference. Only the report category and timestamps remain.
 - **Unlinked:** `reporter_identity_id` is set to NULL on chat reports they filed. On their `name_history` rows `identity_id` is set to NULL, so every name they held stays reserved and is never reissued (§4), but points at nobody.
 - **Anonymized:** on their move events (`puzzle_events`) and their `daily_contributions` rows, the identity ID is replaced by a fresh random placeholder, one per puzzle. It is never a shared constant: two identities may use the same command ID, and a shared value would collide on `UNIQUE(identity_id, command_id)` and on the contributions primary key. Accepted moves stay on the board.
 - **Tombstone:** the identity row keeps only its ID, `status = DELETED` and `first_public_action_at`, with no name and no profile fields, so it links to nothing.
-- **Published attribution:** replace the name and avatar with “A traveler” and a generic avatar in activity events and archive output, including summaries and cached or queued broadcasts. Serialize deletion with the projector, use all names still linked in `name_history` to identify existing projections even after ordinary 90-day source anonymization, and anonymize pending source events and existing projections before unlinking names. Source events do not retain public names; replay of anonymized sources uses “A traveler” and cannot restore attribution. Ordinary age-based retention keeps published names. Names remain reserved.
+- **Attribution expiry:** 30 days after the identity's first move on a puzzle, anonymize its source move events and contribution for that puzzle using one fresh random placeholder for that identity and puzzle; this also anonymizes any later moves in that contribution before they reach 30 days. In the same serialized operation, replace the name and avatar with “A traveler” and a generic avatar in associated activity projections and archive output, including summaries and cached or queued broadcasts. Delete my data applies the same anonymization immediately to all of that identity's puzzles, using its still-linked names to find projections before unlinking them. Serialize both paths with the projector so delayed projection cannot restore attribution. Source event payloads contain no public name; a placeholder has no link to an identity or name, so rebuild and replay use “A traveler”. Retain anonymous results and replay, not permanent named activity history or long-lived deletion markers. Names remain reserved under §4.
+- A chat message retained for a moderation case beyond 30 days also loses its author identity and public name at 30 days; the masked message can remain for the case. Pending cleanup must not expose expired attribution: activity and archive reads and queued broadcasts use the source contribution's first-move time to suppress a name at the deadline.
 
 > **OPEN C7 — captain decision: legal and privacy setup.**
 > - **Needed:** who the operator is in the terms and privacy policy (person or company, which country); minimum age; the retention periods to publish; who drafts the terms and privacy policy, and whether to pay for a legal review before launch.
@@ -350,7 +351,7 @@ Every store of personal or pseudonymous data has a retention period, enforced by
 >   - Raw IP addresses: only in application and CDN logs, at most 7 days.
 >   - Session cookie: 400 days, renewed on each visit.
 >   - Chat messages: delete as soon as moderation no longer needs them; 30 days maximum by default, longer only while under a moderation case.
->   - Identity ID on move events and daily contributions: replaced after 90 days with a fresh random placeholder, one per identity and puzzle, never a shared constant (§5.8).
+>   - Player attribution: the 30-day rule in §5.8 is decided; publish it in the privacy policy.
 >   - Identities with no moves or chat: deleted after 30 idle days.
 > - **Recommendation:** minimum age 13 in the terms; free-text chat requires moderation and a privacy policy. Have a lawyer review the terms and privacy policy before public launch.
 > - **Needed by:** before any public exposure, including the unannounced beta.
@@ -612,7 +613,7 @@ Every event payload carries `schema_version` and the group's resulting transform
 
 ### 8.3 Events and aggregation examples
 
-Raw persistent events:
+Event examples, displayed with their current public attribution:
 
 ```text
 12:00:01 SleepyMango042 drop piece 21 from tray
@@ -660,8 +661,8 @@ These names match the tables in §12:
 - `activity_minute_rollups(puzzle_id, minute_bucket, accepted_moves, merges, anchors, unique_contributor_estimate)`.
 - `daily_stats(puzzle_id, online_count_estimate, contributors, accepted_moves, merged_groups, anchored_pieces, connected_pieces, largest_group_size, completion_pct, last_event_at)` holds the §7.4 metrics and is the only source of dashboard totals.
 - The per-puzzle records board reads accepted moves and contributors from `daily_stats`, and solve time from `daily_puzzles.completed_at - activated_at`; unfinished puzzles show no solve time.
-- `activity_events(puzzle_id, id, public_name, actor_avatar, kind, summary, payload, created_at, source_event_version)` is the recent-activity read model, with capped retention.
-- The activity projector reads `puzzle_events` in version order and records its position in `projector_checkpoints`, so a restart or replay never duplicates feed items (§10.5).
+- `activity_events(puzzle_id, id, public_name, actor_avatar, kind, summary, payload, created_at, source_event_version)` is the recent-activity read model; attribution expires with its source contribution under §5.8.
+- The activity projector reads `puzzle_events` in version order and records its position in `projector_checkpoints`, so a restart or replay never duplicates feed items (§10.5). It renders anonymized source identities as “A traveler” and cannot recover expired or deleted names.
 - On reconnect, fetch last 20 projected activities via HTTP; subscribe for new batches; deduplicate by `activityId`.
 
 Metrics are updated asynchronously for dashboard only. **Game integrity never depends on dashboard freshness**. Show `updated seconds ago` if feed falls behind.
@@ -742,7 +743,7 @@ If measurement demands higher mutation throughput:
 
 ### 10.5 Redis vs durable stream
 
-Redis Pub/Sub is **at-most-once**: excellent for cursors and disposable presence, insufficient as sole source for committed moves. Use PostgreSQL transactional outbox + a retrying publisher for committed game events; durable event catch-up via DB or persisted stream. Introduce Kafka or Redis Streams for higher-throughput durable projections after real need appears. Public dashboard and fanout can be rebuilt from persisted gameplay events.
+Redis Pub/Sub is **at-most-once**: excellent for cursors and disposable presence, insufficient as sole source for committed moves. Use PostgreSQL transactional outbox + a retrying publisher for committed game events; durable event catch-up via DB or persisted stream. Introduce Kafka or Redis Streams for higher-throughput durable projections after real need appears. Public dashboard and fanout can be rebuilt from persisted gameplay events, with expired or deleted player attribution remaining anonymous (§5.8).
 
 **v3.1 defaults:**
 - **`puzzle_events` is the outbox.** It is written in the move transaction and ordered by `event_version`, so there is no separate `outbox_events` table while there is one puzzle at a time.
@@ -881,7 +882,8 @@ daily_contributions(
 
 puzzle_events(
   puzzle_id UUID FK, event_version BIGINT, command_id UUID nullable,
-  identity_id UUID nullable, kind, schema_version INT, payload JSONB, created_at,
+  identity_id UUID nullable (replaced on attribution expiry, §5.8),
+  kind, schema_version INT, payload JSONB (no public name), created_at,
   PRIMARY KEY(puzzle_id,event_version),
   UNIQUE(identity_id, command_id)
 )
@@ -909,7 +911,7 @@ daily_stats(
 )
 
 chat_messages(
-  id UUID PK, puzzle_id UUID, identity_id UUID, public_name TEXT,
+  id UUID PK, puzzle_id UUID, identity_id UUID nullable, public_name TEXT nullable,
   message TEXT, created_at, status (VISIBLE | REMOVED),
   removed_reason nullable, moderated_at nullable
 )
@@ -1372,7 +1374,9 @@ SLO-focused alerts should watch move success/latency, stuck active puzzle or rol
 
 ### Features that need tests when they are built
 
-Chat moderation and reports (a bad word is stored and broadcast as `****`; deleting a reported message by request or retention leaves only category and timestamps), ticker coalescing (including a single drop that joins, anchors and completes the puzzle, which must yield the join, anchor and completion items), finishing early, renaming (only before first public action; a retired name stays reserved while its identity exists, and the name of an identity that used Delete my data is never reallocated), refusing commands on archived puzzles over WebSocket, spectator sockets refused with `NOT_AUTHENTICATED`, data deletion (afterwards no row links the identity or its name to its moves, contributions, chat or reports; two deleted identities that used the same command ID anonymize without a conflict; idle cleanup never removes a `DELETED` tombstone; feed and archive show “A traveler” after deletion, including delayed projection and replay, while ordinary retention preserves published names), local operator scripts, rate limits, and retention cleanup jobs.
+Chat moderation and reports (a bad word is stored and broadcast as `****`; deleting a reported message by request or retention leaves only category and timestamps), ticker coalescing (including a single drop that joins, anchors and completes the puzzle, which must yield the join, anchor and completion items), finishing early, renaming (only before first public action; a retired name stays reserved while its identity exists, and the name of an identity that used Delete my data is never reallocated), refusing commands on archived puzzles over WebSocket, spectator sockets refused with `NOT_AUTHENTICATED`, data deletion (afterwards no row links the identity or its name to its moves, contributions, chat or reports; two deleted identities that used the same command ID anonymize without a conflict; idle cleanup never removes a `DELETED` tombstone), local operator scripts, and rate limits.
+
+Attribution acceptance: before 30 days a normal contribution may be named; at 30 days, source events, contribution, feed, archive and queued output are anonymous, while board results and replay survive. A chat message retained beyond 30 days for a moderation case has no author identity or name. Delete my data produces the same anonymous attribution immediately. In both cases, delayed projection and rebuild/replay cannot restore the name; check a player with multiple moves, a coalesced activity, delayed cleanup and two identities sharing a command ID. Reserved names are not reallocated.
 
 ### UX automation (Playwright)
 
@@ -1395,7 +1399,7 @@ A fresh visitor sees the shared tray and faint reference, then joins with `Adjec
 
 ## 21. Step-by-step implementation roadmap and deliverables
 
-**C2 decided:** Phases 0–6 form a one-server public-but-unannounced beta after C7 is resolved. Phase 7 adds a second node and distribution hardening.
+**C2 decided:** Phases 0–6 form a one-server public-but-unannounced beta only after the public-exposure prerequisites below are complete. Phase 7 adds a second node and distribution hardening.
 
 ### Phase 0 — Definition and prerequisites
 
@@ -1456,6 +1460,8 @@ A fresh visitor sees the shared tray and faint reference, then joins with `Adjec
 
 **Exit:** names, meaningful activity and counters are useful without drowning players in events.
 
+**Before the first public beta:** Resolve C7's legal and privacy decisions, C8's artwork and licensing decisions, and C9(b–c)'s name visibility and word-list approval. Curate at least a week of approved artwork and maintain reserves. Establish the chat moderation runbook, risk assessment, report flow and contact; publish terms, privacy policy, copyright and abuse contact, and accessibility statement; complete the external security review. Only then expose the one-server beta publicly and measure completion and abandonment from our own database; use no third-party analytics.
+
 ### Phase 7 — Hardening and distribution (after the one-server beta)
 
 - Outbox replay, PostgreSQL LISTEN/NOTIFY wakeups and Redis gateway signaling (both arrive here with the second node), multi-node WS scale, fencing/leader handoff, backpressure, observability.
@@ -1464,11 +1470,9 @@ A fresh visitor sees the shared tray and faint reference, then joins with `Adjec
 
 **Exit:** measured capacity at explicit loads, reliable failover, clear degradation modes, no data loss and no double move charge.
 
-### Phase 8 — Public release and iteration
+### Phase 8 — Public release and iteration after the beta
 
-- Curate at least a week of approved artwork.
-- Publish terms, privacy policy, copyright and abuse contact, and accessibility statement (OPEN C7); complete an external security review.
-- Release a public-but-unannounced beta after C7 is resolved and measure puzzle completion time and abandonment from our own database (daily players, next-day return, moves used per visitor, finish hour, chat report rate). No third-party analytics.
+- Continue measuring puzzle completion time and abandonment from our own database (daily players, next-day return, moves used per visitor, finish hour, chat report rate). No third-party analytics.
 - Tune piece count, snap threshold, activity batching, cursor cap and rate limits.
 - Consider time-lapse replays, contributor history, optional profiles and worldwide daily statistics.
 
