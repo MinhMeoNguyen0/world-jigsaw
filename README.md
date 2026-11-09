@@ -34,28 +34,114 @@ The [shared v1 contract](packages/contracts/README.md) describes the wire used b
 
 ## Local setup
 
-Requirements:
+This is a private, single-computer development setup. The web app, game backend and chat relay
+are separate host processes; the game and chat use separate PostgreSQL databases. The browser
+and all services must run on the same computer. The Vite proxy and service identity checks use
+loopback addresses, so this is not a setup for other computers to join over a network. Use the
+same repository revision and dependency versions on each computer for a consistent development
+setup; separate installations have separate data, not one shared game.
 
-- **Node.js 26.13.0** (pinned in `.nvmrc`). With nvm: `nvm install && nvm use`.
-- **pnpm 12.18.0** (pinned in `package.json` `packageManager`). Install it with
-  `npm install --global pnpm@12.18.0`, or run `corepack enable` if your Node.js ships Corepack.
+### Prerequisites
 
-Then, from the repository root:
+- **Node.js 26.13.0** (pinned in `.nvmrc`) and **pnpm 12.18.0** (pinned in
+  `package.json`). For example, use `nvm install && nvm use`, then
+  `npm install --global pnpm@12.18.0`. Corepack may also supply the pinned pnpm version if installed.
+- **JDK 21**, available to both Gradle wrappers. The first run downloads Gradle and dependencies.
+- Docker with Compose for the two local PostgreSQL databases, or two independently configured
+  PostgreSQL databases. Docker is optional if using existing databases. Both users need permission
+  to create the required tables; the game user must also be able to run Flyway migrations.
+- A shell and `curl`. Commands below use a POSIX shell and are run from a clone of this repository.
+  On Windows, use a compatible Linux environment or adapt paths and shell commands.
+
+### Start the services
+
+1. From the repository root, install the web dependencies and start the databases:
+
+   ```sh
+   pnpm install --frozen-lockfile
+   docker compose up -d postgres chat-postgres
+   docker compose ps
+   ```
+
+   Wait for both databases to report healthy before starting the Java services. Compose binds the
+   game database to `127.0.0.1:5432` and chat to `127.0.0.1:5433`. Check for port conflicts if
+   either cannot start. The default database names, users and passwords are local-only; see the
+   backend and chat sections below for overrides when using existing PostgreSQL instances.
+
+2. In a terminal, start the game backend from `services/backend`. On a **new game database**, import
+   the fixture once for today's UTC date as part of the first startup:
+
+   ```sh
+   cd services/backend
+   ./gradlew bootRun --args="--game-import-day=$(date -u +%F) --game-import-file=../../packages/generator/fixtures/hoi-an-expanded-60.json"
+   ```
+
+   Flyway applies the database migrations at startup. The import commits a board and fails if the
+   day or puzzle conflicts with existing data. Do not repeat it on a normal restart: use
+   `./gradlew bootRun` without import arguments. Each UTC day needs an appropriate imported board;
+   without one the current-game endpoint returns `PUZZLE_UNAVAILABLE`. See
+   [Game board import and reads](#game-board-import-and-reads) before importing into existing data.
+
+3. In a second terminal, start the separate chat relay. It needs its own database and, by default,
+   checks sessions with the game backend on port 8080:
+
+   ```sh
+   cd services/chat
+   ./gradlew run
+   ```
+
+4. In a third terminal, from the repository root, start the web app:
+
+   ```sh
+   pnpm dev
+   ```
+
+   Open **http://127.0.0.1:5173** in each local browser. Keep that same literal host throughout a
+   session: the game session cookie is host-only. The development server proxies game requests to
+   `127.0.0.1:8080` and chat requests to `127.0.0.1:8081`. Players on the same puzzle can see
+   each other's temporary pointers and previews. The Hoi An fixture identifier displays the Sao
+   Beach image by Massimo Ripani, sourced from [Fine Art America](https://fineartamerica.com/featured/sao-beach-phu-quoc-vietnam-massimo-ripani.html?product=puzzle).
+   Image rights must be confirmed before distribution.
+
+### Check and recover
+
+With the services running, use these checks from another terminal:
 
 ```sh
-pnpm install
-pnpm dev        # start the web app at http://localhost:5173
+docker compose ps
+curl -fsS http://127.0.0.1:8080/actuator/health
+curl -fsS http://127.0.0.1:8081/actuator/health
+curl -fsS http://127.0.0.1:8081/api/v1/chat/config
+curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:5173/
 ```
 
-For a playable private-local game, start the game and chat services below, import a puzzle for
-the current UTC day, and open `http://127.0.0.1:5173` in each browser. The development server
-proxies game and chat requests to their separate loopback services; it is not a public gateway.
-Use the same literal loopback host for the page throughout a session. The Hoi An fixture identifier displays the Sao Beach image by Massimo Ripani, sourced from [Fine Art America](https://fineartamerica.com/featured/sao-beach-phu-quoc-vietnam-massimo-ripani.html?product=puzzle). Image rights must be confirmed before distribution.
+The backend health response should report `UP`; chat health checks process liveness and its config
+endpoint shows the loaded validation settings. A successful web request reports `200`. These checks
+alone do not prove gameplay or message delivery. If a Java service fails to start, inspect its terminal
+output, database health, connection settings and port availability. If the page loads but today's
+puzzle is unavailable, check the UTC date and import status before changing data. If chat is
+unavailable, check both chat and game services and reconnect the browser.
 
-Players on the same puzzle can see each other's pointers while they are over the board. Pointers
-are temporary and may disappear when updates stop. If no moves remain, dragging and rotation are
-disabled; confirm or undo pending moves when prompted, or retry move availability if it cannot be
-loaded. An invalid placement leaves the last accepted preview in place.
+Stop each host process with Ctrl+C in its terminal. For an ordinary restart, ensure the databases
+are available, start the backend without import arguments, then chat and web. The Compose named
+volumes `postgres-data` and `chat-postgres-data` retain database data across container restarts;
+removing volumes destroys that data. Confirmed game state is stored in the game database, while
+unconfirmed drafts and presence are lost on restart. Chat stores validation settings in its database,
+but messages are ephemeral and reconnect starts empty. Preserve and verify backups before replacing
+or migrating databases. No independent backup or same-day loss protection is provided by this setup.
+
+### Docker and infrastructure status
+
+The checked-in `docker-compose.yml` runs **only the two PostgreSQL services**. The web app, game
+backend and chat relay above are host processes, so Docker Desktop will not list them as containers.
+Docker Desktop shows resources belonging to its selected daemon/context; another context or host may
+show a different list. `docker context show`, `docker compose ps`, and `docker ps -a` help identify
+what the current CLI can see. Images alone are not running containers.
+
+A self-hosted orchestration design exists, but this checkout does not provide a verified full-app
+container deployment, K3s installation, multi-computer operation, automatic failover or backup.
+The local development setup and its health checks do not establish those capabilities. The services
+have not had the public security review needed for exposure beyond loopback.
 
 To run the Playwright smoke test you also need its browser, once per machine:
 
