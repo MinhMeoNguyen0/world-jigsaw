@@ -177,7 +177,8 @@ containers, images and volumes. Run `docker context show` and `docker context ls
 selection and available contexts. On Linux, Docker documents a separate `desktop-linux` context for
 Docker Desktop and a `default` context that may refer to another engine
 ([Docker Desktop for Linux](https://docs.docker.com/desktop/setup/install/linux/)). Context names and
-availability depend on the installation. Compare the CLI context and Desktop on the actual machine;
+availability depend on the installation; the name `default` alone does not tell you whether its
+daemon is Docker Desktop. Compare the CLI context and Desktop on the actual machine;
 a list from another host or context does not prove what Desktop contains. Do not remove containers
 or volumes to make the view look tidy: they may contain data belonging to another project.
 
@@ -194,11 +195,33 @@ for an ordinary restart and preserve data before migration or replacement.
 
 ### What is planned
 
-A separate full-stack Compose implementation is underway. Its goal is to package the application
-services as well as their database dependencies for a single computer. It is not part of the
-verified workflow in this checkout; its final networking, identity, startup, persistence and recovery
-must be reviewed and tested before documenting deployment commands. A container image or a diagram
-is not proof that the complete stack works.
+A separate full-stack Compose implementation has been committed on a development branch, but is
+**unmerged and untested**. It is not available in this checkout. Its proposed local topology is:
+
+```mermaid
+flowchart LR
+  Browser[Browser on this computer] -->|127.0.0.1:8088| Web
+  subgraph Shared[Shared private container network namespace]
+    Web[Web: static files and nginx] -->|HTTP and WebSocket| Game[Game service]
+    Web -->|HTTP and SSE| Chat[Chat service]
+    Chat -->|session identity| Game
+  end
+  Game -->|private Compose network| GDB[(Game PostgreSQL)]
+  Chat -->|private Compose network| CDB[(Chat PostgreSQL)]
+  Game --- Lock[(Writer-lock volume)]
+  GDB --- GV[(Game data volume)]
+  CDB --- CV[(Chat data volume)]
+```
+
+The implementation describes five containers: web, game, chat and two PostgreSQL instances. Only
+the web port is intended to be published on loopback. The three application containers share a
+private network namespace; the databases use the Compose network. Separate named volumes are
+intended for the two databases and the game writer lock. The existing development Compose file and
+its volumes are separate. Startup health checks are intended to order dependencies, not guarantee
+ongoing recovery ([Docker startup order](https://docs.docker.com/compose/how-tos/startup-order/)).
+Do not scale the game writer or share its database across hosts. Its networking, identity, startup,
+persistence and recovery still need integration testing. No full-stack deployment commands or
+success claims belong to this guide until it is integrated and validated.
 
 A later self-hosting design proposes an orchestration layer such as K3s around the separately
 running services, starting on one computer and potentially adding compatible computers later. K3s
@@ -212,7 +235,7 @@ work and review.
 ```mermaid
 flowchart LR
   Now[Today: local development<br/>host app processes + database containers]
-  Compose[In progress: full-stack Compose<br/>packaging and integration to verify]
+  Compose[Unmerged: full-stack Compose<br/>integration and testing pending]
   Future[Future design: hosted orchestration<br/>one computer first; more later]
   Now -. future work .-> Compose
   Compose -. possible later work .-> Future
