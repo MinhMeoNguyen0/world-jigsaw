@@ -130,24 +130,98 @@ unconfirmed drafts and presence are lost on restart. Chat stores validation sett
 but messages are ephemeral and reconnect starts empty. Preserve and verify backups before replacing
 or migrating databases. No independent backup or same-day loss protection is provided by this setup.
 
-### Docker and infrastructure status
-
-The checked-in `docker-compose.yml` runs **only the two PostgreSQL services**. The web app, game
-backend and chat relay above are host processes, so Docker Desktop will not list them as containers.
-Docker Desktop shows resources belonging to its selected daemon/context; another context or host may
-show a different list. `docker context show`, `docker compose ps`, and `docker ps -a` help identify
-what the current CLI can see. Images alone are not running containers.
-
-A self-hosted orchestration design exists, but this checkout does not provide a verified full-app
-container deployment, K3s installation, multi-computer operation, automatic failover or backup.
-The local development setup and its health checks do not establish those capabilities. The services
-have not had the public security review needed for exposure beyond loopback.
-
 To run the Playwright smoke test you also need its browser, once per machine:
 
 ```sh
 pnpm --filter @world-jigsaw/web exec playwright install --with-deps chromium
 ```
+
+## Infrastructure: what runs where
+
+Infrastructure is the machinery that starts and connects the application and keeps its data. The
+current development setup needs **one computer**. The browser, web development server, game and
+chat all run on that computer; Docker Compose supplies two databases. Game and chat are separate
+services with separate databases. Arrows show connections, not additional computers.
+
+```mermaid
+flowchart LR
+  Browser[Browser on this computer] --> Web[Web development server<br/>host process :5173]
+  Web -->|game HTTP and WebSocket| Game[Game backend<br/>host process :8080]
+  Web -->|chat HTTP and stream| Chat[Chat relay<br/>host process :8081]
+  Chat -->|check session| Game
+  Game --> GameDB[(Game PostgreSQL<br/>container :5432)]
+  Chat --> ChatDB[(Chat PostgreSQL<br/>container :5433)]
+  GameDB --- GameVol[(Game volume)]
+  ChatDB --- ChatVol[(Chat volume)]
+```
+
+The ports shown are loopback defaults, not public network endpoints. Compose is a way to describe
+and manage services, networks and volumes together; a Compose service can be backed by containers
+([Docker Compose overview](https://docs.docker.com/compose/gettingstarted/)). In the checked-in
+`docker-compose.yml`, **only the databases are container services**. The web, game and chat
+commands in [Local setup](#local-setup) start ordinary host processes. The local developer workflow
+is the implemented path described here; its existing demo is evidence of local play, not a deployment
+or multi-device test.
+
+### Why Docker Desktop may look empty
+
+Docker Desktop's [Containers view](https://docs.docker.com/desktop/use-desktop/container/) shows
+containers, not every process running on the computer. Even with all three application processes
+running, this Compose file creates only the two database containers. Images are templates; an image
+can exist without a running container. `docker compose ps` shows containers for the current Compose
+project, while `docker ps -a` shows all containers visible to the selected Docker daemon, including
+stopped ones.
+
+A Docker **context** selects the daemon the CLI talks to. Different daemons can have different
+containers, images and volumes. Run `docker context show` and `docker context ls` to see the CLI's
+selection and available contexts. On Linux, Docker documents a separate `desktop-linux` context for
+Docker Desktop and a `default` context that may refer to another engine
+([Docker Desktop for Linux](https://docs.docker.com/desktop/setup/install/linux/)). Context names and
+availability depend on the installation. Compare the CLI context and Desktop on the actual machine;
+a list from another host or context does not prove what Desktop contains. Do not remove containers
+or volumes to make the view look tidy: they may contain data belonging to another project.
+
+### Data and recovery
+
+The game database stores confirmed game state and related records; the chat database stores chat
+validation settings. Chat messages, game drafts and presence are temporary. Compose declares a
+separate named volume for each database. [Docker's volume documentation](https://docs.docker.com/reference/compose-file/volumes/)
+describes volumes as persistent stores outside the container lifecycle. A normal container restart
+therefore need not erase its database, but deleting the volume does. A volume on the same computer is
+not an independent backup and cannot protect against losing that computer or disk. No verified
+backup or same-day loss protection is provided here. Follow [Check and recover](#check-and-recover)
+for an ordinary restart and preserve data before migration or replacement.
+
+### What is planned
+
+A separate full-stack Compose implementation is underway. Its goal is to package the application
+services as well as their database dependencies for a single computer. It is not part of the
+verified workflow in this checkout; its final networking, identity, startup, persistence and recovery
+must be reviewed and tested before documenting deployment commands. A container image or a diagram
+is not proof that the complete stack works.
+
+A later self-hosting design proposes an orchestration layer such as K3s around the separately
+running services, starting on one computer and potentially adding compatible computers later. K3s
+can register agent nodes to a server ([K3s architecture](https://docs.k3s.io/architecture)), but
+adding machines does not itself provide shared game state, database failover or a backup. The current
+backend's single-writer and loopback constraints must be addressed before a multi-host deployment.
+No K3s installation, public gateway, automatic failover or multi-computer deployment is provided or
+verified by this guide. Public access, authentication, TLS, abuse controls and recovery need further
+work and review.
+
+```mermaid
+flowchart LR
+  Now[Today: local development<br/>host app processes + database containers]
+  Compose[In progress: full-stack Compose<br/>packaging and integration to verify]
+  Future[Future design: hosted orchestration<br/>one computer first; more later]
+  Now -. future work .-> Compose
+  Compose -. possible later work .-> Future
+```
+
+The dotted arrows are a direction of work, not installed infrastructure or a guarantee of a
+particular deployment path. Use the same versioned code and configuration on compatible computers
+for consistency; independent databases still hold independent boards. The host must be running for
+this local setup to be available.
 
 ## Checks
 
