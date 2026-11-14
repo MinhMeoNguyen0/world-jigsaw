@@ -196,7 +196,11 @@ for an ordinary restart and preserve data before migration or replacement.
 ### What is planned
 
 A separate full-stack Compose implementation has been committed on a development branch, but is
-**unmerged and untested**. It is not available in this checkout. Its proposed local topology is:
+**unmerged** and is not available in this checkout. An isolated test built its images, brought all
+five containers to a healthy state, served the web page and loaded a disposable puzzle. A
+two-browser test exercised some multiplayer interactions but was stopped by a resource guard before
+completion; confirmation, chat delivery after confirmation and restart persistence remain unverified.
+Its proposed local topology is:
 
 ```mermaid
 flowchart LR
