@@ -55,7 +55,8 @@ setup; separate installations have separate data, not one shared game.
 
 ### Start the services
 
-1. From the repository root, install the web dependencies and start the databases:
+1. From the repository root, install the web dependencies. If using the supplied Docker databases,
+   start them and check their status:
 
    ```sh
    pnpm install --frozen-lockfile
@@ -63,7 +64,10 @@ setup; separate installations have separate data, not one shared game.
    docker compose ps
    ```
 
-   Wait for both databases to report healthy before starting the Java services. Compose binds the
+   If using existing databases instead, run only `pnpm install --frozen-lockfile` from that block,
+   ensure both databases are reachable, and configure the separate game and chat connection
+   settings described in their sections below. For Docker, wait for both databases to report
+   healthy before starting the Java services. Compose binds the
    game database to `127.0.0.1:5432` and chat to `127.0.0.1:5433`. Check for port conflicts if
    either cannot start. The default database names, users and passwords are local-only; see the
    backend and chat sections below for overrides when using existing PostgreSQL instances.
@@ -208,10 +212,8 @@ for an ordinary restart and preserve data before migration or replacement.
 
 ### What is planned
 
-A separate full-stack Compose implementation has been committed on a development branch, but is
-**unmerged** and is not available in this checkout. The candidate has undergone local and hosted
-full-stack tests; it is being updated and revalidated against newer game changes. Those results do
-not establish validation of the eventual merged revision. Its proposed local topology is:
+A separate full-stack Compose implementation is under development, but is **unmerged** and is not
+available in this checkout. Its proposed local topology is:
 
 ```mermaid
 flowchart LR
@@ -232,8 +234,8 @@ The implementation describes five containers: web, game, chat and two PostgreSQL
 the web port is intended to be published on loopback. The three application containers share a
 private network namespace; the databases use the Compose network. Separate named volumes are
 intended for the two databases and the game writer lock. The existing development Compose file and
-its volumes are separate. The candidate's `deploy/local/README.md` describes its setup and fixture
-import. Because the application containers share a namespace, its current instructions call for
+its volumes are separate. Because the application containers share a namespace, the candidate's
+instructions call for
 recreating game and chat when web is recreated. Startup health checks order dependencies, but do not
 guarantee ongoing recovery ([Docker startup order](https://docs.docker.com/compose/how-tos/startup-order/)).
 Do not scale the game writer, replace its lock volume while it runs, or share its database across
