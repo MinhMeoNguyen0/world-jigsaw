@@ -73,13 +73,15 @@ setup; separate installations have separate data, not one shared game.
 
    ```sh
    cd services/backend
-   ./gradlew bootRun --args="--game-import-day=$(date -u +%F) --game-import-file=../../packages/generator/fixtures/hoi-an-expanded-60.json"
+   ./gradlew bootRun --args="--game-import-day=$(date -u +%F) --game-import-file=../../packages/generator/fixtures/hoi-an-compact-60.json"
    ```
 
    Flyway applies the database migrations at startup. The import commits a board and fails if the
    day or puzzle conflicts with existing data. Do not repeat it on a normal restart: use
    `./gradlew bootRun` without import arguments. Each UTC day needs an appropriate imported board;
-   without one the current-game endpoint returns `PUZZLE_UNAVAILABLE`. See
+   without one the current-game endpoint returns `PUZZLE_UNAVAILABLE`. The fixture has a fixed
+   puzzle ID and cannot be reused for another day in the same database; each later day needs a
+   distinct validated definition. See
    [Game board import and reads](#game-board-import-and-reads) before importing into existing data.
 
 3. In a second terminal, start the separate chat relay. It needs its own database and, by default,
@@ -129,6 +131,17 @@ removing volumes destroys that data. Confirmed game state is stored in the game 
 unconfirmed drafts and presence are lost on restart. Chat stores validation settings in its database,
 but messages are ephemeral and reconnect starts empty. Preserve and verify backups before replacing
 or migrating databases. No independent backup or same-day loss protection is provided by this setup.
+
+Players on the same puzzle can see each other's pointers while they are over the board. Pointers
+are temporary and may disappear when updates stop. If no moves remain, dragging and rotation are
+disabled; confirm or undo pending moves when prompted, or retry move availability if it cannot be
+loaded. An invalid placement leaves the last accepted preview in place. The board opens fitted at
+1×; use the zoom controls to inspect it more closely or fit the whole canvas again.
+During reconnection or resynchronization, recently visible joined previews may remain on screen
+temporarily, marked unconfirmed; they can change when synchronization completes.
+
+The [multiplayer latency assessment](docs/multiplayer-latency-assessment.md) describes the local
+measurements, gameplay networking options, and infrastructure observations.
 
 To run the Playwright smoke test you also need its browser, once per machine:
 
@@ -196,11 +209,9 @@ for an ordinary restart and preserve data before migration or replacement.
 ### What is planned
 
 A separate full-stack Compose implementation has been committed on a development branch, but is
-**unmerged** and is not available in this checkout. An isolated test built its images, brought all
-five containers to a healthy state, served the web page and loaded a disposable puzzle. A
-two-browser test exercised some multiplayer interactions but was stopped by a resource guard before
-completion; confirmation, chat delivery after confirmation and restart persistence remain unverified.
-Its proposed local topology is:
+**unmerged** and is not available in this checkout. The candidate has undergone local and hosted
+full-stack tests; it is being updated and revalidated against newer game changes. Those results do
+not establish validation of the eventual merged revision. Its proposed local topology is:
 
 ```mermaid
 flowchart LR
@@ -221,11 +232,12 @@ The implementation describes five containers: web, game, chat and two PostgreSQL
 the web port is intended to be published on loopback. The three application containers share a
 private network namespace; the databases use the Compose network. Separate named volumes are
 intended for the two databases and the game writer lock. The existing development Compose file and
-its volumes are separate. Startup health checks are intended to order dependencies, not guarantee
-ongoing recovery ([Docker startup order](https://docs.docker.com/compose/how-tos/startup-order/)).
-Do not scale the game writer or share its database across hosts. Its networking, identity, startup,
-persistence and recovery still need integration testing. No full-stack deployment commands or
-success claims belong to this guide until it is integrated and validated.
+its volumes are separate. The candidate's `deploy/local/README.md` describes its setup and fixture
+import. Because the application containers share a namespace, its current instructions call for
+recreating game and chat when web is recreated. Startup health checks order dependencies, but do not
+guarantee ongoing recovery ([Docker startup order](https://docs.docker.com/compose/how-tos/startup-order/)).
+Do not scale the game writer, replace its lock volume while it runs, or share its database across
+hosts. Check the final merged instructions and validation results before using this deployment.
 
 A later self-hosting design proposes an orchestration layer such as K3s around the separately
 running services, starting on one computer and potentially adding compatible computers later. K3s
@@ -337,9 +349,8 @@ saved board. Lost Confirm replies can be retried with the same command ID and pa
 `GET /api/v1/game/commands/{commandId}`; an unknown old-puzzle command can supply `?puzzleId=`.
 Receipts and identifier tombstones are retained indefinitely in this local prototype.
 
-Puzzle shapes are fixed by the imported shared definition and cannot be changed by players. New
-default-generated puzzles use a larger play surface; already imported boards retain their existing
-boundary and move history.
+Puzzle shapes are fixed by the imported shared definition and cannot be changed by players. See the
+[generator documentation](packages/generator/README.md) for layout and existing-board behavior.
 The presence endpoint reports live game subscriptions, and the turn summary reports server-calculated pending move charges.
 
 The [turn wire note](services/backend/TURN-WIRE.md) explains the local v1 join request and outgoing
@@ -365,7 +376,7 @@ backend does not connect to it. A trusted operator can import a JSON document wi
 and `snapshot` fields, assigning its UTC day explicitly. For example, from `services/backend`:
 
 ```sh
-./gradlew bootRun --args='--game-import-day=2026-11-07 --game-import-file=../../packages/generator/fixtures/hoi-an-expanded-60.json'
+./gradlew bootRun --args='--game-import-day=2026-11-07 --game-import-file=../../packages/generator/fixtures/hoi-an-compact-60.json'
 ```
 
 Replace the example date with the current UTC date. Import runs once during startup and fails startup on invalid input, a conflicting puzzle ID or UTC day, or an existing
@@ -375,9 +386,10 @@ snapshot identity, bounds, contour continuity, reciprocal edge geometry and comp
 membership. It commits the definition and canonical board together. It does not verify all geometry,
 collision or game rules; generated content needs further validation before production use.
 
-With a fresh disposable database and the Hoi An fixture imported, start the game, chat and web
-services and run `pnpm --filter @world-jigsaw/web test:integration` to exercise two independent
-browser sessions. This test changes the imported board; do not point it at data you want to keep.
+To exercise two independent browser sessions, use a separate fresh disposable database imported with
+`hoi-an-expanded-60.json`, start the game, chat and web services, and run
+`pnpm --filter @world-jigsaw/web test:integration`. This test changes the imported board; do not
+point it at data you want to keep.
 The reviewed collision-pair regression uses a separate disposable database imported with
 `hoi-an-surround-60.json` and runs with `pnpm --filter @world-jigsaw/web test:collision-integration`.
 
