@@ -213,7 +213,10 @@ for an ordinary restart and preserve data before migration or replacement.
 ### What is planned
 
 A separate full-stack Compose implementation is under development, but is **unmerged** and is not
-available in this checkout. Its proposed local topology is:
+available in this checkout. [Its candidate validation](https://github.com/MinhMeoNguyen0/world-jigsaw/pull/27)
+reports live integration scenarios and a passing full-stack CI check for commit
+`a1a7d685128bbe457b2202b907db87fe9137fd6e`; an integrated deployment from this checkout has not
+been verified. Its proposed local topology is:
 
 ```mermaid
 flowchart LR
@@ -253,7 +256,7 @@ work and review.
 ```mermaid
 flowchart LR
   Now[Today: local development<br/>host app processes + database containers]
-  Compose[Unmerged: full-stack Compose<br/>integration and testing pending]
+  Compose[Unmerged: full-stack Compose<br/>candidate tested; integration here unverified]
   Future[Future design: hosted orchestration<br/>one computer first; more later]
   Now -. future work .-> Compose
   Compose -. possible later work .-> Future
