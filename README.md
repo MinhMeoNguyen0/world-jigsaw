@@ -34,29 +34,23 @@ The [shared v1 contract](packages/contracts/README.md) describes the wire used b
 
 ## Local infrastructure
 
-Self-hosting currently means running the full stack on one computer with Docker Compose. Docker
-builds separate web, game and chat images and starts a private PostgreSQL database for each service:
+Choose one of two private, single-computer workflows:
 
-```text
-Browser on this computer
-        | 127.0.0.1:8088
-        v
-Web / gateway ---- loopback ---- game ---- game database ---- game data volume
-        |                         |
-        |                    writer-lock volume
-        +--------- loopback ---- chat ---- chat database ---- chat data volume
-```
+- **Full-stack containers:** Docker Compose runs web, game, chat and two databases. Follow the
+  [full-stack container guide](deploy/local/README.md) for prerequisites, startup, fixture import,
+  health checks and shutdown. The browser connects at `http://127.0.0.1:8088`.
+- **Host-process development:** run web, game and chat in separate terminals, with two databases
+  supplied by Docker or configured independently. Follow [Local setup](#local-setup) below. The
+  browser connects at `http://127.0.0.1:5173`.
 
-The gateway, game and chat share a network namespace; only the gateway is published on the host's
-loopback interface. Chat checks player sessions with the game service. The game backend owns its
-database and runs independently of the hosting tooling. Named volumes retain data on this host, but
-are not backups. This private setup does not support other computers or public access; Kubernetes
-and backups are deferred. See the
-[full-stack container guide](deploy/local/README.md) for startup, puzzle import, and shutdown.
+The supplied Docker configurations use separate database volumes and do not automatically share
+boards or sessions.
+Both bind to loopback and are intended for browsers on the same computer. The
+[infrastructure diagrams](#infrastructure-what-runs-where) show how the services connect.
 
 ## Local setup
 
-This is a private, single-computer development setup. The web app, game backend and chat relay
+This is the host-process development workflow. The web app, game backend and chat relay
 are separate host processes; the game and chat use separate PostgreSQL databases. The browser
 and all services must run on the same computer. The Vite proxy and service identity checks use
 loopback addresses, so this is not a setup for other computers to join over a network. Use the
@@ -89,8 +83,8 @@ setup; separate installations have separate data, not one shared game.
    If using existing databases instead, run only `pnpm install --frozen-lockfile` from that block,
    ensure both databases are reachable, and configure the separate game and chat connection
    settings described in their sections below. For Docker, wait for both databases to report
-   healthy before starting the Java services. Compose binds the
-   game database to `127.0.0.1:5432` and chat to `127.0.0.1:5433`. Check for port conflicts if
+   healthy before starting the Java services. Compose binds the game database to `127.0.0.1:5432`
+   and chat to `127.0.0.1:5433`. Check for port conflicts if
    either cannot start. The default database names, users and passwords are local-only; see the
    backend and chat sections below for overrides when using existing PostgreSQL instances.
 
@@ -133,7 +127,8 @@ setup; separate installations have separate data, not one shared game.
 
 ### Check and recover
 
-With the services running, use these checks from another terminal:
+With the services running, use these checks from another terminal. The Compose status check applies
+only if you started the supplied Docker databases:
 
 ```sh
 docker compose ps
@@ -178,7 +173,7 @@ pnpm --filter @world-jigsaw/web exec playwright install --with-deps chromium
 ## Infrastructure: what runs where
 
 Infrastructure is the machinery that starts and connects the application and keeps its data. The
-current development setup needs **one computer**. The browser, web development server, game and
+host-process development setup needs **one computer**. The browser, web development server, game and
 chat all run on that computer; Docker Compose supplies two databases. Game and chat are separate
 services with separate databases. Arrows show connections, not additional computers.
 
@@ -205,11 +200,12 @@ or multi-device test.
 ### Why Docker Desktop may look empty
 
 Docker Desktop's [Containers view](https://docs.docker.com/desktop/use-desktop/container/) shows
-containers, not every process running on the computer. Even with all three application processes
-running, this Compose file creates only the two database containers. Images are templates; an image
-can exist without a running container. `docker compose ps` shows containers for the current Compose
-project, while `docker ps -a` shows all containers visible to the selected Docker daemon, including
-stopped ones.
+containers, not every process running on the computer. The root development Compose file creates
+only the two database containers, even when all three host application processes are running. The
+full-stack Compose project creates five containers when started. Images are templates; an image can
+exist without a running container. `docker compose ps` shows the root development project; use
+`docker compose -f deploy/local/compose.yml ps` for the full-stack project. `docker ps -a` shows all
+containers visible to the selected Docker daemon, including stopped ones.
 
 A Docker **context** selects the daemon the CLI talks to. Different daemons can have different
 containers, images and volumes. Run `docker context show` and `docker context ls` to see the CLI's
@@ -230,15 +226,15 @@ describes volumes as persistent stores outside the container lifecycle. A normal
 therefore need not erase its database, but deleting the volume does. A volume on the same computer is
 not an independent backup and cannot protect against losing that computer or disk. No verified
 backup or same-day loss protection is provided here. Follow [Check and recover](#check-and-recover)
-for an ordinary restart and preserve data before migration or replacement.
+for the host-process workflow, or the [container guide](deploy/local/README.md) for the full-stack
+workflow. Preserve data before migration or replacement.
 
-### What is planned
+### Full-stack Compose
 
-A separate full-stack Compose implementation is under development, but is **unmerged** and is not
-available in this checkout. [Its candidate validation](https://github.com/MinhMeoNguyen0/world-jigsaw/pull/27)
-reports live integration scenarios and a passing full-stack CI check for commit
-`a1a7d685128bbe457b2202b907db87fe9137fd6e`; an integrated deployment from this checkout has not
-been verified. Its proposed local topology is:
+The [full-stack container guide](deploy/local/README.md) describes the implemented private stack,
+including startup, fixture import and recovery. The browser connects to nginx on loopback; web,
+game and chat are separate containers sharing a private network namespace. The databases have
+separate containers and named volumes, and the game has a writer-lock volume.
 
 ```mermaid
 flowchart LR
@@ -255,16 +251,15 @@ flowchart LR
   CDB --- CV[(Chat data volume)]
 ```
 
-The implementation describes five containers: web, game, chat and two PostgreSQL instances. Only
-the web port is intended to be published on loopback. The three application containers share a
-private network namespace; the databases use the Compose network. Separate named volumes are
-intended for the two databases and the game writer lock. The existing development Compose file and
-its volumes are separate. Because the application containers share a namespace, the candidate's
-instructions call for
-recreating game and chat when web is recreated. Startup health checks order dependencies, but do not
+Only the web port is published on host loopback. This stack uses a separate Compose project and
+volumes from the root development databases. If web is recreated, recreate game and chat as well
+because they share its network namespace. Startup health checks order dependencies, but do not
 guarantee ongoing recovery ([Docker startup order](https://docs.docker.com/compose/how-tos/startup-order/)).
 Do not scale the game writer, replace its lock volume while it runs, or share its database across
-hosts. Check the final merged instructions and validation results before using this deployment.
+hosts. The Compose integration workflow tests a disposable stack, including two-client game and
+chat, confirmation and a game restart; it does not establish public or multi-computer readiness.
+
+### Future hosting
 
 A later self-hosting design proposes an orchestration layer such as K3s around the separately
 running services, starting on one computer and potentially adding compatible computers later. K3s
@@ -275,19 +270,9 @@ No K3s installation, public gateway, automatic failover or multi-computer deploy
 verified by this guide. Public access, authentication, TLS, abuse controls and recovery need further
 work and review.
 
-```mermaid
-flowchart LR
-  Now[Today: local development<br/>host app processes + database containers]
-  Compose[Unmerged: full-stack Compose<br/>candidate tested; integration here unverified]
-  Future[Future design: hosted orchestration<br/>one computer first; more later]
-  Now -. future work .-> Compose
-  Compose -. possible later work .-> Future
-```
-
-The dotted arrows are a direction of work, not installed infrastructure or a guarantee of a
-particular deployment path. Use the same versioned code and configuration on compatible computers
-for consistency; independent databases still hold independent boards. The host must be running for
-this local setup to be available.
+Use the same versioned code and configuration on compatible computers for consistency; independent
+databases still hold independent boards. The host must be running for either local setup to be
+available.
 
 ## Checks
 
