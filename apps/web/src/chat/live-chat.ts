@@ -16,6 +16,22 @@ export type ChatSendResult = 'accepted' | 'unavailable' | 'unknown' | 'invalid'
 const MAX_BODY_BYTES = 64 * 1024
 const MAX_EVENT_CHARS = 64 * 1024
 const MAX_DISPLAYED_MESSAGES = 100
+const REQUEST_TIMEOUT_MS = 15000
+
+async function withDeadline<T>(controller: AbortController, work: () => Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort()
+      reject(new Error('Chat request timed out'))
+    }, REQUEST_TIMEOUT_MS)
+  })
+  try {
+    return await Promise.race([work(), timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 /** Live only: displayed messages are discarded on disconnect or reconnect. */
 export class LiveChat {
@@ -48,12 +64,14 @@ export class LiveChat {
     this.controller = controller
     this.update({ connection: 'connecting', messages: [] })
     try {
-      const response = await this.deps.fetch('/api/v1/chat/stream', {
-        headers: { Accept: 'text/event-stream' },
-        credentials: 'same-origin',
-        signal: controller.signal,
-        cache: 'no-store',
-      })
+      const response = await withDeadline(controller, () =>
+        this.deps.fetch('/api/v1/chat/stream', {
+          headers: { Accept: 'text/event-stream' },
+          credentials: 'same-origin',
+          signal: controller.signal,
+          cache: 'no-store',
+        }),
+      )
       if (generation !== this.generation) return
       if (
         !response.ok ||
@@ -88,21 +106,25 @@ export class LiveChat {
     )
       return 'invalid'
     try {
-      const response = await this.deps.fetch('/api/v1/chat/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        body,
+      const controller = new AbortController()
+      return await withDeadline<ChatSendResult>(controller, async () => {
+        const response = await this.deps.fetch('/api/v1/chat/messages', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          signal: controller.signal,
+          body,
+        })
+        if (!response.ok) return response.status >= 500 ? 'unavailable' : 'invalid'
+        if (response.status !== 202) return 'unknown'
+        const result: unknown = await response.json()
+        if (
+          !validate('ChatAccepted', result).valid ||
+          (result as ChatAccepted).messageId !== messageId
+        )
+          return 'unknown'
+        return 'accepted'
       })
-      if (!response.ok) return response.status >= 500 ? 'unavailable' : 'invalid'
-      if (response.status !== 202) return 'unknown'
-      const result: unknown = await response.json()
-      if (
-        !validate('ChatAccepted', result).valid ||
-        (result as ChatAccepted).messageId !== messageId
-      )
-        return 'unknown'
-      return 'accepted'
     } catch {
       // The relay may have delivered the request before the response was lost. Do not retry it.
       return 'unknown'

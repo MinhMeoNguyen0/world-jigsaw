@@ -11,7 +11,8 @@ close, disconnect or reconnect. The consumer decides when to reconnect; disconne
 when the view is no longer in use. There is no transcript or replay. The browser's
 character count is advisory: the server applies the authoritative Unicode 15.1
 40-grapheme limit and normalization. The adapter rejects serialized request bodies
-larger than 64 KiB.
+larger than 64 KiB. Opening the stream and each send response have a 15-second deadline;
+a stalled open disconnects, and a timed-out send has an unknown outcome.
 
 `send(text)` resolves to `accepted` when the relay acknowledges queueing to at least one
 stream, `invalid` for a rejected request, `unavailable` when the relay is unavailable,

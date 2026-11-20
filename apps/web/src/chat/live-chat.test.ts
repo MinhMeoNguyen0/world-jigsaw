@@ -70,6 +70,64 @@ describe('live chat', () => {
     h.chat.disconnect()
   })
 
+  it('times out a stalled stream connection and allows another attempt', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetcher = vi.fn<typeof fetch>().mockImplementationOnce(() => new Promise(() => {}))
+      const chat = new LiveChat({ fetch: fetcher, id: () => messageId })
+      let state!: LiveChatState
+      chat.subscribe((next) => {
+        state = next
+      })
+      const connection = chat.connect()
+      expect(state.connection).toBe('connecting')
+      await vi.advanceTimersByTimeAsync(15000)
+      await connection
+      expect(state.connection).toBe('disconnected')
+      expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+      fetcher.mockResolvedValueOnce(
+        new Response(new ReadableStream(), { headers: { 'Content-Type': 'text/event-stream' } }),
+      )
+      await chat.connect()
+      expect(state.connection).toBe('ready')
+      chat.disconnect()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps a healthy idle stream open after the connection deadline', async () => {
+    vi.useFakeTimers()
+    try {
+      const h = harness()
+      await h.chat.connect()
+      await vi.advanceTimersByTimeAsync(15000)
+      expect(h.state().connection).toBe('ready')
+      expect(h.fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(false)
+      h.chat.disconnect()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('treats a timed-out send as unknown without retrying, including a stalled response body', async () => {
+    vi.useFakeTimers()
+    try {
+      const h = harness()
+      await h.chat.connect()
+      h.fetcher.mockResolvedValueOnce(new Response(new ReadableStream(), { status: 202 }))
+      const pending = h.chat.send('may already have arrived')
+      await vi.advanceTimersByTimeAsync(15000)
+      expect(await pending).toBe('unknown')
+      expect(h.fetcher.mock.calls[1]?.[1]?.signal?.aborted).toBe(true)
+      expect(h.fetcher).toHaveBeenCalledTimes(2)
+      expect(h.state().connection).toBe('ready')
+      h.chat.disconnect()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('ignores invalid events and clears messages when the stream closes', async () => {
     const h = harness()
     await h.chat.connect()
