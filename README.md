@@ -270,6 +270,13 @@ No K3s installation, public gateway, automatic failover or multi-computer deploy
 verified by this guide. Public access, authentication, TLS, abuse controls and recovery need further
 work and review.
 
+For a future VPS near $5 per month, first measure the combined memory, CPU and disk needs of the
+two Java services, web server and databases under realistic use, including startup and recovery.
+For context, [DigitalOcean's published basic prices](https://www.digitalocean.com/pricing/droplets)
+list a 512 MiB instance at $4/month and 1 GiB at $6/month; backups cost extra. Prices and available
+plans change. Neither size has been validated for this stack, and the local Compose configuration is
+not a public deployment. Budget for independent backups and their restore tests as well as the host.
+
 Use the same versioned code and configuration on compatible computers for consistency; independent
 databases still hold independent boards. The host must be running for either local setup to be
 available.
