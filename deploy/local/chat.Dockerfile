@@ -1,5 +1,6 @@
 FROM eclipse-temurin:21-jdk AS build
 WORKDIR /src/services/chat
+COPY services/shared /src/services/shared
 COPY services/chat ./
 RUN ./gradlew --no-daemon installDist
 

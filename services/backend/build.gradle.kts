@@ -13,6 +13,8 @@ java {
     }
 }
 
+sourceSets.main { java.srcDir("../shared/src/main/java") }
+
 repositories {
     mavenCentral()
 }

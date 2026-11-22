@@ -35,7 +35,7 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 import org.springframework.web.socket.server.HandshakeInterceptor;
 
-/** Authenticated local WebSocket. Each peer has a bounded, isolated outgoing queue. */
+/** Authenticated game WebSocket. Each peer has a bounded, isolated outgoing queue. */
 @Component
 class GameStream extends TextWebSocketHandler {
   private final ObjectMapper mapper =
@@ -413,8 +413,10 @@ class GameStream extends TextWebSocketHandler {
 @Component
 class LocalStreamHandshake implements HandshakeInterceptor {
   private final LocalSessions sessions;
+  private final GameRequestOrigin origin;
 
-  LocalStreamHandshake(LocalSessions sessions) {
+  LocalStreamHandshake(LocalSessions sessions, GameRequestOrigin origin) {
+    this.origin = origin;
     this.sessions = sessions;
   }
 
@@ -425,7 +427,7 @@ class LocalStreamHandshake implements HandshakeInterceptor {
       WebSocketHandler handler,
       Map<String, Object> attributes) {
     if (!(request instanceof ServletServerHttpRequest servlet)
-        || !LocalSessions.sameOrigin(servlet.getServletRequest())) {
+        || !origin.allowsBrowser(servlet.getServletRequest(), true)) {
       response.setStatusCode(HttpStatus.FORBIDDEN);
       return false;
     }
@@ -455,14 +457,18 @@ class LocalStreamHandshake implements HandshakeInterceptor {
 class StreamConfiguration implements WebSocketConfigurer {
   private final GameStream stream;
   private final LocalStreamHandshake handshake;
+  private final GameRequestOrigin origin;
 
-  StreamConfiguration(GameStream stream, LocalStreamHandshake handshake) {
+  StreamConfiguration(GameStream stream, LocalStreamHandshake handshake, GameRequestOrigin origin) {
+    this.origin = origin;
     this.stream = stream;
     this.handshake = handshake;
   }
 
   @Override
   public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
-    registry.addHandler(stream, "/api/v1/game/stream").addInterceptors(handshake);
+    var registration = registry.addHandler(stream, "/api/v1/game/stream").addInterceptors(handshake);
+    // The servlet sees plain HTTP after TLS termination. Spring also checks the WS origin.
+    origin.publicOrigin.ifPresent(site -> registration.setAllowedOrigins(site.serialized()));
   }
 }

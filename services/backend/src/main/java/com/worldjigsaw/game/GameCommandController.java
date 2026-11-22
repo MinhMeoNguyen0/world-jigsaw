@@ -27,10 +27,16 @@ class GameCommandController {
   private final GameWireValidator wire;
   private final GameCoordinator game;
   private final GameStream stream;
+  private final GameRequestOrigin origin;
   private final ObjectMapper mapper = new ObjectMapper();
 
   GameCommandController(
-      LocalSessions sessions, GameWireValidator wire, GameCoordinator game, GameStream stream) {
+      LocalSessions sessions,
+      GameWireValidator wire,
+      GameCoordinator game,
+      GameStream stream,
+      GameRequestOrigin origin) {
+    this.origin = origin;
     this.sessions = sessions;
     this.wire = wire;
     this.game = game;
@@ -131,7 +137,7 @@ class GameCommandController {
   }
 
   private UUID subject(HttpServletRequest request, boolean originRequired) {
-    if (originRequired && !LocalSessions.sameOrigin(request))
+    if (!origin.allowsBrowser(request, originRequired))
       throw new HttpFailure("FORBIDDEN", "Origin is not allowed");
     LocalSessions.Session session = sessions.lookup(LocalSessions.cookie(request));
     if (session == null) throw new HttpFailure("UNAUTHENTICATED", "Session is required");

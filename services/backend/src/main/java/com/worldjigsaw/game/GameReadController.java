@@ -9,19 +9,24 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 class GameReadController {
   private final LocalSessions sessions;
   private final GameCoordinator coordinator;
+  private final GameRequestOrigin origin;
 
-  GameReadController(LocalSessions sessions, GameCoordinator coordinator) {
+  GameReadController(LocalSessions sessions, GameCoordinator coordinator, GameRequestOrigin origin) {
+    this.origin = origin;
     this.sessions = sessions;
     this.coordinator = coordinator;
   }
 
   @GetMapping("/api/v1/game/current")
   Map<String, Object> current(HttpServletRequest request, HttpServletResponse response) {
+    if (!origin.allowsBrowser(request, false))
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Origin is not allowed");
     LocalSessions.Session session = sessions.lookup(LocalSessions.cookie(request));
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("Vary", "Cookie");

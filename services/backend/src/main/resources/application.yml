@@ -1,5 +1,6 @@
 # This prototype has no public authentication or security review. Keep it local by default.
 server:
+  forward-headers-strategy: none
   address: 127.0.0.1
 
 spring:

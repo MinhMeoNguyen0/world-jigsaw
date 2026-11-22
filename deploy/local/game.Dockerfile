@@ -1,5 +1,6 @@
 FROM eclipse-temurin:21-jdk AS build
 WORKDIR /src
+COPY services/shared services/shared
 COPY services/backend services/backend
 COPY packages/contracts/v1/schema.json packages/contracts/v1/schema.json
 WORKDIR /src/services/backend
