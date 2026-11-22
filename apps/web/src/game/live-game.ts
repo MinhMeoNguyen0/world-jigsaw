@@ -15,6 +15,8 @@ import type {
   PreviewRejected,
   PreviewAcceptedV2,
   SubscribedV2,
+  ResyncRequired,
+  Session,
   PreviewState,
   PuzzleChanged,
   Subscribed,
@@ -134,6 +136,23 @@ async function verifyGame(game: CurrentGame) {
   if (checksum !== actual) throw new Error('Definition checksum mismatch')
 }
 
+function matchesDraft(
+  candidate: DraftProof | null,
+  reply: Pick<SubscribedV2, 'ownTurn' | 'draftRevision' | 'nextSequence' | 'actions'>,
+) {
+  return Boolean(
+    candidate &&
+    reply.ownTurn &&
+    sameId(candidate.turn.puzzleId, reply.ownTurn.puzzleId) &&
+    sameId(candidate.turn.turnId, reply.ownTurn.turnId) &&
+    candidate.turn.generation === reply.ownTurn.generation &&
+    candidate.turn.turnRevision === reply.ownTurn.turnRevision &&
+    candidate.revision === reply.draftRevision &&
+    candidate.nextSequence === reply.nextSequence &&
+    canonical(candidate.actions) === canonical(reply.actions),
+  )
+}
+
 export class LiveGame {
   private state: LiveGameState = {
     connection: 'disconnected',
@@ -155,7 +174,12 @@ export class LiveGame {
   private recoveryTimer: ReturnType<typeof setTimeout> | null = null
   private peerRecoveryTimer: ReturnType<typeof setTimeout> | null = null
   private previewDeadlines = new Map<string, number>()
-  private currentReadStarted = 0
+  private currentClock = { started: 0, wallTime: 0, serverTime: NaN, endsAt: NaN }
+  private undoHandoff: {
+    request: UndoV2
+    sessionExpiresAt: string
+    timer: ReturnType<typeof setTimeout>
+  } | null = null
   private socket: Socket | null = null
   private epoch = 0
   private history: BoardEventHistory = { byVersion: new Map(), eventIds: new Set() }
@@ -261,10 +285,7 @@ export class LiveGame {
       return null
     // The server sampled serverTime after the current-game request began. Subtracting
     // the entire elapsed request time gives a conservative lease/rollover bound.
-    const remaining =
-      Math.min(Date.parse(turn.expiresAt), Date.parse(game.endsAt)) -
-      Date.parse(game.serverTime) -
-      (performance.now() - this.currentReadStarted)
+    const remaining = this.remainingLease(turn.expiresAt)
     if (!Number.isFinite(remaining) || remaining <= 0) return null
     this.clearRecoveryView()
     this.recoveryTimer = setTimeout(() => {
@@ -300,12 +321,8 @@ export class LiveGame {
     )
   }
 
-  private previewDeadline(preview: Preview, game: CurrentGame): number {
-    return (
-      this.currentReadStarted +
-      Math.min(Date.parse(preview.expiresAt), Date.parse(game.endsAt)) -
-      Date.parse(game.serverTime)
-    )
+  private previewDeadline(preview: Preview): number {
+    return performance.now() + this.remainingLease(preview.expiresAt)
   }
 
   private retainPeerRecovery(
@@ -361,8 +378,21 @@ export class LiveGame {
     return checked<T>(name, value)
   }
 
-  /** Reconnect always obtains a fresh current game and a fresh atomic subscription. */
-  async connect(): Promise<void> {
+  /** Explicit reconnects always re-read the current game. */
+  connect(): Promise<void> {
+    return this.reconnect(null)
+  }
+
+  // A full read verifies the geometry. Storage pins its checksum and UTC close
+  // to the puzzle ID and definition version. Keep the original clock sample,
+  // including HTTP transit and wall time spent asleep between subscriptions.
+  private remainingLease(expiresAt: string) {
+    const { started, wallTime, serverTime, endsAt } = this.currentClock
+    const elapsed = Math.max(performance.now() - started, Date.now() - wallTime)
+    return Math.min(Date.parse(expiresAt), endsAt) - serverTime - elapsed
+  }
+
+  private async reconnect(undo: UndoV2 | null): Promise<void> {
     const recoveryView = this.retainRecoveryView() ?? this.state.recoveryView
     const peerRecoveryViews = this.retainPeerRecovery()
     this.previewDeadlines.clear()
@@ -385,67 +415,35 @@ export class LiveGame {
     })
     if (epoch !== this.epoch) return
     try {
-      await this.request('/api/v1/session', 'Session', {})
+      const session = await this.request<Session>('/api/v1/session', 'Session', {})
       if (epoch !== this.epoch) return
-      const currentReadStarted = performance.now()
-      const game = await this.request<CurrentGame>('/api/v1/game/current', 'CurrentGame')
-      await verifyGame(game)
-      if (epoch !== this.epoch) return
-      this.currentReadStarted = currentReadStarted
-      this.uncertainDraft = Boolean(game.ownTurn)
+      const cached = this.state.game
+      const turn = cached?.ownTurn
+      let game: CurrentGame | null
       if (
-        this.beginRequest &&
-        (game.ownTurn || !sameId(this.beginRequest.puzzleId, game.snapshot.puzzleId))
-      )
-        this.beginRequest = null
-      if (this.cancelRequest && !sameId(this.cancelRequest.puzzleId, game.snapshot.puzzleId))
-        this.cancelRequest = null
-      if (this.undoRequest && !sameId(this.undoRequest.puzzleId, game.snapshot.puzzleId)) {
-        this.undoRequest = null
-        this.undoBaseProof = null
+        undo &&
+        cached &&
+        turn &&
+        sameId(turn.turnId, undo.turnId) &&
+        sameId(turn.puzzleId, undo.puzzleId) &&
+        turn.generation === undo.generation &&
+        turn.turnRevision === undo.turnRevision &&
+        this.remainingLease(turn.expiresAt) > 0 &&
+        this.remainingLease(session.expiresAt) > 0
+      ) {
+        game = cached
+        const timer = setTimeout(
+          () => {
+            if (epoch === this.epoch && this.undoHandoff) this.refreshAfterUndoMismatch()
+          },
+          Math.min(5000, this.remainingLease(turn.expiresAt)),
+        )
+        this.undoHandoff = { request: undo, sessionExpiresAt: session.expiresAt, timer }
+        this.publish({ connection: 'resyncing' })
+      } else {
+        game = await this.readCurrent(epoch)
       }
-      this.history = { byVersion: new Map(), eventIds: new Set() }
-      const view = this.state.recoveryView
-      const previous = this.state.game
-      const sameDefinition =
-        previous &&
-        previous.day === game.day &&
-        sameId(previous.snapshot.puzzleId, game.snapshot.puzzleId) &&
-        previous.definition.checksum === game.definition.checksum
-      // verifyGame checked the fetched geometry before we reuse the previous instance.
-      if (sameDefinition) game.definition = previous.definition
-      const keepView =
-        view &&
-        sameDefinition &&
-        game.ownTurn &&
-        sameId(game.ownTurn.turnId, view.turn.turnId) &&
-        ((game.ownTurn.generation === view.turn.generation &&
-          game.ownTurn.turnRevision === view.turn.turnRevision) ||
-          (view.awaitingUndo &&
-            game.ownTurn.generation === view.turn.generation + 1 &&
-            game.ownTurn.turnRevision === view.turn.turnRevision + 1))
-      if (!keepView) this.clearRecoveryView()
-      const endDeadline = currentReadStarted + Date.parse(game.endsAt) - Date.parse(game.serverTime)
-      const peerViews = sameDefinition
-        ? Object.fromEntries(
-            Object.entries(this.state.peerRecoveryViews)
-              .map(
-                ([key, peer]) =>
-                  [key, { ...peer, deadline: Math.min(peer.deadline, endDeadline) }] as const,
-              )
-              .filter(
-                ([, peer]) => Number.isFinite(peer.deadline) && peer.deadline > performance.now(),
-              ),
-          )
-        : {}
-      this.schedulePeerRecovery(peerViews)
-      this.publish({
-        game,
-        connection: 'resyncing',
-        recoveryView: keepView ? view : null,
-        peerRecoveryViews: peerViews,
-      })
-      if (epoch !== this.epoch) return
+      if (!game || epoch !== this.epoch) return
       const url = new URL('/api/v1/game/stream', this.deps.origin)
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
       const socket = this.deps.socket(url.toString())
@@ -466,6 +464,10 @@ export class LiveGame {
         if (epoch === this.epoch) this.receive(event.data)
       }
       socket.onclose = () => {
+        if (epoch === this.epoch && this.undoHandoff) {
+          this.refreshAfterUndoMismatch()
+          return
+        }
         if (epoch !== this.epoch) return
         const recoveryView = this.retainRecoveryView() ?? this.state.recoveryView
         const peerRecoveryViews = this.retainPeerRecovery()
@@ -494,6 +496,10 @@ export class LiveGame {
           this.publish({ issue: 'Game stream error; reconnect if it closes.' })
       }
     } catch (error) {
+      if (epoch === this.epoch && this.undoHandoff) {
+        this.refreshAfterUndoMismatch()
+        return
+      }
       if (epoch === this.epoch) {
         this.clearRecoveryView()
         this.clearPeerRecovery()
@@ -512,6 +518,84 @@ export class LiveGame {
       }
       throw error
     }
+  }
+
+  private async readCurrent(epoch: number): Promise<CurrentGame | null> {
+    const currentReadStarted = performance.now()
+    const currentReadWallTime = Date.now()
+    const game = await this.request<CurrentGame>('/api/v1/game/current', 'CurrentGame')
+    if (epoch !== this.epoch) return null
+    await verifyGame(game)
+    if (epoch !== this.epoch) return null
+    this.currentClock = {
+      started: currentReadStarted,
+      wallTime: currentReadWallTime,
+      serverTime: Date.parse(game.serverTime),
+      endsAt: Math.min(Date.parse(game.endsAt), Date.parse(game.day + 'T00:00:00Z') + 86_400_000),
+    }
+    this.uncertainDraft = Boolean(game.ownTurn)
+    if (
+      this.beginRequest &&
+      (game.ownTurn || !sameId(this.beginRequest.puzzleId, game.snapshot.puzzleId))
+    )
+      this.beginRequest = null
+    if (this.cancelRequest && !sameId(this.cancelRequest.puzzleId, game.snapshot.puzzleId))
+      this.cancelRequest = null
+    if (this.undoRequest && !sameId(this.undoRequest.puzzleId, game.snapshot.puzzleId)) {
+      this.undoRequest = null
+      this.undoBaseProof = null
+    }
+    this.history = { byVersion: new Map(), eventIds: new Set() }
+    const view = this.state.recoveryView
+    const previous = this.state.game
+    const sameDefinition =
+      previous &&
+      previous.day === game.day &&
+      sameId(previous.snapshot.puzzleId, game.snapshot.puzzleId) &&
+      previous.definition.checksum === game.definition.checksum
+    // verifyGame checked the fetched geometry before we reuse the previous instance.
+    if (sameDefinition) game.definition = previous.definition
+    const keepView =
+      view &&
+      sameDefinition &&
+      game.ownTurn &&
+      sameId(game.ownTurn.turnId, view.turn.turnId) &&
+      ((game.ownTurn.generation === view.turn.generation &&
+        game.ownTurn.turnRevision === view.turn.turnRevision) ||
+        (view.awaitingUndo &&
+          game.ownTurn.generation === view.turn.generation + 1 &&
+          game.ownTurn.turnRevision === view.turn.turnRevision + 1))
+    if (!keepView) this.clearRecoveryView()
+    const endDeadline = performance.now() + this.remainingLease(game.endsAt)
+    const peerViews = sameDefinition
+      ? Object.fromEntries(
+          Object.entries(this.state.peerRecoveryViews)
+            .map(
+              ([key, peer]) =>
+                [key, { ...peer, deadline: Math.min(peer.deadline, endDeadline) }] as const,
+            )
+            .filter(
+              ([, peer]) => Number.isFinite(peer.deadline) && peer.deadline > performance.now(),
+            ),
+        )
+      : {}
+    this.schedulePeerRecovery(peerViews)
+    this.publish({
+      game,
+      connection: 'resyncing',
+      recoveryView: keepView ? view : null,
+      peerRecoveryViews: peerViews,
+    })
+    return game
+  }
+
+  private clearUndoHandoff() {
+    if (this.undoHandoff) clearTimeout(this.undoHandoff.timer)
+    this.undoHandoff = null
+  }
+
+  private refreshAfterUndoMismatch() {
+    this.resync('Undo subscription changed; refreshing the current game.', null, true)
   }
 
   disconnect() {
@@ -537,6 +621,7 @@ export class LiveGame {
   }
 
   private stopSocket() {
+    this.clearUndoHandoff()
     for (const timer of this.cursorTimers.values()) clearTimeout(timer)
     this.cursorTimers.clear()
     const socket = this.socket
@@ -551,13 +636,14 @@ export class LiveGame {
     reason: string,
     game = this.state.game,
     discardView = false,
-    undo = this.undoRequest,
+    undo: UndoV2 | null = null,
   ) {
     const epoch = this.epoch
     const recoveryView = discardView
       ? null
-      : (this.retainRecoveryView(undo) ?? this.state.recoveryView)
-    const peerRecoveryViews = this.retainPeerRecovery(Boolean(undo))
+      : (this.retainRecoveryView(undo ?? this.undoRequest) ?? this.state.recoveryView)
+    const peerRecoveryViews = game ? this.retainPeerRecovery(Boolean(undo ?? this.undoRequest)) : {}
+    if (!game) this.clearPeerRecovery()
     this.previewDeadlines.clear()
     if (!recoveryView) this.clearRecoveryView()
     this.publish({
@@ -571,7 +657,7 @@ export class LiveGame {
       cursors: {},
     })
     if (epoch !== this.epoch) return
-    void this.connect().catch(() => {
+    void this.reconnect(undo).catch(() => {
       // connect() has already published the error.
     })
   }
@@ -685,6 +771,9 @@ export class LiveGame {
       const type = message.type
       const game = this.state.game
       if (!game) throw new Error('Missing current game')
+      const probe = this.undoHandoff
+      const undo = probe?.request
+      if (undo && type !== 'subscribed.v2') throw new Error('Missing atomic Undo handoff')
       if (
         (type === 'subscribed' || type === 'subscribed.v2') &&
         this.state.connection !== 'resyncing'
@@ -708,7 +797,7 @@ export class LiveGame {
           const key = preview.turnId.toLowerCase()
           const previous = previews[key] ?? null
           const next = applyPreview(previous, preview)
-          if (next !== previous) this.previewDeadlines.set(key, this.previewDeadline(preview, game))
+          if (next !== previous) this.previewDeadlines.set(key, this.previewDeadline(preview))
           if (next) previews[key] = next
         }
         this.history = { byVersion: new Map(), eventIds: new Set() }
@@ -724,6 +813,23 @@ export class LiveGame {
         })
       } else if (type === 'subscribed.v2') {
         const reply = checked<SubscribedV2>('SubscribedV2', message)
+        if (
+          undo &&
+          ((this.undoRequest !== undo && !matchesDraft(this.draftProof, reply)) ||
+            !reply.ownTurn ||
+            !game.ownTurn ||
+            !sameId(undo.turnId, reply.ownTurn.turnId) ||
+            reply.ownTurn.generation !== undo.generation + 1 ||
+            reply.ownTurn.turnRevision !== undo.turnRevision + 1 ||
+            reply.ownTurn.boardVersion !== game.ownTurn.boardVersion ||
+            reply.draftRevision !== undo.draftRevision + 1 ||
+            reply.nextSequence !== 0 ||
+            (!reply.turnBase && reply.snapshot.boardVersion !== reply.ownTurn.boardVersion) ||
+            !(this.remainingLease(probe.sessionExpiresAt) > 0) ||
+            !(this.remainingLease(game.ownTurn.expiresAt) > 0) ||
+            !(this.remainingLease(reply.ownTurn.expiresAt) > 0))
+        )
+          throw new Error('Undo handoff no longer matches the cached turn')
         if (
           !validateBoard(game.definition, reply.snapshot).valid ||
           !sameId(reply.snapshot.puzzleId, game.snapshot.puzzleId) ||
@@ -748,30 +854,18 @@ export class LiveGame {
           const key = preview.turnId.toLowerCase()
           const previous = previews[key] ?? null
           const next = applyPreview(previous, preview)
-          if (next !== previous) this.previewDeadlines.set(key, this.previewDeadline(preview, game))
+          if (next !== previous) this.previewDeadlines.set(key, this.previewDeadline(preview))
           if (next) previews[key] = next
         }
         const proof = this.draftProof
         const undoneProof = this.undoRequest ? this.undoProof(this.undoRequest) : null
-        const matches = (candidate: DraftProof | null) =>
-          Boolean(
-            candidate &&
-            reply.ownTurn &&
-            sameId(candidate.turn.puzzleId, reply.ownTurn.puzzleId) &&
-            sameId(candidate.turn.turnId, reply.ownTurn.turnId) &&
-            candidate.turn.generation === reply.ownTurn.generation &&
-            candidate.turn.turnRevision === reply.ownTurn.turnRevision &&
-            candidate.revision === reply.draftRevision &&
-            candidate.nextSequence === reply.nextSequence &&
-            canonical(candidate.actions) === canonical(reply.actions),
-          )
         const recoveredPreview = this.matchesInterruptedPreview(reply)
         this.recoveredPreviewId =
           recoveredPreview && this.lostPreview ? this.lostPreview.actionId : null
         this.uncertainDraft =
-          !matches(proof) &&
-          !matches(undoneProof) &&
-          !(this.lostPreview?.recover && matches(this.lostPreview.proof)) &&
+          !matchesDraft(proof, reply) &&
+          !matchesDraft(undoneProof, reply) &&
+          !(this.lostPreview?.recover && matchesDraft(this.lostPreview.proof, reply)) &&
           !recoveredPreview &&
           (reply.actions.length > 0 || Boolean(this.lostPreview?.recover))
         this.draftProof =
@@ -784,6 +878,7 @@ export class LiveGame {
               }
             : null
         this.history = { byVersion: new Map(), eventIds: new Set() }
+        this.clearUndoHandoff()
         this.sequence = reply.nextSequence
         this.draftRevision = reply.draftRevision
         this.acceptedActions = structuredClone(reply.actions)
@@ -916,12 +1011,13 @@ export class LiveGame {
             'Turn changed without a correlated receipt; resynchronizing before cancellation.',
             game,
             !(event.reason === 'undone' && this.undoRequest?.generation === event.generation),
+            event.reason === 'undone' ? this.undoRequest : null,
           )
           return
         }
         if (next !== previous) {
           if (type === 'preview')
-            this.previewDeadlines.set(key, this.previewDeadline(event as Preview, game))
+            this.previewDeadlines.set(key, this.previewDeadline(event as Preview))
           else this.previewDeadlines.delete(key)
         }
         if (next)
@@ -1014,7 +1110,17 @@ export class LiveGame {
             this.publish({ game: null, previews: {}, recoveryView: null, peerRecoveryViews: {} })
             if (epoch !== this.epoch) return
           }
-        } else checked('ResyncRequired', message)
+        } else {
+          const event = checked<ResyncRequired>('ResyncRequired', message)
+          if (
+            event.reason === 'gap' &&
+            this.undoRequest &&
+            sameId(event.puzzleId, this.undoRequest.puzzleId)
+          ) {
+            this.resync('Turn invalidated during Undo.', game, false, this.undoRequest)
+            return
+          }
+        }
         this.resync('Game changed; resynchronizing.')
       } else if (type === 'error') {
         const error = checked<{ error: { code: string; message: string } }>('SocketError', message)
@@ -1031,7 +1137,9 @@ export class LiveGame {
         })
       } else throw new Error('Unsupported stream event')
     } catch (error) {
-      if (epoch === this.epoch) this.resync(String(error))
+      if (epoch !== this.epoch) return
+      if (this.undoHandoff) this.refreshAfterUndoMismatch()
+      else this.resync(String(error))
     }
   }
 
@@ -1242,21 +1350,39 @@ export class LiveGame {
     }
     const undoneProof = this.undoProof(payload, result.actions)
     if (!undoneProof) throw new Error('Undo survivor mismatch')
-    this.draftProof = undoneProof
     this.undoRequest = null
     this.undoBaseProof = null
-    const activeTurn = this.state.game?.ownTurn
-    if (
-      epoch === this.epoch ||
-      (this.state.connection === 'ready' && this.uncertainDraft) ||
-      (this.state.connection === 'ready' &&
-        activeTurn &&
-        sameId(activeTurn.puzzleId, payload.puzzleId) &&
-        sameId(activeTurn.turnId, payload.turnId) &&
-        activeTurn.generation === payload.generation &&
-        activeTurn.turnRevision === payload.turnRevision)
-    )
+    const turn = this.state.game?.ownTurn
+    if (this.state.connection !== 'ready') {
+      // The next atomic handoff will independently check this receipt.
+      this.draftProof = undoneProof
+    } else if (
+      turn &&
+      matchesDraft(undoneProof, {
+        ownTurn: turn,
+        actions: this.acceptedActions,
+        draftRevision: this.draftRevision,
+        nextSequence: this.sequence,
+      })
+    ) {
+      // A gap can deliver the replacement handoff before HTTP, including a
+      // split join whose surviving geometry only the Undo result can confirm.
+      this.draftProof = { ...undoneProof, turn }
+      this.uncertainDraft = false
+      this.publish({ issue: null })
+    } else if (
+      turn &&
+      sameId(turn.puzzleId, payload.puzzleId) &&
+      sameId(turn.turnId, payload.turnId) &&
+      turn.generation === payload.generation &&
+      turn.turnRevision === payload.turnRevision
+    ) {
+      this.draftProof = undoneProof
       this.resync('Turn changed; refreshing turn and previews.', this.state.game, false, payload)
+    } else {
+      // A newer handoff already superseded this HTTP receipt. Only release the pending request.
+      this.publish({})
+    }
     return result
   }
 

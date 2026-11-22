@@ -1748,6 +1748,8 @@ describe('versioned subscription and preview receipts', () => {
       }
       expect(h.client.getState().recoveryView).toBeNull()
       expect(h.client.getState().issue).toBeNull()
+      expect(h.calls.filter((path) => path === '/api/v1/game/current')).toHaveLength(1)
+      expect(h.calls.filter((path) => path === '/api/v1/session')).toHaveLength(2)
       h.client.preview(second)
       expect(socketAt(h.sockets, 1).sent).toHaveLength(2)
     },
@@ -1811,17 +1813,82 @@ describe('versioned subscription and preview receipts', () => {
       }
       response.resolve(result)
       await pending
-      const index = order === 'handoff first' ? 2 : 1
-      await vi.waitFor(() => {
-        expect(h.sockets).toHaveLength(index + 1)
-      })
-      socketAt(h.sockets, index).open()
-      socketAt(h.sockets, index).emit({
-        ...handoff([second], 4),
-        ownTurn: newTurn,
-        nextSequence: 0,
-      })
+      if (order === 'response first') {
+        await vi.waitFor(() => expect(h.sockets).toHaveLength(2))
+        socketAt(h.sockets, 1).open()
+        socketAt(h.sockets, 1).emit({
+          ...handoff([second], 4),
+          ownTurn: newTurn,
+          nextSequence: 0,
+        })
+      }
+      expect(h.sockets).toHaveLength(2)
+      expect(h.calls.filter((path) => path === '/api/v1/game/current')).toHaveLength(1)
       expect(h.client.provenDraft()).toEqual([second])
+    },
+  )
+
+  it.each([
+    'identity changed',
+    'new geometry',
+    'old service',
+    'expired lease',
+    'sequence advanced',
+  ] as const)(
+    'falls back to a full current game when the Undo handoff reports %s',
+    async (change) => {
+      const h = harness()
+      const socket = await h.start()
+      socket.emit(handoff())
+      h.client.preview(action)
+      socket.emit(accepted(0, 1))
+      const newTurn = {
+        ...turn,
+        generation: turn.generation + 1,
+        turnRevision: turn.turnRevision + 1,
+      }
+      h.setUndoReply(
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              schemaVersion: 1,
+              puzzleId,
+              turnId: turn.turnId,
+              requestId: '00000000-0000-4000-8000-000000000001',
+              actionId: action.actionId,
+              generation: newTurn.generation,
+              turnRevision: newTurn.turnRevision,
+              actions: [],
+            }),
+          ),
+        ),
+      )
+      await h.client.undo(action.actionId)
+      await vi.waitFor(() => expect(h.sockets).toHaveLength(2))
+      const probe = socketAt(h.sockets, 1)
+      probe.open()
+      const reply = { ...handoff([], 2), ownTurn: newTurn, nextSequence: 0 }
+      if (change === 'old service') h.subscribe(probe)
+      else if (change === 'identity changed')
+        probe.emit({ ...reply, ownTurn: null, draftRevision: null })
+      else if (change === 'new geometry')
+        probe.emit({
+          ...reply,
+          snapshot: { ...reply.snapshot, definitionVersion: reply.snapshot.definitionVersion + 1 },
+        })
+      else if (change === 'expired lease')
+        probe.emit({ ...reply, ownTurn: { ...newTurn, expiresAt: current.serverTime } })
+      else probe.emit({ ...reply, nextSequence: 1 })
+      probe.emit(reply)
+      expect(h.client.provenDraft()).toBeNull()
+      await vi.waitFor(() => expect(h.sockets).toHaveLength(3))
+      expect(h.calls.filter((path) => path === '/api/v1/game/current')).toHaveLength(2)
+      const fresh = socketAt(h.sockets, 2)
+      fresh.open()
+      fresh.emit({ ...handoff(), ownTurn: null, draftRevision: null })
+      expect(h.client.getState().connection).toBe('ready')
+      expect(h.client.getState().game?.ownTurn).toBeNull()
+      h.client.disconnect()
     },
   )
 
