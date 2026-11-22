@@ -6,6 +6,8 @@ plugins {
 group = "com.worldjigsaw"
 version = "0.0.1-SNAPSHOT"
 java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+sourceSets.main { java.srcDir("../shared/src/main/java") }
+
 repositories { mavenCentral() }
 dependencies {
     implementation("com.ibm.icu:icu4j:74.2") // Unicode 15.1

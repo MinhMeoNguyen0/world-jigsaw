@@ -42,16 +42,20 @@ one public key is configured; changing it requires a controlled restart. There i
 replay prevention or seamless key rotation. The game issuer is not implemented in this service;
 these claims require integration with that owner and a trusted key provisioning channel.
 
-Do not expose this service publicly: the identity boundary, origin policy, resource controls, abuse
-prevention, key management, transport security and moderation require security review. The service
-accepts only loopback Host and Origin values and does not add CORS headers. For the private
-container setup and its proxy constraints, see the [full-stack guide](../../deploy/local/README.md).
+By default, the service accepts loopback Host and Origin values. For a separate TLS gateway,
+set the same `WJ_PUBLIC_ORIGIN` on chat and game (for example, `https://puzzle.example.org`).
+Only session identity is available in this mode. The gateway must preserve the external Host
+and browser Origin, strip forwarding headers, and connect to the loopback listeners. Chat
+requires the configured Origin on message writes and checks it when present on SSE and config
+reads. Keep the game identity lookup and both health endpoints internal. Anonymous sessions
+provide no per-person admission or moderation. The private setup is described in the
+[full-stack guide](../../deploy/local/README.md).
 
 ## Live protocol
 
 `GET /api/v1/chat/stream` returns server-sent events. A browser should use same-origin streaming
-`fetch` with the Bearer header, not native `EventSource`, which cannot set that header. The proxy
-must not buffer SSE. Refresh the assertion and reconnect when the stream closes; reconnect starts
+`fetch` with its session cookie. Assertion mode requires a Bearer header. The proxy
+must not buffer SSE. Reconnect with valid credentials when the stream closes. Each stream starts
 empty and `Last-Event-ID` is ignored. Each default `message` event has JSON fields `schemaVersion`,
 `messageId`, `displayName`, `text` and `sentAt`. Clients must render text and names as text, never
 as HTML, and discard prior displayed messages on reconnect when a strictly live display is needed.

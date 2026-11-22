@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 class FixedShapeRouteTest {
   @Test
   void playerCannotSubmitShapeChanges() throws Exception {
-    var controller = new GameCommandController(null, null, null, null);
+    var controller = new GameCommandController(null, null, null, null, null);
     standaloneSetup(controller)
         .build()
         .perform(post("/api/v1/game/shape").contentType("application/json").content("{}"))

@@ -9,6 +9,7 @@ import com.ibm.icu.text.BreakIterator;
 import com.ibm.icu.text.Normalizer2;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import com.worldjigsaw.http.PublicOrigin;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -16,7 +17,9 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -26,7 +29,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
-/** Private local development relay. No message body is persisted or replayed. */
+/** Loopback chat relay. No message body is persisted or replayed. */
 public final class ChatServer implements AutoCloseable {
   static {
     System.setProperty("sun.net.httpserver.drainAmount", "0");
@@ -39,6 +42,7 @@ public final class ChatServer implements AutoCloseable {
 
   private final IdentityAdapter identityAdapter;
   private final ChatSettings settings;
+  private final Optional<PublicOrigin> publicOrigin;
   private final HttpServer server;
   private final Set<Subscriber> subscribers = new HashSet<>();
   private final ScheduledExecutorService expiry = Executors.newSingleThreadScheduledExecutor();
@@ -67,6 +71,16 @@ public final class ChatServer implements AutoCloseable {
           new ThreadPoolExecutor.AbortPolicy());
 
   ChatServer(int port, IdentityAdapter identityAdapter, ChatSettings settings) throws IOException {
+    this(port, identityAdapter, settings, Optional.empty());
+  }
+
+  private ChatServer(
+      int port,
+      IdentityAdapter identityAdapter,
+      ChatSettings settings,
+      Optional<PublicOrigin> publicOrigin)
+      throws IOException {
+    this.publicOrigin = publicOrigin;
     this.identityAdapter = identityAdapter;
     this.settings = settings;
     server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 32);
@@ -90,12 +104,15 @@ public final class ChatServer implements AutoCloseable {
   }
 
   public static void main(String[] args) throws Exception {
-    int port = Integer.parseInt(System.getenv().getOrDefault("CHAT_PORT", "8081"));
+    Map<String, String> env = System.getenv();
+    var publicOrigin = PublicOrigin.fromEnvironment(env);
+    if (publicOrigin.isPresent()
+        && !"session".equals(env.getOrDefault("CHAT_IDENTITY_MODE", "session")))
+      throw new IllegalArgumentException("Public chat requires session identity");
+    int port = Integer.parseInt(env.getOrDefault("CHAT_PORT", "8081"));
     ChatServer chat =
         new ChatServer(
-            port,
-            IdentityAdapter.fromEnvironment(System.getenv()),
-            ChatSettings.fromEnvironment(System.getenv()));
+            port, IdentityAdapter.fromEnvironment(env), ChatSettings.fromEnvironment(env), publicOrigin);
     Runtime.getRuntime().addShutdownHook(new Thread(chat::close));
     chat.start();
     System.out.println("Local chat listening on 127.0.0.1:" + chat.port());
@@ -105,7 +122,7 @@ public final class ChatServer implements AutoCloseable {
     // Early responses can leave the request body unread, so it cannot be reused.
     exchange.getResponseHeaders().set("Connection", "close");
     try {
-      if (!localRequest(exchange)) {
+      if (!allowedRequest(exchange)) {
         error(exchange, 403, "FORBIDDEN");
         return;
       }
@@ -157,6 +174,17 @@ public final class ChatServer implements AutoCloseable {
     } catch (RuntimeException e) {
       error(exchange, 500, "INTERNAL_ERROR");
     }
+  }
+
+  private boolean allowedRequest(HttpExchange exchange) {
+    if (publicOrigin.isEmpty()) return localRequest(exchange);
+    if (!exchange.getRemoteAddress().getAddress().isLoopbackAddress()) return false;
+    var headers = exchange.getRequestHeaders();
+    var hosts = headers.getOrDefault("Host", List.of());
+    var origins = headers.getOrDefault("Origin", List.of());
+    if ("/actuator/health".equals(exchange.getRequestURI().getPath()))
+      return PublicOrigin.directLoopback(hosts, origins, port());
+    return publicOrigin.get().allows(hosts, origins, !"GET".equals(exchange.getRequestMethod()));
   }
 
   // Reject browser origins and Host values that are not explicit loopback, including DNS rebinding.

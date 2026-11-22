@@ -2,7 +2,6 @@ package com.worldjigsaw.game;
 
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -26,7 +25,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Private loopback-only anonymous identity; it is not public authentication. */
+/** Persistent anonymous game identity. */
 @Service
 class LocalSessions {
   static final String COOKIE = "wj_session";
@@ -94,29 +93,6 @@ class LocalSessions {
     return token;
   }
 
-  /** Do not trust forwarded headers; same-origin and literal loopback hosts only. */
-  static boolean sameOrigin(HttpServletRequest request) {
-    String host = request.getServerName();
-    if (!"127.0.0.1".equals(host) && !"localhost".equalsIgnoreCase(host)) return false;
-    String value = request.getHeader("Origin");
-    if (value == null || value.length() > 512) return false;
-    try {
-      URI origin = URI.create(value);
-      int port =
-          origin.getPort() < 0 ? ("https".equals(origin.getScheme()) ? 443 : 80) : origin.getPort();
-      return origin.getScheme().equals(request.getScheme())
-          && origin.getHost() != null
-          && origin.getHost().equalsIgnoreCase(host)
-          && port == request.getServerPort()
-          && origin.getRawUserInfo() == null
-          && origin.getRawQuery() == null
-          && origin.getRawFragment() == null
-          && (origin.getRawPath() == null || origin.getRawPath().isEmpty());
-    } catch (IllegalArgumentException | NullPointerException e) {
-      return false;
-    }
-  }
-
   private static String hash(String token) {
     try {
       return HexFormat.of()
@@ -132,16 +108,16 @@ class LocalSessions {
 @RestController
 class LocalSessionController {
   private final LocalSessions sessions;
+  private final GameRequestOrigin origin;
 
-  LocalSessionController(LocalSessions sessions) {
+  LocalSessionController(LocalSessions sessions, GameRequestOrigin origin) {
+    this.origin = origin;
     this.sessions = sessions;
   }
 
   @GetMapping("/api/v1/session/identity")
   ResponseEntity<?> identity(HttpServletRequest request) {
-    String host = request.getServerName();
-    if ((!"127.0.0.1".equals(host) && !"localhost".equalsIgnoreCase(host))
-        || (request.getHeader("Origin") != null && !LocalSessions.sameOrigin(request)))
+    if (!origin.allowsIdentityLookup(request))
       return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
     LocalSessions.Session session = sessions.lookup(LocalSessions.cookie(request));
     if (session == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
@@ -159,7 +135,7 @@ class LocalSessionController {
 
   @PostMapping("/api/v1/session")
   ResponseEntity<?> session(HttpServletRequest request) {
-    if (!LocalSessions.sameOrigin(request))
+    if (!origin.allowsBrowser(request, true))
       return ResponseEntity.status(HttpStatus.FORBIDDEN)
           .body(
               Map.of(
@@ -182,7 +158,7 @@ class LocalSessionController {
           HttpHeaders.SET_COOKIE,
           ResponseCookie.from(LocalSessions.COOKIE, session.newToken())
               .httpOnly(true)
-              .secure(request.isSecure())
+              .secure(origin.publicOrigin.isPresent() || request.isSecure())
               .sameSite("Strict")
               .path("/")
               .maxAge(Duration.ofDays(30))
