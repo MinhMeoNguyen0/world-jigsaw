@@ -12,5 +12,8 @@ COPY packages packages
 RUN pnpm build
 
 FROM nginx:1.27-alpine
+# One event-driven worker serves the loopback preview even on a many-core host.
+RUN sed -i -E 's/^worker_processes[[:space:]]+auto;/worker_processes 1;/' /etc/nginx/nginx.conf \
+    && grep -qx 'worker_processes 1;' /etc/nginx/nginx.conf
 COPY deploy/local/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /src/apps/web/dist /usr/share/nginx/html
