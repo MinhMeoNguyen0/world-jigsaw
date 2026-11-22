@@ -1511,7 +1511,13 @@ describe('versioned subscription and preview receipts', () => {
       displayName: 'Player',
       position: { x: 12, y: 34 },
     }
+    const before = h.client.getState('readonly')
     socket.emit(cursor)
+    const after = h.client.getState('readonly')
+    expect(after).not.toBe(before)
+    expect(after.game).toBe(before.game)
+    expect(Object.isFrozen(after.game?.definition.pieces)).toBe(true)
+    expect(h.client.getState().game).not.toBe(after.game)
     expect(h.client.getState().cursors[action.actionId]?.position).toEqual({ x: 12, y: 34 })
     socket.emit({ ...cursor, position: null })
     expect(h.client.getState().cursors).toEqual({})
@@ -1686,6 +1692,14 @@ describe('versioned subscription and preview receipts', () => {
       socket.emit(accepted(0, 1))
       h.client.preview(second)
       socket.emit({ ...accepted(1, 2), actionId: second.actionId, actions: [action, second] })
+      const displayed = [action, second].map((piece, sequence) => ({
+        ...fixture.preview,
+        turnId: turn.turnId,
+        generation: turn.generation,
+        action: piece,
+        sequence,
+      }))
+      for (const preview of displayed) socket.emit(preview)
       const response = deferred<Response>()
       h.setUndoReply(response.promise)
       const pending = h.client.undo(action.actionId)
@@ -1715,6 +1729,8 @@ describe('versioned subscription and preview receipts', () => {
         await vi.waitFor(() => {
           expect(h.sockets).toHaveLength(2)
         })
+        expect(h.client.getState().recoveryView?.actions).toEqual([action, second])
+        expect(h.client.provenDraft()).toBeNull()
         socketAt(h.sockets, 1).open()
         socketAt(h.sockets, 1).emit({ ...handoff([second], 3), ownTurn: newTurn, nextSequence: 0 })
         response.resolve(result)
@@ -1725,9 +1741,12 @@ describe('versioned subscription and preview receipts', () => {
         await vi.waitFor(() => {
           expect(h.sockets).toHaveLength(2)
         })
+        expect(h.client.getState().recoveryView?.actions).toEqual([action, second])
+        expect(h.client.provenDraft()).toBeNull()
         socketAt(h.sockets, 1).open()
         socketAt(h.sockets, 1).emit({ ...handoff([second], 3), ownTurn: newTurn, nextSequence: 0 })
       }
+      expect(h.client.getState().recoveryView).toBeNull()
       expect(h.client.getState().issue).toBeNull()
       h.client.preview(second)
       expect(socketAt(h.sockets, 1).sent).toHaveLength(2)

@@ -1,6 +1,5 @@
 /* SVG coordinates are numeric by design. */
-import { useEffect, useRef, useState } from 'react'
-import type { Rect } from '@world-jigsaw/contracts'
+import { memo, useEffect, useRef, useState } from 'react'
 import { ChatPanel } from '../chat/ChatPanel.tsx'
 import { PlayerStrip } from '../game/PlayerStrip.tsx'
 import { matrix, useLiveBoard } from '../game/use-live-board.ts'
@@ -19,50 +18,91 @@ const clampPill = (position: { x: number; y: number }, pill: HTMLElement) => {
 }
 
 // Like the reviewed GroupArtwork, clip the whole image once for a connected group.
-function Artwork({
+const Artwork = memo(function Artwork({
   id,
-  ids,
   path,
-  image,
-  bounds,
+  hasImage,
 }: {
   id: string
-  ids: string[]
   path: string
-  image: string | null
-  bounds: Rect | undefined
+  hasImage: boolean
 }) {
   const clipId = `joined-${id}`
   return (
     <>
-      {ids.length > 0 && image && bounds && (
+      {path && hasImage && (
         <>
           <defs>
             <clipPath id={clipId}>
               <path d={path} />
             </clipPath>
           </defs>
-          <image
-            href={image}
-            x={bounds.min.x}
-            y={bounds.min.y}
-            width={bounds.max.x - bounds.min.x}
-            height={bounds.max.y - bounds.min.y}
-            preserveAspectRatio="xMidYMid slice"
-            clipPath={`url(#${clipId})`}
-            pointerEvents="none"
-          />
+          <use href="#board-artwork" clipPath={`url(#${clipId})`} pointerEvents="none" />
         </>
       )}
       <path
         d={path}
-        fill={image && bounds ? 'transparent' : '#999'}
+        fill={hasImage ? 'transparent' : '#999'}
         stroke="#514b42"
         strokeWidth="1.25"
         vectorEffect="non-scaling-stroke"
         strokeLinejoin="round"
       />
     </>
+  )
+})
+
+function Countdown({ serverTime, endsAt }: { serverTime: string; endsAt: string }) {
+  const duration = (milliseconds: number) => {
+    const seconds = Math.max(0, Math.floor(milliseconds / 1000))
+    return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+      .map((n) => String(n).padStart(2, '0'))
+      .join(':')
+  }
+  const [time, setTime] = useState(() => duration(Date.parse(endsAt) - Date.parse(serverTime)))
+  useEffect(() => {
+    const deadline = Date.now() + Date.parse(endsAt) - Date.parse(serverTime)
+    const timer = window.setInterval(() => setTime(duration(deadline - Date.now())), 1000)
+    return () => window.clearInterval(timer)
+  }, [serverTime, endsAt])
+  return time
+}
+
+// This component is keyed by day, puzzle and own turn. A previous complete
+// reading is presentation only; canMove and commands use the current proof.
+function MoveCounts({
+  saved,
+  pending,
+  hasTurn,
+}: {
+  saved: number | null
+  pending: number | null
+  hasTurn: boolean
+}) {
+  const [last, setLast] = useState<{ saved: number; pending: number } | null>(null)
+  const complete = saved !== null && pending !== null && saved >= pending
+  if (complete && (last?.saved !== saved || last.pending !== pending)) {
+    setLast({ saved, pending })
+  }
+  const shownSaved = complete ? saved : (last?.saved ?? saved)
+  const shownPending = complete ? pending : last?.pending
+  const remaining = shownSaved != null && shownPending != null ? shownSaved - shownPending : null
+  const unknown = t('game.unknownCount')
+  return (
+    <div
+      className="pill-count"
+      aria-busy={!complete}
+      title={!complete && last ? t('game.lastKnownCounts') : undefined}
+    >
+      <strong>{t('home.remaining', { count: remaining ?? unknown })}</strong>
+      <div className="dots">
+        {Array.from({ length: 5 }, (_, i) => (
+          <i key={i} className={remaining !== null && i < remaining ? 'available' : ''} />
+        ))}
+      </div>
+      <span>{t('game.pending', { count: shownPending ?? unknown })}</span>
+      {hasTurn && <span>{t('game.savedAllowance', { count: shownSaved ?? unknown })}</span>}
+    </div>
   )
 }
 
@@ -117,29 +157,10 @@ export function HomePage() {
     undo,
     confirm,
   } = useLiveBoard()
-  const [time, setTime] = useState('—')
   const [pillPosition, setPillPosition] = useState<{ x: number; y: number } | null>(null)
   const pillRef = useRef<HTMLDivElement>(null)
   const pillDrag = useRef<{ x: number; y: number; left: number; top: number } | null>(null)
   const zoomFocus = useRef<string | null>(null)
-  const serverTime = game?.serverTime,
-    endsAt = game?.endsAt
-  useEffect(() => {
-    if (!serverTime || !endsAt) return
-    const offset = Date.parse(serverTime) - Date.now()
-    const update = () => {
-      const seconds = Math.max(0, Math.floor((Date.parse(endsAt) - Date.now() - offset) / 1000))
-      setTime(
-        [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-          .map((n) => String(n).padStart(2, '0'))
-          .join(':'),
-      )
-    }
-    const timer = window.setInterval(update, 1000)
-    return () => {
-      window.clearInterval(timer)
-    }
-  }, [serverTime, endsAt])
   useEffect(() => {
     const resize = () => {
       setPillPosition((position) =>
@@ -242,20 +263,33 @@ export function HomePage() {
         </div>
         <div className="top-right">
           <span className="piece-tally" data-testid="live-tally">
-            {t('live.groups', { count: game?.snapshot.groups.length ?? 0 })}
+            {t('live.groups', { count: game?.snapshot.groups.length ?? t('game.unknownCount') })}
           </span>
           <span
             className="progress-count"
             aria-label={t('game.progressLabel', {
-              count: connected,
-              total: game?.definition.pieces.length ?? 0,
+              count: game ? connected : t('game.unknownCount'),
+              total: game?.definition.pieces.length ?? t('game.unknownCount'),
             })}
           >
             <span aria-hidden="true">
-              {t('live.progress', { count: connected, total: game?.definition.pieces.length ?? 0 })}
+              {t('live.progress', {
+                count: game ? connected : t('game.unknownCount'),
+                total: game?.definition.pieces.length ?? t('game.unknownCount'),
+              })}
             </span>
           </span>
-          <span className="timer">{time}</span>
+          <span className="timer">
+            {game ? (
+              <Countdown
+                key={game.snapshot.puzzleId}
+                serverTime={game.serverTime}
+                endsAt={game.endsAt}
+              />
+            ) : (
+              t('game.unknownCount')
+            )}
+          </span>
           <button
             className="overlay-toggle"
             type="button"
@@ -369,17 +403,27 @@ export function HomePage() {
                 />
               )}
               {image && supportedImage && (
-                <image
-                  data-picture-overlay="true"
-                  href={supportedImage}
-                  x={image.min.x}
-                  y={image.min.y}
-                  width={image.max.x - image.min.x}
-                  height={image.max.y - image.min.y}
-                  preserveAspectRatio="xMidYMid slice"
-                  opacity={overlay ? '.22' : '0'}
-                  pointerEvents="none"
-                />
+                <>
+                  <defs>
+                    <image
+                      id="board-artwork"
+                      href={supportedImage}
+                      x={image.min.x}
+                      y={image.min.y}
+                      width={image.max.x - image.min.x}
+                      height={image.max.y - image.min.y}
+                      preserveAspectRatio="xMidYMid slice"
+                    />
+                  </defs>
+                  <use
+                    data-picture-overlay="true"
+                    href="#board-artwork"
+                    width={image.max.x - image.min.x}
+                    height={image.max.y - image.min.y}
+                    opacity={overlay ? '.22' : '0'}
+                    pointerEvents="none"
+                  />
+                </>
               )}
               {game?.snapshot.groups.map((group) => {
                 const ids = group.pieceIds.filter((id) => !previewed.has(id.toLowerCase()))
@@ -401,10 +445,8 @@ export function HomePage() {
                   >
                     <Artwork
                       id={`board-${group.groupId}`}
-                      ids={ids}
                       path={paths(ids)}
-                      image={supportedImage}
-                      bounds={image}
+                      hasImage={Boolean(supportedImage && image)}
                     />
                   </g>
                 )
@@ -444,10 +486,8 @@ export function HomePage() {
                   >
                     <Artwork
                       id={`preview-${action.actionId}`}
-                      ids={ids}
                       path={paths(ids)}
-                      image={supportedImage}
-                      bounds={image}
+                      hasImage={Boolean(supportedImage && image)}
                     />
                   </g>
                 ) : null
@@ -465,10 +505,8 @@ export function HomePage() {
                 >
                   <Artwork
                     id="ghost"
-                    ids={ghost.ids}
                     path={paths(ghost.ids)}
-                    image={supportedImage}
-                    bounds={image}
+                    hasImage={Boolean(supportedImage && image)}
                   />
                 </g>
               )}
@@ -678,18 +716,12 @@ export function HomePage() {
             >
               {t('symbol.grip')}
             </button>
-            <div className="pill-count">
-              <strong>{t('home.remaining', { count: remaining ?? '—' })}</strong>
-              <div className="dots">
-                {Array.from({ length: 5 }, (_, i) => (
-                  <i key={i} className={remaining !== null && i < remaining ? 'available' : ''} />
-                ))}
-              </div>
-              <span>{t('game.pending', { count: pendingMoves ?? '—' })}</span>
-              {game?.ownTurn && (
-                <span>{t('game.savedAllowance', { count: committedRemaining ?? '—' })}</span>
-              )}
-            </div>
+            <MoveCounts
+              key={JSON.stringify([game?.day, game?.snapshot.puzzleId, game?.ownTurn?.turnId])}
+              saved={committedRemaining}
+              pending={game ? (proven?.length === 0 ? 0 : pendingMoves) : null}
+              hasTurn={Boolean(game?.ownTurn)}
+            />
             <button
               className="pill-action"
               disabled={!game?.ownTurn || state.connection !== 'ready'}

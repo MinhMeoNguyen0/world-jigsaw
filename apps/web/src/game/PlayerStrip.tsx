@@ -6,6 +6,7 @@ import { t } from '../i18n/translate'
 /** Presence is a current snapshot of game sockets, not a chat transcript or authentication. */
 export function PlayerStrip({ puzzleId, ready }: { puzzleId: string | undefined; ready: boolean }) {
   const [snapshot, setSnapshot] = useState<PresenceSnapshot | null>(null)
+  const [refreshFailed, setRefreshFailed] = useState(false)
   useEffect(() => {
     if (!puzzleId || !ready) return
     const controller = new AbortController()
@@ -23,9 +24,12 @@ export function PlayerStrip({ puzzleId, ready }: { puzzleId: string | undefined;
           (value as PresenceSnapshot).puzzleId.toLowerCase() !== puzzleId.toLowerCase()
         )
           throw new Error('Invalid presence')
-        if (active) setSnapshot(value as PresenceSnapshot)
+        if (active) {
+          setSnapshot(value as PresenceSnapshot)
+          setRefreshFailed(false)
+        }
       } catch {
-        if (active) setSnapshot(null)
+        if (active) setRefreshFailed(true)
       }
     }
     void refresh()
@@ -39,11 +43,11 @@ export function PlayerStrip({ puzzleId, ready }: { puzzleId: string | undefined;
     }
   }, [puzzleId, ready])
   const players =
-    ready && puzzleId && snapshot?.puzzleId.toLowerCase() === puzzleId.toLowerCase()
+    puzzleId && snapshot?.puzzleId.toLowerCase() === puzzleId.toLowerCase()
       ? snapshot.players
       : null
   return (
-    <div className="players" aria-label={t('presence.label')}>
+    <div className="players" aria-label={t('presence.label')} aria-busy={!ready || refreshFailed}>
       {players && (
         <div className="avatars">
           {players.slice(0, 8).map((player, index) => (

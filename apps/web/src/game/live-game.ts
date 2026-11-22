@@ -35,7 +35,7 @@ export interface LiveGameState {
   turnBase: Snapshot | null
   previews: Record<string, PreviewState>
   /** Tentative appearance only; never used for commands or draft proof. */
-  recoveryView: { turn: Turn; actions: Action[] } | null
+  recoveryView: { turn: Turn; actions: Action[]; awaitingUndo?: boolean } | null
   peerRecoveryViews: Record<
     string,
     { generation: number; sequence: number; actions: Action[]; deadline: number }
@@ -80,6 +80,18 @@ const defaults = (): LiveGameDependencies => ({
 })
 
 const sameId = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+
+// Published game state is JSON and updates replace changed branches. Once frozen,
+// an unchanged board or definition can be shared by every read-only UI read.
+function freezeSnapshot<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const child of Object.values(value) as unknown[]) freezeSnapshot(child)
+    Object.freeze(value)
+  }
+  return value
+}
+
+type StateAccess = 'copy' | 'readonly'
 class GameRequestError extends Error {
   readonly definitive: boolean
   readonly code: string
@@ -138,7 +150,7 @@ export class LiveGame {
     unresolvedCommand: null,
     issue: null,
   }
-  private listeners = new Set<(state: LiveGameState) => void>()
+  private listeners = new Set<() => void>()
   private cursorTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private recoveryTimer: ReturnType<typeof setTimeout> | null = null
   private peerRecoveryTimer: ReturnType<typeof setTimeout> | null = null
@@ -167,8 +179,8 @@ export class LiveGame {
     this.deps = deps
   }
 
-  getState(): LiveGameState {
-    return structuredClone(this.state)
+  getState(access: StateAccess = 'copy'): LiveGameState {
+    return access === 'readonly' ? freezeSnapshot(this.state) : structuredClone(this.state)
   }
 
   /** Return only actions whose latest revision this client has proven. */
@@ -202,15 +214,16 @@ export class LiveGame {
     return this.undoRequest?.actionId ?? null
   }
 
-  subscribe(listener: (state: LiveGameState) => void): () => void {
-    this.listeners.add(listener)
-    listener(this.getState())
-    return () => this.listeners.delete(listener)
+  subscribe(listener: (state: LiveGameState) => void, access: StateAccess = 'copy'): () => void {
+    const notify = () => listener(this.getState(access))
+    this.listeners.add(notify)
+    notify()
+    return () => this.listeners.delete(notify)
   }
 
   private publish(patch: Partial<LiveGameState>) {
     this.state = { ...this.state, ...patch }
-    for (const listener of this.listeners) listener(this.getState())
+    for (const notify of this.listeners) notify()
   }
 
   private clearRecoveryView() {
@@ -218,7 +231,7 @@ export class LiveGame {
     this.recoveryTimer = null
   }
 
-  private retainRecoveryView(): LiveGameState['recoveryView'] {
+  private retainRecoveryView(undo = this.undoRequest): LiveGameState['recoveryView'] {
     const game = this.state.game
     const turn = game?.ownTurn
     const preview = turn && this.state.previews[turn.turnId.toLowerCase()]
@@ -228,11 +241,24 @@ export class LiveGame {
       this.state.connection !== 'ready' ||
       !preview ||
       preview.closed ||
-      preview.generation !== turn.generation ||
-      !Object.values(preview.actions).some((action) => action.affectedPieceIds.length > 1)
+      preview.generation !== turn.generation
     )
       return null
     const displayed = Object.values(preview.actions)
+    const awaitingUndo = Boolean(
+      undo &&
+      sameId(undo.turnId, turn.turnId) &&
+      sameId(undo.puzzleId, turn.puzzleId) &&
+      undo.generation === turn.generation &&
+      undo.turnRevision === turn.turnRevision,
+    )
+    // Keep the last displayed membership until the handoff replaces the entire
+    // generation. A joined survivor can split, so a local subtraction is insufficient.
+    if (
+      !displayed.length ||
+      (!awaitingUndo && !displayed.some((a) => a.affectedPieceIds.length > 1))
+    )
+      return null
     // The server sampled serverTime after the current-game request began. Subtracting
     // the entire elapsed request time gives a conservative lease/rollover bound.
     const remaining =
@@ -245,7 +271,7 @@ export class LiveGame {
       this.recoveryTimer = null
       this.publish({ recoveryView: null })
     }, remaining)
-    return { turn, actions: displayed }
+    return { turn, actions: displayed, ...(awaitingUndo && { awaitingUndo: true }) }
   }
 
   private clearPeerRecovery() {
@@ -282,7 +308,9 @@ export class LiveGame {
     )
   }
 
-  private retainPeerRecovery(): LiveGameState['peerRecoveryViews'] {
+  private retainPeerRecovery(
+    includeSingles = Boolean(this.undoRequest),
+  ): LiveGameState['peerRecoveryViews'] {
     if (this.state.connection !== 'ready' || !this.state.game) return this.state.peerRecoveryViews
     const ownId = this.state.game.ownTurn?.turnId.toLowerCase()
     const views: LiveGameState['peerRecoveryViews'] = {}
@@ -295,7 +323,7 @@ export class LiveGame {
         deadline !== undefined &&
         Number.isFinite(deadline) &&
         deadline > performance.now() &&
-        actions.some((action) => action.affectedPieceIds.length > 1)
+        actions.some((action) => includeSingles || action.affectedPieceIds.length > 1)
       )
         views[key] = {
           generation: preview.generation,
@@ -378,20 +406,25 @@ export class LiveGame {
       }
       this.history = { byVersion: new Map(), eventIds: new Set() }
       const view = this.state.recoveryView
+      const previous = this.state.game
+      const sameDefinition =
+        previous &&
+        previous.day === game.day &&
+        sameId(previous.snapshot.puzzleId, game.snapshot.puzzleId) &&
+        previous.definition.checksum === game.definition.checksum
+      // verifyGame checked the fetched geometry before we reuse the previous instance.
+      if (sameDefinition) game.definition = previous.definition
       const keepView =
         view &&
-        this.state.game &&
+        sameDefinition &&
         game.ownTurn &&
         sameId(game.ownTurn.turnId, view.turn.turnId) &&
-        game.ownTurn.generation === view.turn.generation &&
-        game.ownTurn.turnRevision === view.turn.turnRevision &&
-        canonical(this.state.game.definition) === canonical(game.definition)
+        ((game.ownTurn.generation === view.turn.generation &&
+          game.ownTurn.turnRevision === view.turn.turnRevision) ||
+          (view.awaitingUndo &&
+            game.ownTurn.generation === view.turn.generation + 1 &&
+            game.ownTurn.turnRevision === view.turn.turnRevision + 1))
       if (!keepView) this.clearRecoveryView()
-      const sameDefinition =
-        this.state.game &&
-        sameId(this.state.game.snapshot.puzzleId, game.snapshot.puzzleId) &&
-        this.state.game.day === game.day &&
-        canonical(this.state.game.definition) === canonical(game.definition)
       const endDeadline = currentReadStarted + Date.parse(game.endsAt) - Date.parse(game.serverTime)
       const peerViews = sameDefinition
         ? Object.fromEntries(
@@ -514,10 +547,17 @@ export class LiveGame {
     }
   }
 
-  private resync(reason: string, game = this.state.game, discardView = false) {
+  private resync(
+    reason: string,
+    game = this.state.game,
+    discardView = false,
+    undo = this.undoRequest,
+  ) {
     const epoch = this.epoch
-    const recoveryView = discardView ? null : (this.retainRecoveryView() ?? this.state.recoveryView)
-    const peerRecoveryViews = this.retainPeerRecovery()
+    const recoveryView = discardView
+      ? null
+      : (this.retainRecoveryView(undo) ?? this.state.recoveryView)
+    const peerRecoveryViews = this.retainPeerRecovery(Boolean(undo))
     this.previewDeadlines.clear()
     if (!recoveryView) this.clearRecoveryView()
     this.publish({
@@ -869,13 +909,13 @@ export class LiveGame {
           game.ownTurn &&
           sameId(event.turnId, game.ownTurn.turnId) &&
           event.generation >= game.ownTurn.generation &&
-          type === 'previewCleared'
+          event.type === 'previewCleared'
         ) {
           this.uncertainDraft = true
           this.resync(
             'Turn changed without a correlated receipt; resynchronizing before cancellation.',
             game,
-            true,
+            !(event.reason === 'undone' && this.undoRequest?.generation === event.generation),
           )
           return
         }
@@ -1032,7 +1072,7 @@ export class LiveGame {
     const game = this.readyGame()
     if (this.state.pendingConfirm || this.state.pendingShape || this.state.unresolvedCommand)
       throw new Error('Resolve the pending confirmation first')
-    if (game.ownTurn) return game.ownTurn
+    if (game.ownTurn) return structuredClone(game.ownTurn)
     this.beginRequest ??= {
       schemaVersion: 1,
       puzzleId: game.snapshot.puzzleId,
@@ -1216,7 +1256,7 @@ export class LiveGame {
         activeTurn.generation === payload.generation &&
         activeTurn.turnRevision === payload.turnRevision)
     )
-      this.resync('Turn changed; refreshing turn and previews.')
+      this.resync('Turn changed; refreshing turn and previews.', this.state.game, false, payload)
     return result
   }
 

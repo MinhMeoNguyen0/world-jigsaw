@@ -88,6 +88,17 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
+async function mountBoard() {
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+  await act(async () => {
+    root?.render(createElement(HomePage))
+    await Promise.resolve()
+  })
+  return container
+}
+
 async function interruptedDrag(kind: 'opening' | 'existing') {
   const game: CurrentGame = {
     schemaVersion: 1,
@@ -144,18 +155,12 @@ async function interruptedDrag(kind: 'opening' | 'existing') {
       rejectUndo = reject
     })
   })
-  container = document.createElement('div')
-  document.body.append(container)
-  root = createRoot(container)
-  await act(async () => {
-    root?.render(createElement(HomePage))
-    await Promise.resolve()
-  })
-  const svg = container.querySelector<SVGSVGElement>('svg.board')
+  const boardContainer = await mountBoard()
+  const svg = boardContainer.querySelector<SVGSVGElement>('svg.board')
   if (!svg) throw new Error('Missing board')
   svg.getScreenCTM = () => ({ inverse: () => ({}) }) as DOMMatrix
   svg.setPointerCapture = vi.fn()
-  const piece = container.querySelector('[data-group-id]')
+  const piece = boardContainer.querySelector('[data-group-id]')
   if (!piece) throw new Error('Missing puzzle piece')
   const pointer = (type: string, x: number, y: number) =>
     new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y })
@@ -172,11 +177,77 @@ async function interruptedDrag(kind: 'opening' | 'existing') {
     await Promise.resolve()
   })
   expect(mock.undo).toHaveBeenCalledOnce()
-  const button = container.querySelector<HTMLButtonElement>('[aria-label="Undo last change"]')
+  const button = boardContainer.querySelector<HTMLButtonElement>('[aria-label="Undo last change"]')
   if (!button) throw new Error('Missing Undo button')
   expect(button.disabled).toBe(true)
   return { button, rejectUndo }
 }
+
+it('keeps the last verified move counts and board artwork through same-turn resync', async () => {
+  const action = fixture.confirm.actions[0] as Action
+  mock.actions = [action]
+  const game: CurrentGame = {
+    schemaVersion: 1,
+    day: '2026-11-08',
+    serverTime: '2026-11-08T12:00:00Z',
+    endsAt: '2026-11-09T00:00:00Z',
+    definition: { ...fixture.definition, image: '/local.jpg' } as CurrentGame['definition'],
+    snapshot: fixture.snapshot as CurrentGame['snapshot'],
+    allowance: { limit: 5, used: 0, remaining: 5 },
+    ownTurn: turn,
+  }
+  mock.state = {
+    connection: 'ready',
+    game,
+    previews: {},
+    peerRecoveryViews: {},
+    cursors: {},
+  } as LiveGameState
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal(
+    'Image',
+    class {
+      onload: (() => void) | null = null
+      set src(url: string) {
+        if (url) queueMicrotask(() => this.onload?.())
+      }
+    },
+  )
+  vi.stubGlobal('fetch', () =>
+    Promise.resolve(
+      Response.json({
+        schemaVersion: 1,
+        puzzleId: turn.puzzleId,
+        turnId: turn.turnId,
+        generation: turn.generation,
+        draftRevision: 0,
+        pendingMoves: 1,
+        chargedActionIds: [action.actionId],
+        movementCosts: [{ actionId: action.actionId, additionalMoves: 0 }],
+      }),
+    ),
+  )
+  const board = await mountBoard()
+  const count = () => board.querySelector('.pill-count')?.textContent
+  const art = board.querySelector('defs > image#board-artwork')
+  expect(art).not.toBeNull()
+  expect(count()).toContain('4 left')
+  expect(count()).toContain('1 pending')
+  mock.pendingUndo = true
+  await act(async () => {
+    mock.state = { ...mock.state, connection: 'resyncing', game: { ...game, allowance: null } }
+    mock.listener?.(mock.state)
+  })
+  expect(board.querySelector('defs > image#board-artwork')).toBe(art)
+  expect(count()).toContain('4 left')
+  expect(count()).toContain('1 pending')
+  expect(board.querySelector<HTMLButtonElement>('.pill-confirm')?.disabled).toBe(true)
+  await act(async () => {
+    mock.state = { ...mock.state, game: { ...game, ownTurn: { ...turn, turnId: 'another-turn' } } }
+    mock.listener?.(mock.state)
+  })
+  expect(count()).toContain('— pending')
+})
 
 describe('interrupted drag undo', () => {
   it('displays a definitive undo rejection', async () => {

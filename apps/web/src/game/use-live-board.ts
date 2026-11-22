@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/restrict-template-expressions */
-import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { LiveGame, type LiveGameState } from '../game/live-game.ts'
 import { t } from '../i18n/translate.ts'
 import { suggestJoin } from '../game/join.ts'
@@ -139,7 +139,7 @@ export function imageSource(value: string, origin: string): string | null {
 
 export function useLiveBoard() {
   const [client] = useState(() => new LiveGame())
-  const [state, setState] = useState<LiveGameState>(() => client.getState())
+  const [state, setState] = useState<LiveGameState>(() => client.getState('readonly'))
   const stateRef = useRef(state)
   const lastCursor = useRef(-Infinity)
   const cursorPosition = useRef<Point | null>(null)
@@ -147,7 +147,6 @@ export function useLiveBoard() {
   const [overlay, setOverlay] = useState(true),
     [reference, setReference] = useState(false)
   const [selected, setSelected] = useState<Group | null>(null),
-    [, setAccepted] = useState(false),
     [error, setError] = useState<string | null>(null)
   const [ghost, setGhost] = useState<{ ids: string[]; transform: Transform } | null>(null),
     [dragging, setDragging] = useState(false)
@@ -178,6 +177,7 @@ export function useLiveBoard() {
   const summaryKey = JSON.stringify([turnId, generation, puzzleId, proofRevision])
   useEffect(() => {
     if (
+      dragging ||
       !turnId ||
       generation === undefined ||
       !puzzleId ||
@@ -243,6 +243,7 @@ export function useLiveBoard() {
     state.connection,
     summaryKey,
     summaryAttempt,
+    dragging,
   ])
   const currentSummary =
     turnId &&
@@ -279,15 +280,16 @@ export function useLiveBoard() {
   const visibleGhost = state.connection === 'ready' && !state.recoveryView ? ghost : null
   const ghostIds = new Set(visibleGhost?.ids.map((id) => id.toLowerCase()) ?? [])
   const previewed = new Set([...previewOwners.keys(), ...ghostIds])
-  const pieceMap = new Map(
-    (game?.definition.pieces ?? []).map((piece) => [piece.pieceId.toLowerCase(), piece]),
+  const pieces = game?.definition.pieces
+  const pieceMap = useMemo(
+    () => new Map(pieces?.map((piece) => [piece.pieceId.toLowerCase(), piece])),
+    [pieces],
   )
-  const paths = (ids: string[]) =>
-    ids
-      .map((id) => pieceMap.get(id.toLowerCase()))
-      .filter((piece): piece is Piece => !!piece)
-      .map(outline)
-      .join(' ')
+  const outlines = useMemo(
+    () => new Map(pieces?.map((piece) => [piece.pieceId.toLowerCase(), outline(piece)])),
+    [pieces],
+  )
+  const paths = (ids: string[]) => ids.map((id) => outlines.get(id.toLowerCase())).join(' ')
   const connected =
     game?.snapshot.groups.reduce(
       (count, group) => count + (group.pieceIds.length > 1 ? group.pieceIds.length : 0),
@@ -336,7 +338,7 @@ export function useLiveBoard() {
   }, [client])
   const flush = () => {
     const p = pending.current,
-      now = client.getState()
+      now = client.getState('readonly')
     if (!p || !p.moved || p.restoring || now.connection !== 'ready' || now.previewPending) return
     if (!p.acquiring) {
       begin(p)
@@ -494,7 +496,6 @@ export function useLiveBoard() {
       p.sent = value
       p.action = { ...p.action, intendedTransform: structuredClone(p.desired) }
       p.sentFor = p.active ? 'active' : 'final'
-      setAccepted(false)
       try {
         client.preview(p.action)
       } catch (e) {
@@ -507,7 +508,6 @@ export function useLiveBoard() {
       ?.find((action) => action.actionId.toLowerCase() === p.action.actionId.toLowerCase())
     if (!now.issue && acceptedByServer) {
       if (!p.active) {
-        setAccepted(true)
         setSelected({
           groupId: acceptedByServer.targetId,
           revision: 0,
@@ -522,7 +522,7 @@ export function useLiveBoard() {
     }
   }
   const begin = (p: Pending) => {
-    if (p.acquiring || client.getState().connection !== 'ready') return
+    if (p.acquiring || client.getState('readonly').connection !== 'ready') return
     p.acquiring = true
     void client
       .begin()
@@ -531,8 +531,8 @@ export function useLiveBoard() {
           if (p.openingTurn) p.openedTurn = turn
           if (
             p.openingTurn &&
-            client.getState().connection === 'ready' &&
-            !client.getState().game?.ownTurn
+            client.getState('readonly').connection === 'ready' &&
+            !client.getState('readonly').game?.ownTurn
           ) {
             discardPending()
             setGhost(null)
@@ -552,7 +552,7 @@ export function useLiveBoard() {
       })
   }
   const makePending = (group: Group, start: Point): Pending => {
-    const currentGame = client.getState().game
+    const currentGame = client.getState('readonly').game
     if (!currentGame) throw new Error('Game is not synchronized')
     return {
       group,
@@ -631,7 +631,7 @@ export function useLiveBoard() {
         y: Math.round(d.origin.translation.y + dy),
       },
     }
-    if (client.getState().connection === 'ready' && !d.waitingForTurn)
+    if (client.getState('readonly').connection === 'ready' && !d.waitingForTurn)
       setGhost({ ids: d.action.affectedPieceIds, transform: d.desired })
     return true
   }
@@ -676,12 +676,11 @@ export function useLiveBoard() {
       return
     }
     const d = pending.current
-    const connection = client.getState().connection
+    const connection = client.getState('readonly').connection
     if (!d?.active || connection === 'disconnected') return
     const p = cursorPoint ?? point(event.clientX, event.clientY)
     if (!p) return
     if (!updateDragPosition(d, p, event.clientX, event.clientY)) return
-    setAccepted(false)
     begin(d)
     flush()
   }
@@ -712,7 +711,6 @@ export function useLiveBoard() {
     }
     const d = pending.current
     if (!d?.active) return
-    setAccepted(false)
     setSelected(null)
     setError(t('probe.interrupted'))
     if (!d.moved || !d.acquiring) {
@@ -729,7 +727,7 @@ export function useLiveBoard() {
   const rotate = (group: Group) => {
     if (
       state.connection !== 'ready' ||
-      client.getState().connection !== 'ready' ||
+      client.getState('readonly').connection !== 'ready' ||
       state.pendingConfirm ||
       state.pendingShape ||
       state.unresolvedCommand ||
@@ -760,7 +758,6 @@ export function useLiveBoard() {
         },
       }
       current.moved = true
-      setAccepted(false)
       setGhost({ ids: current.action.affectedPieceIds, transform: current.desired })
       begin(current)
       flush()
@@ -793,7 +790,7 @@ export function useLiveBoard() {
   useEffect(() => {
     try {
       const saved = sessionStorage.getItem('world-jigsaw-pending-confirm')
-      if (saved && !client.getState().pendingConfirm)
+      if (saved && !client.getState('readonly').pendingConfirm)
         client.restorePendingConfirm(JSON.parse(saved) as Confirm)
       sessionStorage.removeItem('world-jigsaw-pending-shape')
     } catch (e) {
@@ -872,12 +869,13 @@ export function useLiveBoard() {
         pending.current.initialTurn = nextTurn
       if (next.connection === 'ready' && stateRef.current.connection !== 'ready')
         client.sendCursor(cursorPosition.current)
-      if (next.pendingConfirm)
-        sessionStorage.setItem('world-jigsaw-pending-confirm', JSON.stringify(next.pendingConfirm))
-      else if (!recoveryFailed.current) sessionStorage.removeItem('world-jigsaw-pending-confirm')
-      if (next.connection !== 'ready' || next.issue || next.pendingConfirm) setAccepted(false)
-      if (next.connection === 'ready' && !next.issue && !next.previewPending && !pending.current) {
-        setAccepted((client.provenDraft()?.length ?? 0) > 0)
+      if (next.pendingConfirm !== stateRef.current.pendingConfirm) {
+        if (next.pendingConfirm)
+          sessionStorage.setItem(
+            'world-jigsaw-pending-confirm',
+            JSON.stringify(next.pendingConfirm),
+          )
+        else if (!recoveryFailed.current) sessionStorage.removeItem('world-jigsaw-pending-confirm')
       }
       if (next.connection === 'resyncing' && next.issue?.startsWith('Preview rejected:')) {
         const current = pending.current
@@ -908,7 +906,7 @@ export function useLiveBoard() {
       queueMicrotask(() => {
         flushRef.current()
       })
-    })
+    }, 'readonly')
     void client.connect().catch(() => {
       /* adapter publishes errors */
     })
@@ -947,7 +945,6 @@ export function useLiveBoard() {
       .then(() => {
         setError(null)
         discardPending()
-        setAccepted(false)
         setGhost(null)
         setDragging(false)
         setSelected(null)
@@ -985,7 +982,6 @@ export function useLiveBoard() {
       .then((result) => {
         if (result.outcome === 'confirmed' || result.outcome === 'rejected') {
           discardPending()
-          setAccepted(false)
           setGhost(null)
           setDragging(false)
           setSelected(null)
