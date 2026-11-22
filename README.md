@@ -88,6 +88,19 @@ setup; separate installations have separate data, not one shared game.
    either cannot start. The default database names, users and passwords are local-only; see the
    backend and chat sections below for overrides when using existing PostgreSQL instances.
 
+   When using your own databases, set the connection variables in the terminals that start the
+   respective applications. For example, these values reproduce the root Compose development
+   defaults. Substitute the database owner and connection details for each service:
+
+   ```sh
+   # Game terminal
+   export SPRING_DATASOURCE_URL='jdbc:postgresql://localhost:5432/worldjigsaw'
+   export SPRING_DATASOURCE_USERNAME=worldjigsaw SPRING_DATASOURCE_PASSWORD=worldjigsaw
+   # Chat terminal
+   export CHAT_DATABASE_URL='jdbc:postgresql://localhost:5433/worldjigsaw_chat'
+   export CHAT_DATABASE_USER=worldjigsaw_chat CHAT_DATABASE_PASSWORD=worldjigsaw_chat
+   ```
+
 2. In a terminal, start the game backend from `services/backend`. On a **new game database**, import
    the fixture once for today's UTC date as part of the first startup:
 
@@ -183,8 +196,8 @@ flowchart LR
   Web -->|game HTTP and WebSocket| Game[Game backend<br/>host process :8080]
   Web -->|chat HTTP and stream| Chat[Chat relay<br/>host process :8081]
   Chat -->|check session| Game
-  Game --> GameDB[(Game PostgreSQL<br/>container :5432)]
-  Chat --> ChatDB[(Chat PostgreSQL<br/>container :5433)]
+  Game -->|host port 5432| GameDB[(Game PostgreSQL<br/>container :5432)]
+  Chat -->|host port 5433| ChatDB[(Chat PostgreSQL<br/>container :5432)]
   GameDB --- GameVol[(Game volume)]
   ChatDB --- ChatVol[(Chat volume)]
 ```

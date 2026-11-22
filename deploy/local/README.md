@@ -3,8 +3,13 @@
 This is a private, single-host stack for Docker Engine with the Compose plugin, including Docker
 Desktop with its engine running. It builds separate web, game and chat images and runs two PostgreSQL
 services. It uses its own Compose project (`world-jigsaw-local-stack`) and named volumes, separate
-from the root development Compose file and its databases. Check `docker compose ls` first if you
-already have a project with that name. No existing database is imported or modified by this setup.
+from the root development Compose file and its databases. Before startup, check
+`docker compose -f deploy/local/compose.yml ps -a` and
+`docker volume ls --filter label=com.docker.compose.project=world-jigsaw-local-stack`.
+Starting the same project reuses its named volumes, including volumes left after containers were
+removed. The game applies migrations and chat initializes its settings on startup. For a fresh
+installation alongside retained data, use a distinct `COMPOSE_PROJECT_NAME` in every terminal
+running these commands and ensure host port 8088 is free.
 
 From the repository root:
 
@@ -19,7 +24,7 @@ published ports. Docker Desktop's dashboard should show the project and its five
 started. On Docker Desktop, the engine and volumes are managed in its Linux VM; on native Linux
 they are managed by the local Docker engine. Docker Desktop must be running before these commands.
 
-See the [infrastructure overview](../../README.md#local-infrastructure) for the stack diagram.
+See the [full-stack diagram](../../README.md#full-stack-compose) for the connections.
 The web, game and chat containers share a network namespace, while the databases are reached by
 service name on the Compose network. The writer-lock volume belongs to the game, not chat. This
 topology is for one computer: it does not support distributing the services across three computers
@@ -73,6 +78,15 @@ a fixed puzzle ID and cannot be reused for another day in the same database; fut
 definitions. Importing changes the game database; use a disposable database for integration tests.
 If no puzzle is imported for the current UTC day, the game reports it unavailable. Chat messages
 are ephemeral; chat settings and committed game state live in their respective named volumes.
+
+After startup, `docker compose -f deploy/local/compose.yml ps` shows health for all five services.
+Check the gateway, today's board and chat settings from the host:
+
+```sh
+curl -fsS http://127.0.0.1:8088/ -o /dev/null
+curl -fsS http://127.0.0.1:8088/api/v1/game/current
+curl -fsS http://127.0.0.1:8088/api/v1/chat/config
+```
 
 Use `docker compose -f deploy/local/compose.yml logs game chat` for diagnostics and
 `docker compose -f deploy/local/compose.yml stop` to stop this project. Ordinary stop and start
