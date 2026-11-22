@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Build a source packet from immutable Git objects, outside the checkout.
+set -euo pipefail
+if [[ $# != 2 ]]; then echo "Usage: $0 COMMIT NEW_DIRECTORY" >&2; exit 2; fi
+root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+rev=$(git -C "$root" rev-parse --verify --end-of-options "$1^{commit}")
+out=$(realpath -m -- "$2")
+case "$out/" in "$root/"*) echo 'Choose a directory outside the checkout' >&2; exit 2;; esac
+mkdir -m 700 -- "$out"
+mkdir "$out/source"
+files=(
+  package.json pnpm-workspace.yaml pnpm-lock.yaml
+  apps/web/{index.html,package.json,vite.config.ts,tsconfig.json,tsconfig.app.json,tsconfig.node.json}
+  apps/web/public/original-landscape.svg apps/web/src/i18n/locales/en.json
+  ':(glob)apps/web/src/**/*.ts' ':(glob)apps/web/src/**/*.tsx'
+  ':(exclude,glob)**/*.test.ts' ':(exclude,glob)**/*.test.tsx'
+  apps/web/src/pages/HomePage.css packages/{contracts,rules,generator}/package.json
+  packages/contracts/v1/{index.d.ts,types.d.ts,schema.json,validate.js}
+  packages/generator/fixtures/review-60.json
+  services/{backend,chat}/{gradlew,gradle/wrapper/gradle-wrapper.{jar,properties},build.gradle.kts,settings.gradle.kts}
+  ':(glob)services/backend/src/main/java/**/*.java' ':(glob)services/chat/src/main/java/**/*.java'
+  services/backend/src/main/resources/application.yml
+  ':(glob)services/backend/src/main/resources/db/migration/V*.sql'
+  deploy/public-beta/{Dockerfile,nginx.conf.template,afterMigrate.sql}
+)
+if git -C "$root" cat-file -e "$rev:services/shared/src/main/java" 2>/dev/null; then
+  files+=(':(glob)services/shared/src/main/java/**/*.java')
+fi
+git -C "$root" archive "$rev" -- "${files[@]}" | tar -xf - -C "$out/source"
+git -C "$root" archive "$rev:deploy/public-beta" -- README.md compose.yml first-day.yml init.sql beta | tar -xf - -C "$out"
+( cd "$out/source" && sha256sum -c <<'HASHES'
+b316cf3927584308e31dc8d8e586af26455c2986582f919a3e4ec924351f54e0  apps/web/public/original-landscape.svg
+c9dc57674a3cae8783612e5f106c50d856ed60117367b65de66767854eea449a  packages/generator/fixtures/review-60.json
+HASHES
+)
+# Written last so an interrupted packet cannot be started with ./beta.
+echo "$rev" > "$out/revision"

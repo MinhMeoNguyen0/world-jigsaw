@@ -1,0 +1,5 @@
+services:
+  game:
+    command:
+      - --game-import-file=/opt/review-60.json
+      - --game-import-day=${WJ_BOARD_DAY:?operator-selected YYYY-MM-DD UTC}

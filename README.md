@@ -32,6 +32,8 @@ The [local rules package](packages/rules/README.md) computes draft puzzle intera
 
 The [shared v1 contract](packages/contracts/README.md) describes the wire used by the local services and web client.
 
+The [single-host invite beta operator guide](deploy/public-beta/README.md) covers packaging the original landscape, TLS admission, UTC board import and recovery.
+
 ## Local infrastructure
 
 Self-hosting currently means running the full stack on one computer with Docker Compose. Docker

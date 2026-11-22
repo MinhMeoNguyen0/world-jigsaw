@@ -1,0 +1,104 @@
+# Build the upstream request from an allowlist. The peer of this edge is the client.
+map "$request_method:$uri" $upstream_socket {
+    default "";
+    "POST:/api/v1/session"       127.0.0.1:8080;
+    "GET:/api/v1/game/current"   127.0.0.1:8080;
+    "GET:/api/v1/game/presence"  127.0.0.1:8080;
+    "GET:/api/v1/game/stream"    127.0.0.1:8080;
+    "POST:/api/v1/game/turns"    127.0.0.1:8080;
+    "~^GET:/api/v1/game/turns/[0-9a-fA-F-]{36}/summary$"                  127.0.0.1:8080;
+    "~^POST:/api/v1/game/turns/[0-9a-fA-F-]{36}/(confirm|undo|cancel)$"    127.0.0.1:8080;
+    "~^GET:/api/v1/game/commands/[0-9a-fA-F-]{36}$"                        127.0.0.1:8080;
+    "GET:/api/v1/chat/config"    127.0.0.1:8081;
+    "GET:/api/v1/chat/stream"    127.0.0.1:8081;
+    "POST:/api/v1/chat/messages" 127.0.0.1:8081;
+}
+map "$uri:$http_upgrade" $ws_upgrade {
+    default "";
+    "/api/v1/game/stream:websocket" websocket;
+}
+map $ws_upgrade $ws_connection {
+    default close;
+    websocket upgrade;
+}
+# Empty keys skip a zone. $server_name is shared by every admitted host request.
+map $uri $issuer_ip { default ""; /api/v1/session $binary_remote_addr; }
+map $uri $issuer_host { default ""; /api/v1/session $server_name; }
+map "$request_method:$uri" $writer_ip { default ""; ~^POST:/api/v1/game/ $binary_remote_addr; }
+map $uri $chat_ip { default ""; /api/v1/chat/messages $binary_remote_addr; }
+limit_req_zone $issuer_ip   zone=issue:1m rate=6r/m;
+limit_req_zone $issuer_host zone=all_issue:1m rate=20r/m;
+limit_req_zone $writer_ip   zone=writes:1m rate=4r/s;
+limit_req_zone $chat_ip     zone=messages:1m rate=1r/s;
+limit_req_zone $binary_remote_addr zone=requests:1m rate=15r/s;
+limit_req_zone $server_name zone=all_requests:1m rate=60r/s;
+limit_conn_zone $binary_remote_addr zone=peer:1m;
+limit_conn_zone $server_name zone=site:1m;
+
+server {
+    listen 127.0.0.1:8082;
+    location = /health { access_log off; return 204; }
+    location / { return 404; }
+}
+server {
+    listen 443 ssl default_server;
+    ssl_reject_handshake on;
+    return 421;
+}
+server {
+    listen 443 ssl;
+    server_name ${WJ_PUBLIC_HOST};
+    if ($http_host != "${WJ_PUBLIC_HOST}") { return 421; }
+    ssl_certificate /run/secrets/cert;
+    ssl_certificate_key /run/secrets/key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    auth_basic "World Jigsaw beta";
+    auth_basic_user_file /run/secrets/invites;
+    root /usr/share/nginx/html;
+    access_log off;
+    server_tokens off;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+    add_header X-Frame-Options DENY always;
+
+    client_max_body_size 64k;
+    client_header_timeout 10s;
+    client_body_timeout 10s;
+    keepalive_timeout 15s;
+    send_timeout 20s;
+    limit_req_status 429;
+    limit_conn_status 429;
+    limit_conn peer 16;
+    limit_conn site 72;
+    limit_req zone=requests burst=30 nodelay;
+    limit_req zone=all_requests burst=60 nodelay;
+    limit_req zone=issue burst=4 nodelay;
+    limit_req zone=all_issue burst=8 nodelay;
+    limit_req zone=writes burst=8 nodelay;
+    limit_req zone=messages burst=3 nodelay;
+
+    location = / { try_files /index.html =404; }
+    location = /original-landscape.svg { try_files $uri =404; }
+    location ~ ^/assets/[A-Za-z0-9_-]+\.(js|css)$ { try_files $uri =404; }
+    location /api/ {
+        if ($upstream_socket = "") { return 404; }
+        proxy_http_version 1.1;
+        proxy_pass_request_headers off;
+        proxy_set_header Host $http_host;
+        proxy_set_header Origin $http_origin;
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header Accept $http_accept;
+        proxy_set_header Content-Type $http_content_type;
+        proxy_set_header Upgrade $ws_upgrade;
+        proxy_set_header Connection $ws_connection;
+        proxy_set_header Sec-WebSocket-Key $http_sec_websocket_key;
+        proxy_set_header Sec-WebSocket-Version $http_sec_websocket_version;
+        proxy_set_header Sec-WebSocket-Protocol $http_sec_websocket_protocol;
+        proxy_buffering off;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 20s;
+        proxy_connect_timeout 3s;
+        proxy_pass http://$upstream_socket$uri$is_args$args;
+    }
+    location / { return 404; }
+}

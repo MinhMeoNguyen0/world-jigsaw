@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+set -euo pipefail
+packet=$(dirname "$(realpath "$0")")
+die() { echo "$*" >&2; exit 1; }
+[[ -f "$packet/revision" && -d "$packet/source" ]] || die "Run from the staged packet."
+export WJ_RELEASE
+WJ_RELEASE=$(<"$packet/revision")
+[[ $WJ_RELEASE =~ ^[0-9a-f]{40}$ ]] || die "Invalid packet revision."
+: "${WJ_BETA_ENV:?set the absolute path to the operator environment file}"
+[[ $WJ_BETA_ENV == /* && -f $WJ_BETA_ENV && -O $WJ_BETA_ENV ]] || die "Expected an operator-owned environment file."
+[[ $(stat -c %a "$WJ_BETA_ENV") == 600 ]] || die "Environment file must be mode 0600."
+# This is an operator-owned Bash file, containing assignments and no commands.
+set -a
+source "$WJ_BETA_ENV"
+set +a
+label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+[[ ${WJ_PUBLIC_HOST:-} =~ ^($label\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$ && ${#WJ_PUBLIC_HOST} -le 253 ]] || die "Expected a lower-case DNS hostname."
+python3 -c 'import ipaddress, os; ipaddress.IPv4Address(os.environ["WJ_BIND_IPV4"])'
+for key in WJ_TLS_CERT WJ_TLS_KEY WJ_INVITES; do
+  [[ ${!key:-} == /* ]] || die "Expected an absolute path for $key."
+done
+declare -A passwords=()
+for key in WJ_ADMIN_PASSWORD WJ_GAME_PASSWORD WJ_MIGRATION_PASSWORD WJ_CHAT_PASSWORD; do
+  pw=${!key:-}
+  [[ $pw =~ ^[0-9a-f]{64}$ ]] || die "Expected a fresh 32-byte hex secret for $key."
+  [[ ! -v 'passwords[$pw]' ]] || die "Each database role needs a distinct password."
+  passwords[$pw]=1
+done
+project=world-jigsaw-public-beta
+if [[ -n ${WJ_BETA_INSTANCE:-} ]]; then
+  [[ $WJ_BETA_INSTANCE =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "Invalid beta instance suffix."
+  project+="-$WJ_BETA_INSTANCE"
+fi
+dc=(docker --context default compose --env-file /dev/null -p "$project" -f "$packet/compose.yml")
+dc_day=("${dc[@]}" -f "$packet/first-day.yml")
+up=(up -d --wait --wait-timeout 240 --no-build)
+day() {
+  export WJ_BOARD_DAY=${1:?supply the designated YYYY-MM-DD UTC}
+  [[ $WJ_BOARD_DAY == "$(date -u +%F)" ]] || die "Today UTC differs from the designated board date."
+}
+verify_board() {
+  "${dc[@]}" exec -T game curl -fsS -H "Host: $WJ_PUBLIC_HOST" http://127.0.0.1:8080/api/v1/game/current |
+    python3 -c '
+import datetime, json, os, sys
+x = json.load(sys.stdin)
+day = datetime.date.fromisoformat(os.environ["WJ_BOARD_DAY"])
+end = datetime.datetime.combine(day + datetime.timedelta(days=1), datetime.time(), datetime.timezone.utc)
+fixture = "21f8f50a-7189-5176-988e-b4420c5a3da4"
+if (x["day"] != day.isoformat() or x["snapshot"]["puzzleId"] != fixture
+    or x["definition"]["puzzleId"] != fixture or len(x["definition"]["pieces"]) != 60
+    or x["definition"]["image"] != "fixture://original-landscape"
+    or datetime.datetime.fromisoformat(x["endsAt"].replace("Z", "+00:00")) != end):
+    sys.exit("Unexpected public board, artwork or UTC close")
+print("Verified original landscape for", day, "at board version", x["snapshot"]["boardVersion"])'
+}
+case "${1:-}" in
+  fresh)
+    for kind in container volume network; do
+      args=(ls -q)
+      [[ $kind != container ]] || args+=(-a)
+      owned=$(docker --context default "$kind" "${args[@]}" --filter "label=com.docker.compose.project=$project")
+      [[ -z $owned ]] || die "Existing $project $kind. Use the existing beta's resumption procedure."
+    done
+    volumes=$(docker --context default volume ls --format '{{.Name}}')
+    for suffix in pg-data writer-lock; do
+      if grep -Fxq "${project}_$suffix" <<<"$volumes"; then die "Existing target volume."; fi
+    done ;;
+  config) "${dc[@]}" config -q ;;
+  config-day) day "${2:-}"; "${dc_day[@]}" config -q ;;
+  build)
+    for service in gateway game chat; do "${dc[@]}" build "$service"; done ;;
+  first-day)
+    day "${2:-}"
+    # Ordinary startup also recovers a previously committed import after interruption.
+    "${dc[@]}" "${up[@]}"
+    state=$("${dc[@]}" exec -T db psql -XqAt -v ON_ERROR_STOP=1 -v day="$WJ_BOARD_DAY" -U postgres -d wj_game <<'SQL'
+SELECT CASE
+  WHEN NOT EXISTS (SELECT FROM puzzles) AND NOT EXISTS (SELECT FROM game_subjects) THEN 'empty'
+  WHEN (SELECT count(*) FROM puzzles) = 1 AND EXISTS (
+    SELECT FROM puzzles WHERE puzzle_day = :'day'::date AND id = '21f8f50a-7189-5176-988e-b4420c5a3da4'
+  ) THEN 'present'
+  ELSE 'unexpected'
+END;
+SQL
+)
+    case "$state" in
+      empty)
+        day "$WJ_BOARD_DAY"
+        "${dc[@]}" stop chat game
+        "${dc_day[@]}" "${up[@]}" game
+        # Health can turn green before the startup runner commits the board.
+        ready=false
+        for ((i=0; i<30; i++)); do
+          if verify_board 2>/dev/null; then ready=true; break; fi
+          sleep 1
+        done
+        "$ready" || die "Board not verified. Keep admission closed and inspect the beta."
+        "${dc[@]}" stop game
+        "${dc[@]}" "${up[@]}"
+        ;;
+      present) ;;
+      *) die "Unexpected public database contents. Check the instance before import." ;;
+    esac
+    verify_board ;;
+  verify) day "${2:-}"; verify_board ;;
+  resume) "${dc[@]}" "${up[@]}" ;;
+  stop|ps) "${dc[@]}" "$1" ;;
+  backup)
+    backup=${2:?supply a new absolute backup path}
+    [[ $backup == /* && ! -e $backup ]] || die "Choose a new absolute backup path."
+    umask 077
+    tmp=$(mktemp -- "$backup.XXXXXXXX")
+    trap 'rm -f -- "$tmp"' EXIT
+    # Verify that this installation exists before a one-off can create its volume.
+    [[ -n $("${dc[@]}" ps --all -q db) ]] || die "No beta database container."
+    "${dc[@]}" stop
+    "${dc[@]}" run --rm --no-deps -T --entrypoint tar db -czf - -C /var/lib/postgresql . > "$tmp"
+    tar -tzf "$tmp" | awk '/\/PG_VERSION$/ { found=1 } END { exit !found }'
+    ln -- "$tmp" "$backup"
+    echo "Saved cold PostgreSQL backup. Beta remains stopped." ;;
+  restore)
+    backup=${2:?supply absolute trusted backup path}
+    [[ $backup == /* && -s $backup && -n ${WJ_BETA_INSTANCE:-} ]] || die "Restore requires a backup and a fresh named beta instance."
+    [[ -z $("${dc[@]}" ps --all -q) ]] || die "Restore target already has containers."
+    tar -tzf "$backup" | awk '/\/PG_VERSION$/ { found=1 } END { exit !found }'
+    "${dc[@]}" run --rm --no-deps -T --entrypoint sh db -ec '
+      dir=/var/lib/postgresql
+      test -z "$(ls -A "$dir")"
+      exec tar -xzf - -C "$dir"
+    ' < "$backup"
+    echo "Restored beta database. Resume with the matching release and credentials." ;;
+  *) die 'Use fresh | config | config-day DAY | build | first-day DAY | verify DAY | resume | stop | ps | backup FILE | restore FILE.' ;;
+esac

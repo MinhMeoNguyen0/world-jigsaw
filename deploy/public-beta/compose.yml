@@ -1,0 +1,123 @@
+name: world-jigsaw-public-beta
+
+x-build: &build
+  context: ./source
+  dockerfile: deploy/public-beta/Dockerfile
+x-service: &service
+  security_opt: ['no-new-privileges:true']
+  logging:
+    driver: json-file
+    options: { max-size: '5m', max-file: '3' }
+x-origin: &origin 'https://${WJ_PUBLIC_HOST:?set the canonical DNS hostname}'
+
+services:
+  gateway:
+    <<: *service
+    image: wj-beta-gateway:${WJ_RELEASE:?use the staged beta launcher}
+    build: { <<: *build, target: gateway }
+    environment:
+      WJ_PUBLIC_HOST: ${WJ_PUBLIC_HOST:?set the canonical DNS hostname}
+      NGINX_ENVSUBST_FILTER: '^WJ_PUBLIC_HOST$'
+    ports:
+      - '${WJ_BIND_IPV4:?set the approved host IPv4}:443:443'
+    secrets: [cert, key, invites]
+    cpus: 0.50
+    mem_limit: 64m
+    memswap_limit: 64m
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:8082/health']
+      interval: 15s
+      timeout: 3s
+      retries: 4
+
+  game:
+    <<: *service
+    image: wj-beta-game:${WJ_RELEASE:?use the staged beta launcher}
+    build: { <<: *build, target: game }
+    network_mode: service:gateway
+    stop_grace_period: 60s
+    scale: 1
+    depends_on:
+      gateway: { condition: service_healthy }
+      db: { condition: service_healthy }
+    environment:
+      WJ_PUBLIC_ORIGIN: *origin
+      SERVER_FORWARD_HEADERS_STRATEGY: none
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/wj_game
+      SPRING_DATASOURCE_USERNAME: wj_game
+      SPRING_DATASOURCE_PASSWORD: ${WJ_GAME_PASSWORD:?supply fresh game credential}
+      SPRING_FLYWAY_USER: wj_migrate
+      SPRING_FLYWAY_PASSWORD: ${WJ_MIGRATION_PASSWORD:?supply fresh migration credential}
+      JAVA_TOOL_OPTIONS: '-XX:ActiveProcessorCount=1 -XX:MaxRAMPercentage=50'
+    volumes: [writer-lock:/work]
+    cpus: 1.0
+    mem_limit: 512m
+    memswap_limit: 512m
+    healthcheck:
+      test: ['CMD', 'curl', '-fsS', 'http://127.0.0.1:8080/actuator/health']
+      interval: 15s
+      timeout: 4s
+      retries: 12
+      start_period: 60s
+
+  chat:
+    <<: *service
+    image: wj-beta-chat:${WJ_RELEASE:?use the staged beta launcher}
+    build: { <<: *build, target: chat }
+    network_mode: service:gateway
+    depends_on:
+      game: { condition: service_healthy }
+    environment:
+      WJ_PUBLIC_ORIGIN: *origin
+      CHAT_IDENTITY_MODE: session
+      CHAT_DATABASE_URL: jdbc:postgresql://db:5432/wj_chat
+      CHAT_DATABASE_USER: wj_chat
+      CHAT_DATABASE_PASSWORD: ${WJ_CHAT_PASSWORD:?supply fresh chat credential}
+      JAVA_TOOL_OPTIONS: '-XX:ActiveProcessorCount=1 -XX:MaxRAMPercentage=50'
+    cpus: 0.5
+    mem_limit: 192m
+    memswap_limit: 192m
+    healthcheck:
+      test: ['CMD', 'curl', '-fsS', 'http://127.0.0.1:8081/actuator/health']
+      interval: 15s
+      timeout: 4s
+      retries: 8
+      start_period: 30s
+
+  db:
+    <<: *service
+    image: postgres@sha256:123b17998ccaf47e53b502e8c6a1e79afd8f579c6f3eec83c563da026f957395
+    environment:
+      POSTGRES_PASSWORD: ${WJ_ADMIN_PASSWORD:?supply fresh bootstrap credential}
+      WJ_MIGRATION_PASSWORD: ${WJ_MIGRATION_PASSWORD:?supply fresh migration credential}
+      WJ_GAME_PASSWORD: ${WJ_GAME_PASSWORD:?supply fresh game credential}
+      WJ_CHAT_PASSWORD: ${WJ_CHAT_PASSWORD:?supply fresh chat credential}
+    stop_grace_period: 60s
+    command: ['postgres', '-c', 'shared_buffers=32MB', '-c', 'max_connections=40']
+    volumes:
+      - type: volume
+        source: pg-data
+        target: /var/lib/postgresql
+        volume: { nocopy: true }
+    configs:
+      - source: init
+        target: /docker-entrypoint-initdb.d/10-roles.sql
+    cpus: 0.75
+    mem_limit: 256m
+    memswap_limit: 256m
+    healthcheck:
+      # TCP comes up after the image's temporary initialization server exits.
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres', '-d', 'postgres']
+      interval: 10s
+      timeout: 4s
+      retries: 12
+
+volumes:
+  pg-data:
+  writer-lock:
+configs:
+  init: { file: ./init.sql }
+secrets:
+  cert: { file: '${WJ_TLS_CERT:?absolute fullchain PEM path}' }
+  key: { file: '${WJ_TLS_KEY:?absolute private key path}' }
+  invites: { file: '${WJ_INVITES:?absolute htpasswd file path}' }
