@@ -4,14 +4,14 @@ This packet runs one game writer, the chat relay, one PostgreSQL 18 cluster with
 
 ## Stage the release
 
-From the repository root, stage a reviewed commit containing **both** the public-origin application change and this packaging change. The operator picks the date and hostname. The initial content candidate is the project's original landscape, with 60 pieces and a fixed puzzle ID.
+From the repository root, stage a reviewed commit containing **both** the public-origin application change and this packaging change. The operator picks the date and hostname. The initial content candidate is the project's original landscape, in two 60-piece layouts with distinct puzzle IDs.
 
 ```bash
 deploy/public-beta/package "$RELEASE_COMMIT" /srv/wj/releases/candidate
 cd /srv/wj/releases/candidate
 ```
 
-The new directory contains the revision, operator files and an allowlisted build context extracted from that commit. The packager checks hashes of the sole artwork, `original-landscape.svg`, and the sole board, `review-60.json`. Keep the resulting image IDs, source revision and packet for rollback. The application base image tags and system package repositories can change between builds. Artwork provenance is recorded in the repository's `packages/generator/fixtures/README.md`.
+The new directory contains the revision, operator files and an allowlisted build context extracted from that commit. The packager checks hashes of the sole artwork, `original-landscape.svg`, and both board files, `review-60.json` and `surround-60.json`. Keep the resulting image IDs, source revision and packet for rollback. The application base image tags and system package repositories can change between builds. Artwork provenance is recorded in the repository's `packages/generator/fixtures/README.md`.
 
 ## Prepare the host
 
@@ -40,9 +40,9 @@ export WJ_BETA_ENV=/etc/wj-beta/operator.env
 
 Keep this trusted Bash assignment file at mode 0600. PostgreSQL initializes roles only on an empty volume. Flyway uses a schema migration login. The game uses a separate DML login, and chat can initialize tables in its own database. The app logins lack superuser, database creation and role administration privileges. Docker administrators can read container environments. Use the launcher's quiet config check with real credentials. Rotate passwords in PostgreSQL and the file together.
 
-## Start the selected UTC board
+## Prepare both UTC boards
 
-With the release slot and admission still closed, run the following from the staged packet. Use `fresh` on a new installation. Choose today's UTC date deliberately before the import.
+With the release slot and admission still closed, run the following from the staged packet. Use `fresh` on a new installation. Choose the opening UTC date. The next date is derived from it and can be imported before opening day.
 
 ```bash
 set -e
@@ -55,9 +55,11 @@ read -r -p 'Approved board date (YYYY-MM-DD UTC): ' BOARD_DAY
 ./beta ps
 ```
 
-`first-day` starts the ordinary stack, inspects the dedicated database and imports from the single writer only when empty. It verifies puzzle ID, piece count, image and midnight UTC close, then replaces the import invocation with ordinary startup. After interruption, keep access closed and repeat the command for the same date. A committed matching board retains confirmed moves. An unexpected board stops the import. Use `./beta resume` for ordinary starts and `./beta verify "$BOARD_DAY"` to inspect today's board. Partial database initialization requires operator inspection before retry.
+`first-day` imports the tray layout for the selected date and the surround layout for the following UTC date. One writer imports each missing board in sequence, then resumes ordinary startup. The launcher checks the dates, puzzle IDs, original definition checksums, artwork, piece counts and midnight close times directly in PostgreSQL. On either scheduled day it also checks the current-board response. Repeat `./beta verify "$BOARD_DAY"` before sending invitations and after rollover. Always supply the original opening date.
 
-At the next UTC midnight, the game has no current board. Close admission at session end. Another date requires a reviewed original board with a new puzzle ID and updated packet/import procedure, or a fresh isolated one-day beta. Reusing this fixture ID in the same database on another date will conflict.
+After interruption, keep ingress closed and repeat `./beta first-day "$BOARD_DAY"`. The launcher skips verified boards, preserves confirmed moves and stops if it finds a conflicting board or an incomplete record. Partial database initialization requires operator inspection before retry. Use `./beta resume` for ordinary starts.
+
+After the second board closes there is no current board. Further dates in this database require new reviewed generator inputs, distinct puzzle IDs and an updated import schedule. Each fixture ID is unique across dates. The staged files and offline renders establish the schedule inputs. Live import, rollover and client reconnection require an authorized rehearsal.
 
 ## Admission and release checks
 
@@ -65,7 +67,7 @@ Get security and scope sign-off on the combined images, artwork rights, public d
 
 Only browser headers needed for session, game, WS and chat reach loopback upstreams. Forwarding headers and the invite Authorization header end at Nginx. Chat resolves sessions on the internal game identity route. Public mode must accept the preserved Host/Origin, set Secure cookies across the loopback hop and support local health probes. The edge caps session requests at 6/min/IP and 20/min/site, game writes at 4/s/IP and chat posts at 1/s/IP, with small bursts. Requests share site and per-IP concurrency and rate ceilings. HTTP bodies are capped at 64 KiB. After upgrade the game enforces a 64 KiB WS message limit and 120 incoming messages/s/peer. Chat accepts 16 subscribers. Shared NAT addresses share edge quotas.
 
-Removing the invite challenge admits anyone to anonymous session issuance, game writes and chat. Review abuse response, moderation, retention, capacity and quota behavior before approving open access. Invite revocation takes effect on subsequent requests. Stop the beta to end established streams. After replacing certificate or roster files, recreate the gateway and both apps sharing its network namespace. Keep the internal identity and management routes private in either admission mode.
+Removing the invite challenge admits anyone to anonymous session issuance, game writes and chat. Review abuse response, moderation, retention, capacity and quota behavior before approving open access. Invite revocation takes effect on subsequent requests. Stop the beta to end established streams. After replacing certificate or roster files, use `./beta reload-edge` during a maintenance window to recreate the gateway and both apps sharing its network namespace. Keep the internal identity and management routes private in either admission mode.
 
 ## Backup, restore and rollback
 
@@ -85,8 +87,8 @@ export WJ_BETA_INSTANCE=restore-01
 ./beta restore /secure/backups/wj-before-change.tar.gz
 ./beta resume
 ./beta ps
-# On the backed-up board's UTC date:
+# Supply the original opening date to check both saved boards:
 ./beta verify "$BOARD_DAY"
 ```
 
-For rollback, stop the failing instance with its own packet and suffix, then use the previous packet, its retained images and its pre-change backup in a fresh suffix as above. Keep ingress closed until the restored state and date are verified. If the date has passed, schedule a new board before reopening. Retain the selected suffix for subsequent commands. A planned shutdown is `./beta stop`.
+For rollback, stop the failing instance with its own packet and suffix, then use the previous packet, its retained images and its pre-change backup in a fresh suffix as above. Keep ingress closed until the restored state and date are verified. If both dates have passed, schedule a new board before reopening. Retain the selected suffix for subsequent commands. A planned shutdown is `./beta stop`.

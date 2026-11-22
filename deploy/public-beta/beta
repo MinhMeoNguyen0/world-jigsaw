@@ -33,19 +33,33 @@ if [[ -n ${WJ_BETA_INSTANCE:-} ]]; then
 fi
 dc=(docker --context default compose --env-file /dev/null -p "$project" -f "$packet/compose.yml")
 dc_day=("${dc[@]}" -f "$packet/first-day.yml")
+dc_next=("${dc[@]}" -f "$packet/second-day.yml")
 up=(up -d --wait --wait-timeout 240 --no-build)
 day() {
   export WJ_BOARD_DAY=${1:?supply the designated YYYY-MM-DD UTC}
-  [[ $WJ_BOARD_DAY == "$(date -u +%F)" ]] || die "Today UTC differs from the designated board date."
+  [[ $WJ_BOARD_DAY =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && $(date -u -d "$WJ_BOARD_DAY" +%F) == "$WJ_BOARD_DAY" ]] || die "Invalid UTC date."
+  export WJ_NEXT_DAY
+  WJ_NEXT_DAY=$(date -u -d "$WJ_BOARD_DAY +1 day" +%F)
+}
+schedule() {
+  "${dc[@]}" exec -T db psql -XqAt -v ON_ERROR_STOP=1 -v day="$WJ_BOARD_DAY" -U postgres -d wj_game < "$packet/schedule.sql"
+}
+verify_schedule() {
+  [[ $(schedule) == ready ]] || die "The two UTC boards did not verify."
+  echo "Verified original boards and UTC close times for $WJ_BOARD_DAY and $WJ_NEXT_DAY."
+  case "$(date -u +%F)" in
+    "$WJ_BOARD_DAY"|"$WJ_NEXT_DAY") verify_board ;;
+  esac
 }
 verify_board() {
   "${dc[@]}" exec -T game curl -fsS -H "Host: $WJ_PUBLIC_HOST" http://127.0.0.1:8080/api/v1/game/current |
     python3 -c '
 import datetime, json, os, sys
 x = json.load(sys.stdin)
-day = datetime.date.fromisoformat(os.environ["WJ_BOARD_DAY"])
+day = datetime.datetime.now(datetime.timezone.utc).date()
 end = datetime.datetime.combine(day + datetime.timedelta(days=1), datetime.time(), datetime.timezone.utc)
-fixture = "21f8f50a-7189-5176-988e-b4420c5a3da4"
+fixture = ("21f8f50a-7189-5176-988e-b4420c5a3da4" if day.isoformat() == os.environ["WJ_BOARD_DAY"]
+           else "10353f5b-1554-5cd5-ba21-ff01f23c9d40")
 if (x["day"] != day.isoformat() or x["snapshot"]["puzzleId"] != fixture
     or x["definition"]["puzzleId"] != fixture or len(x["definition"]["pieces"]) != 60
     or x["definition"]["image"] != "fixture://original-landscape"
@@ -66,44 +80,40 @@ case "${1:-}" in
       if grep -Fxq "${project}_$suffix" <<<"$volumes"; then die "Existing target volume."; fi
     done ;;
   config) "${dc[@]}" config -q ;;
-  config-day) day "${2:-}"; "${dc_day[@]}" config -q ;;
+  config-day) day "${2:-}"; "${dc_day[@]}" config -q; "${dc_next[@]}" config -q ;;
   build)
     for service in gateway game chat; do "${dc[@]}" build "$service"; done ;;
   first-day)
     day "${2:-}"
-    # Ordinary startup also recovers a previously committed import after interruption.
+    # Resume without replaying a committed import after interruption.
+    "${dc[@]}" "${up[@]}" game
+    state=$(schedule)
+    for slot in first next; do
+      [[ $state != unexpected ]] || die "Unexpected beta database contents."
+      [[ $state == "$slot" ]] || continue
+      overlay=("${dc_day[@]}")
+      if [[ $slot == next ]]; then overlay=("${dc_next[@]}"); fi
+      "${dc[@]}" stop chat game
+      "${overlay[@]}" "${up[@]}" game
+      # Spring health can turn green before the startup runner commits.
+      for ((i=0; i<30; i++)); do
+        state=$(schedule)
+        [[ $state == "$slot" ]] || break
+        sleep 1
+      done
+      [[ $state != "$slot" && $state != unexpected ]] || die "Import did not verify. Keep admission closed."
+      "${dc[@]}" stop game
+    done
+    [[ $state == ready ]] || die "The two UTC boards did not verify."
     "${dc[@]}" "${up[@]}"
-    state=$("${dc[@]}" exec -T db psql -XqAt -v ON_ERROR_STOP=1 -v day="$WJ_BOARD_DAY" -U postgres -d wj_game <<'SQL'
-SELECT CASE
-  WHEN NOT EXISTS (SELECT FROM puzzles) AND NOT EXISTS (SELECT FROM game_subjects) THEN 'empty'
-  WHEN (SELECT count(*) FROM puzzles) = 1 AND EXISTS (
-    SELECT FROM puzzles WHERE puzzle_day = :'day'::date AND id = '21f8f50a-7189-5176-988e-b4420c5a3da4'
-  ) THEN 'present'
-  ELSE 'unexpected'
-END;
-SQL
-)
-    case "$state" in
-      empty)
-        day "$WJ_BOARD_DAY"
-        "${dc[@]}" stop chat game
-        "${dc_day[@]}" "${up[@]}" game
-        # Health can turn green before the startup runner commits the board.
-        ready=false
-        for ((i=0; i<30; i++)); do
-          if verify_board 2>/dev/null; then ready=true; break; fi
-          sleep 1
-        done
-        "$ready" || die "Board not verified. Keep admission closed and inspect the beta."
-        "${dc[@]}" stop game
-        "${dc[@]}" "${up[@]}"
-        ;;
-      present) ;;
-      *) die "Unexpected public database contents. Check the instance before import." ;;
-    esac
-    verify_board ;;
-  verify) day "${2:-}"; verify_board ;;
+    verify_schedule ;;
+  verify) day "${2:-}"; verify_schedule ;;
   resume) "${dc[@]}" "${up[@]}" ;;
+  reload-edge)
+    "${dc[@]}" stop chat game gateway
+    "${dc[@]}" "${up[@]}" --force-recreate --no-deps gateway
+    "${dc[@]}" "${up[@]}" --force-recreate --no-deps game
+    "${dc[@]}" "${up[@]}" --force-recreate --no-deps chat ;;
   stop|ps) "${dc[@]}" "$1" ;;
   backup)
     backup=${2:?supply a new absolute backup path}
@@ -129,5 +139,5 @@ SQL
       exec tar -xzf - -C "$dir"
     ' < "$backup"
     echo "Restored beta database. Resume with the matching release and credentials." ;;
-  *) die 'Use fresh | config | config-day DAY | build | first-day DAY | verify DAY | resume | stop | ps | backup FILE | restore FILE.' ;;
+  *) die 'Use fresh | config | config-day DAY | build | first-day DAY | verify DAY | resume | reload-edge | stop | ps | backup FILE | restore FILE.' ;;
 esac

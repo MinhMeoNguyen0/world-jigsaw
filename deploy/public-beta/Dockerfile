@@ -43,7 +43,7 @@ USER root
 RUN chown 10001:10001 /work
 USER 10001:10001
 COPY --from=game-build /src/services/backend/build/libs/*.jar /opt/game.jar
-COPY packages/generator/fixtures/review-60.json /opt/review-60.json
+COPY packages/generator/fixtures/review-60.json packages/generator/fixtures/surround-60.json /opt/
 ENTRYPOINT ["java", "-jar", "/opt/game.jar"]
 
 FROM java-runtime AS chat

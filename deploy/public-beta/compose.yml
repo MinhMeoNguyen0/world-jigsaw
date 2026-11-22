@@ -46,6 +46,7 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/wj_game
       SPRING_DATASOURCE_USERNAME: wj_game
       SPRING_DATASOURCE_PASSWORD: ${WJ_GAME_PASSWORD:?supply fresh game credential}
+      SPRING_FLYWAY_URL: jdbc:postgresql://db:5432/wj_game
       SPRING_FLYWAY_USER: wj_migrate
       SPRING_FLYWAY_PASSWORD: ${WJ_MIGRATION_PASSWORD:?supply fresh migration credential}
       JAVA_TOOL_OPTIONS: '-XX:ActiveProcessorCount=1 -XX:MaxRAMPercentage=50'
