@@ -44,7 +44,7 @@ const Artwork = memo(function Artwork({
         d={path}
         fill={hasImage ? 'transparent' : '#999'}
         stroke="#514b42"
-        strokeWidth="1.25"
+        strokeWidth="0.8"
         vectorEffect="non-scaling-stroke"
         strokeLinejoin="round"
       />

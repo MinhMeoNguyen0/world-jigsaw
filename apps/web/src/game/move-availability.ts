@@ -12,6 +12,8 @@ export function canMoveGroup(
   const matching = actions.filter((action) =>
     action.affectedPieceIds.some((id) => pieces.has(id.toLowerCase())),
   )
+  const remaining = committedRemaining - pendingMoves
+  if (!matching.length) return remaining >= 1
   const costs = new Map(
     movementCosts.map((cost) => [cost.actionId.toLowerCase(), cost.additionalMoves]),
   )
@@ -19,5 +21,5 @@ export function canMoveGroup(
     0,
     ...matching.map((action) => costs.get(action.actionId.toLowerCase()) ?? Infinity),
   )
-  return committedRemaining - pendingMoves >= Math.max(1, potentialCharges)
+  return remaining >= potentialCharges
 }

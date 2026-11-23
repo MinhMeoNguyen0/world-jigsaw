@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } 
 import { LiveGame, type LiveGameState } from '../game/live-game.ts'
 import { t } from '../i18n/translate.ts'
 import { suggestJoin } from '../game/join.ts'
+import { outline } from './piece-outline.ts'
 import { canMoveGroup } from './move-availability.ts'
 import { validate } from '@world-jigsaw/contracts'
 import type {
@@ -10,7 +11,6 @@ import type {
   Confirm,
   DraftSummary,
   Group,
-  Piece,
   Transform,
   Turn,
 } from '@world-jigsaw/contracts'
@@ -83,18 +83,6 @@ function pendingStillValid(p: Pending, game: NonNullable<LiveGameState['game']>,
   )
 }
 
-export function outline(piece: Piece): string {
-  const base = piece.solvedPosition,
-    first = piece.edges[0]
-  let path = `M ${base.x + first.start.x} ${base.y + first.start.y}`
-  for (const edge of piece.edges)
-    for (const segment of edge.segments) {
-      if (segment.kind === 'line') path += ` L ${base.x + segment.to.x} ${base.y + segment.to.y}`
-      else
-        path += ` C ${base.x + segment.control1.x} ${base.y + segment.control1.y} ${base.x + segment.control2.x} ${base.y + segment.control2.y} ${base.x + segment.to.x} ${base.y + segment.to.y}`
-    }
-  return `${path} Z`
-}
 export const matrix = (transform: Transform) =>
   `translate(${transform.translation.x} ${transform.translation.y}) rotate(${transform.rotation / 1000})`
 const transformed = (p: Point, tr: Transform): Point => {
@@ -285,9 +273,13 @@ export function useLiveBoard() {
     () => new Map(pieces?.map((piece) => [piece.pieceId.toLowerCase(), piece])),
     [pieces],
   )
+  const generator = game?.definition.shape.generatorVersion
   const outlines = useMemo(
-    () => new Map(pieces?.map((piece) => [piece.pieceId.toLowerCase(), outline(piece)])),
-    [pieces],
+    () => {
+      const gridTabs = /^world-jigsaw-grid-[3-9]$/.test(generator ?? '')
+      return new Map(pieces?.map((piece) => [piece.pieceId.toLowerCase(), outline(piece, gridTabs)]))
+    },
+    [pieces, generator],
   )
   const paths = (ids: string[]) => ids.map((id) => outlines.get(id.toLowerCase())).join(' ')
   const connected =
@@ -554,6 +546,10 @@ export function useLiveBoard() {
   const makePending = (group: Group, start: Point): Pending => {
     const currentGame = client.getState('readonly').game
     if (!currentGame) throw new Error('Game is not synchronized')
+    const original =
+      actions.find((action) =>
+        action.affectedPieceIds.some((id) => group.pieceIds.some((member) => sameId(id, member))),
+      ) ?? null
     return {
       group,
       start,
@@ -573,14 +569,9 @@ export function useLiveBoard() {
       interrupted: false,
       restoring: false,
       undoStarted: false,
-      original:
-        actions.find((action) =>
-          action.affectedPieceIds.some((id) => group.pieceIds.includes(id)),
-        ) ?? null,
+      original,
       action:
-        actions.find((action) =>
-          action.affectedPieceIds.some((id) => group.pieceIds.includes(id)),
-        ) ??
+        original ??
         client.newAction({
           kind: group.pieceIds.length > 1 ? 'group' : 'piece',
           targetId: group.pieceIds.length > 1 ? group.groupId : group.pieceIds[0],

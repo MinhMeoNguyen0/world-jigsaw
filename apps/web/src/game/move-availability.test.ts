@@ -34,10 +34,18 @@ describe('move availability', () => {
     expect(canMoveGroup(1, 0, group, [], null)).toBe(false)
   })
 
-  it('blocks all actions when the batch uses the remaining moves', () => {
+  it('blocks a new action when the batch uses the remaining moves', () => {
     expect(canMoveGroup(1, 1, group, [], [])).toBe(false)
     expect(canMoveGroup(1, 2, group, [], [])).toBe(false)
     expect(canMoveGroup(1, 0, group, [], [])).toBe(true)
+  })
+
+  it('allows each paid placement in a full batch to move again', () => {
+    const paid = ['a', 'b', 'c', 'd', 'e'].map((id) => action(id, [id]))
+    const charges = paid.map(({ actionId }) => ({ actionId, additionalMoves: 0 }))
+    for (const { affectedPieceIds } of paid)
+      expect(canMoveGroup(5, 5, { ...group, pieceIds: affectedPieceIds }, paid, charges)).toBe(true)
+    expect(canMoveGroup(5, 5, { ...group, pieceIds: ['f'] }, paid, charges)).toBe(false)
   })
 
   it('reserves enough moves for all actions in a joined group', () => {
@@ -49,7 +57,7 @@ describe('move availability', () => {
 
   it('does not reserve a second charge for paid joined actions', () => {
     expect(canMoveGroup(4, 3, group, [first, second, other], costs(0))).toBe(true)
-    expect(canMoveGroup(3, 3, group, [first, second, other], costs(0))).toBe(false)
+    expect(canMoveGroup(3, 3, group, [first, second, other], costs(0))).toBe(true)
     expect(canMoveGroup(2, 1, group, [first, second], costs(1))).toBe(true)
     expect(canMoveGroup(2, 1, group, [first, second], [])).toBe(false)
   })
