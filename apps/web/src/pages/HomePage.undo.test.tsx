@@ -234,7 +234,7 @@ it('keeps the last verified move counts and board artwork through same-turn resy
   expect(count()).toContain('4 left')
   expect(count()).toContain('1 pending')
   mock.pendingUndo = true
-  await act(async () => {
+  act(() => {
     mock.state = { ...mock.state, connection: 'resyncing', game: { ...game, allowance: null } }
     mock.listener?.(mock.state)
   })
@@ -242,7 +242,7 @@ it('keeps the last verified move counts and board artwork through same-turn resy
   expect(count()).toContain('4 left')
   expect(count()).toContain('1 pending')
   expect(board.querySelector<HTMLButtonElement>('.pill-confirm')?.disabled).toBe(true)
-  await act(async () => {
+  act(() => {
     mock.state = { ...mock.state, game: { ...game, ownTurn: { ...turn, turnId: 'another-turn' } } }
     mock.listener?.(mock.state)
   })

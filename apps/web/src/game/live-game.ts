@@ -239,7 +239,9 @@ export class LiveGame {
   }
 
   subscribe(listener: (state: LiveGameState) => void, access: StateAccess = 'copy'): () => void {
-    const notify = () => listener(this.getState(access))
+    const notify = () => {
+      listener(this.getState(access))
+    }
     this.listeners.add(notify)
     notify()
     return () => this.listeners.delete(notify)
@@ -549,8 +551,7 @@ export class LiveGame {
     const view = this.state.recoveryView
     const previous = this.state.game
     const sameDefinition =
-      previous &&
-      previous.day === game.day &&
+      previous?.day === game.day &&
       sameId(previous.snapshot.puzzleId, game.snapshot.puzzleId) &&
       previous.definition.checksum === game.definition.checksum
     // verifyGame checked the fetched geometry before we reuse the previous instance.

@@ -1814,7 +1814,9 @@ describe('versioned subscription and preview receipts', () => {
       response.resolve(result)
       await pending
       if (order === 'response first') {
-        await vi.waitFor(() => expect(h.sockets).toHaveLength(2))
+        await vi.waitFor(() => {
+          expect(h.sockets).toHaveLength(2)
+        })
         socketAt(h.sockets, 1).open()
         socketAt(h.sockets, 1).emit({
           ...handoff([second], 4),
@@ -1864,7 +1866,9 @@ describe('versioned subscription and preview receipts', () => {
         ),
       )
       await h.client.undo(action.actionId)
-      await vi.waitFor(() => expect(h.sockets).toHaveLength(2))
+      await vi.waitFor(() => {
+        expect(h.sockets).toHaveLength(2)
+      })
       const probe = socketAt(h.sockets, 1)
       probe.open()
       const reply = { ...handoff([], 2), ownTurn: newTurn, nextSequence: 0 }
@@ -1881,7 +1885,9 @@ describe('versioned subscription and preview receipts', () => {
       else probe.emit({ ...reply, nextSequence: 1 })
       probe.emit(reply)
       expect(h.client.provenDraft()).toBeNull()
-      await vi.waitFor(() => expect(h.sockets).toHaveLength(3))
+      await vi.waitFor(() => {
+        expect(h.sockets).toHaveLength(3)
+      })
       expect(h.calls.filter((path) => path === '/api/v1/game/current')).toHaveLength(2)
       const fresh = socketAt(h.sockets, 2)
       fresh.open()

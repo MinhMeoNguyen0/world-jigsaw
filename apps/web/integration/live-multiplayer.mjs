@@ -1,4 +1,12 @@
-import { chromium } from '@playwright/test'
+import {
+  ready,
+  settle,
+  dragPiece,
+  requireFreshFixture,
+  confirm,
+  svgTransform,
+} from './board-helpers.mjs'
+import { chromium, expect } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 const fixture = JSON.parse(
@@ -9,26 +17,7 @@ const fixture = JSON.parse(
 )
 const ids = fixture.snapshot.groups.slice(0, 5).map((g) => g.groupId)
 const pieces = fixture.snapshot.groups.slice(0, 5).map((g) => g.pieceIds[0])
-const origin = new URL(process.env.WORLD_JIGSAW_TEST_ORIGIN ?? 'http://127.0.0.1:5173')
-if (
-  origin.protocol !== 'http:' ||
-  !['localhost', '127.0.0.1'].includes(origin.hostname) ||
-  origin.username ||
-  origin.password ||
-  origin.pathname !== '/' ||
-  origin.search ||
-  origin.hash
-)
-  throw new Error('Use a private loopback test origin')
-const current = await fetch(new URL('/api/v1/game/current', origin)).then((response) =>
-  response.json(),
-)
-assert.equal(
-  current.snapshot?.puzzleId,
-  fixture.snapshot.puzzleId,
-  'Import the hoi-an-expanded-60 fixture into a disposable database',
-)
-assert.equal(current.snapshot?.boardVersion, 0, 'A fresh, unmodified test board is required')
+await requireFreshFixture(fixture)
 const browser = await chromium.launch({ headless: true })
 const ac = await browser.newContext({ viewport: { width: 1280, height: 720 } })
 const bc = await browser.newContext({ viewport: { width: 1280, height: 720 } })
@@ -36,55 +25,55 @@ const a = await ac.newPage(),
   b = await bc.newPage()
 const errors = []
 for (const page of [a, b]) page.on('pageerror', (e) => errors.push(String(e)))
+const dragTo = dragPiece.bind(null, fixture.definition)
+let socket
+let submissions = 0
+let accepted
+let handoff
+await b.routeWebSocket('**/api/v1/game/stream', (route) => {
+  socket = route
+  const server = route.connectToServer()
+  route.onMessage((raw) => {
+    if (JSON.parse(raw).type === 'preview.submit') submissions++
+    server.send(raw)
+  })
+  server.onMessage((raw) => {
+    const msg = JSON.parse(raw)
+    if (msg.type === 'preview.accepted') accepted = msg.actions
+    if (msg.type === 'subscribed.v2') handoff = msg
+    route.send(raw)
+  })
+})
+async function cancelTurn(page) {
+  const reply = page.waitForResponse(
+    (r) => r.url().endsWith('/cancel') && r.request().method() === 'POST',
+  )
+  await page.getByRole('button', { name: 'Cancel batch' }).click()
+  const response = await reply
+  assert.equal(response.status(), 200)
+  assert.equal((await response.json()).outcome, 'canceled')
+  // Preview clearing can arrive before the canceling player's new subscription is ready.
+  await expect(
+    page.locator('[data-connection=ready]').getByRole('button', { name: 'Cancel batch' }),
+  ).toBeDisabled({ timeout: 20000 })
+}
+async function expectPeerPreviews(actions) {
+  const expected = Object.fromEntries(
+    actions.map((action) => [action.actionId, svgTransform(action.intendedTransform)]),
+  )
+  await expect
+    .poll(() =>
+      a
+        .locator('[data-preview-action]')
+        .evaluateAll((nodes) =>
+          Object.fromEntries(
+            nodes.map((node) => [node.dataset.previewAction, node.getAttribute('transform')]),
+          ),
+        ),
+    )
+    .toEqual(expected)
+}
 const status = (page) => page.locator('[role=status]')
-async function ready(page) {
-  await page.goto(origin.href)
-  await page.locator('[data-connection=ready]').waitFor({ timeout: 30000 })
-}
-async function settle(page, expected) {
-  await page.waitForFunction(
-    (n) =>
-      document.querySelector('.pill-count')?.textContent?.includes(`${n} pending`) &&
-      !document.querySelector('.pill-confirm')?.disabled,
-    expected,
-    { timeout: 20000 },
-  )
-}
-async function dragTo(page, groupId, pieceId, target, hold = false, preview = false) {
-  const selector = preview
-    ? `[data-preview-piece-ids="${pieceId}"] > path`
-    : `[data-group-id="${groupId}"] > path`
-  const points = await page.locator(selector).evaluate(
-    (path, { pieceId, target, definition }) => {
-      const group = path.parentElement,
-        board = document.querySelector('svg.board'),
-        rect = path.getBoundingClientRect()
-      const piece = definition.pieces.find((p) => p.pieceId === pieceId)
-      if (!group || !board || !piece || !rect.width) throw new Error('missing drag source')
-      const local = new DOMPoint(
-        piece.solvedPosition.x + piece.referencePoint.x,
-        piece.solvedPosition.y + piece.referencePoint.y,
-      )
-      const current = local.matrixTransform(path.getScreenCTM())
-      let desired
-      if (target.groupId) {
-        const neighbor = document.querySelector(`[data-group-id="${target.groupId}"]`)
-        if (!neighbor) throw new Error('missing join target')
-        desired = local.matrixTransform(neighbor.getScreenCTM())
-        if (target.offsetX) desired.x += target.offsetX * board.getScreenCTM().a
-      } else desired = new DOMPoint(target.x, target.y).matrixTransform(board.getScreenCTM())
-      const sx = rect.x + rect.width / 2,
-        sy = rect.y + rect.height / 2
-      return { sx, sy, tx: desired.x + sx - current.x, ty: desired.y + sy - current.y }
-    },
-    { pieceId, target, definition: fixture.definition },
-  )
-  await page.mouse.move(points.sx, points.sy)
-  await page.mouse.down()
-  await page.mouse.move(points.tx, points.ty, { steps: 12 })
-  if (!hold) await page.mouse.up()
-  return points
-}
 try {
   await ready(a)
   await ready(b)
@@ -238,7 +227,7 @@ try {
   )
   await b.locator(`[data-preview-piece-ids="${pieces[1]}"]`).waitFor({ state: 'detached' })
   assert.ok(await b.locator(`[data-preview-piece-ids="${pieces[0]}"]`).count())
-  await a.getByRole('button', { name: 'Cancel batch' }).click()
+  await cancelTurn(a)
   await b.waitForFunction(() => document.querySelectorAll('[data-preview-action]').length === 0)
   assert.equal(await b.locator(`[data-group-id="${ids[0]}"]`).getAttribute('transform'), original)
   console.log('cancel restored peer canonical position')
@@ -272,7 +261,7 @@ try {
   assert.equal(undoAttempts, 1)
   assert.ok(await b.locator(`[data-preview-piece-ids="${pieces[0]}"]`).count())
   await a.unroute('**/api/v1/game/turns/*/undo', rejectUndo)
-  await a.getByRole('button', { name: 'Cancel batch' }).click()
+  await cancelTurn(a)
   await b.waitForFunction(() => document.querySelectorAll('[data-preview-action]').length === 0)
   await a.locator('[data-connection=ready]').waitFor()
   await dragTo(a, ids[0], pieces[0], { x: 500000, y: 200000 })
@@ -311,8 +300,8 @@ try {
   assert.equal(await a.locator('[data-connection=ready]').count(), 1)
   assert.equal(await a.getByRole('button', { name: 'Confirm changes' }).isEnabled(), true)
   assert.ok(await a.locator(`[data-preview-piece-ids="${pieces[1]}"]`).count())
-  await b.getByRole('button', { name: 'Cancel batch' }).click()
-  await a.getByRole('button', { name: 'Cancel batch' }).click()
+  await cancelTurn(b)
+  await cancelTurn(a)
   await b.waitForFunction(() => document.querySelectorAll('[data-preview-action]').length === 0)
   const targets = [
     { x: 500000, y: 200000 },
@@ -324,22 +313,87 @@ try {
   for (let i = 0; i < 5; i++) {
     await dragTo(b, ids[i], pieces[i], targets[i])
     await settle(b, i + 1)
+    await expectPeerPreviews(accepted)
+    console.log(`both players settled placement ${i + 1} of 5`)
   }
   await a.waitForFunction(() => document.querySelectorAll('[data-preview-action]').length === 5)
   console.log('five independent previews visible to peer')
+  const paidIds = accepted.map((action) => action.actionId)
+  for (const i of [2, 0, 4, 1, 3]) {
+    const before = accepted
+    const target = { x: targets[i].x + 120000, y: targets[i].y + 80000 }
+    await dragTo(b, ids[i], pieces[i], target, false, true)
+    await expect.poll(() => accepted[i].intendedTransform).not.toEqual(before[i].intendedTransform)
+    await settle(b, 5)
+    assert.deepEqual(
+      accepted.map((action) => action.actionId),
+      paidIds,
+    )
+    assert.deepEqual(accepted[i].affectedPieceIds, [pieces[i]])
+    assert.deepEqual(
+      accepted.filter((_, index) => index !== i),
+      before.filter((_, index) => index !== i),
+    )
+    await expectPeerPreviews(accepted)
+  }
+  const edited = accepted
+  const beforeSixth = submissions
   const sixth = fixture.snapshot.groups[5]
   await dragTo(b, sixth.groupId, sixth.pieceIds[0], { x: 1350000, y: 800000 })
-  await status(b).filter({ hasText: 'All available moves are in this batch' }).waitFor()
+  await status(b)
+    .filter({
+      hasText: 'All moves are pending. You can reposition a pending piece before confirming.',
+    })
+    .waitFor()
   await settle(b, 5)
   assert.equal(await a.locator(`[data-preview-piece-ids="${sixth.pieceIds[0]}"]`).count(), 0)
   assert.equal(await a.locator('[data-preview-action]').count(), 5)
   console.log('sixth move blocked; five accepted actions retained')
-  await b.getByRole('button', { name: 'Confirm changes' }).click()
-  await b.waitForFunction(
-    () =>
-      document.querySelector('.pill-count')?.textContent?.includes('0 left') &&
-      document.querySelector('.pill-count')?.textContent?.includes('0 pending'),
+  assert.equal(submissions, beforeSixth)
+  const previousHandoff = handoff
+  await socket.close({ code: 1001, reason: 'reconnect with a full batch' })
+  await b.locator('[data-connection=disconnected]').waitFor()
+  await b.locator('button.reconnect').click()
+  await b.locator('[data-connection=ready]').waitFor()
+  await settle(b, 5)
+  assert.notEqual(handoff, previousHandoff)
+  assert.deepEqual(handoff.actions, edited)
+  const undo = b.waitForResponse(
+    (r) => r.url().endsWith('/undo') && r.request().method() === 'POST',
   )
+  await b.getByRole('button', { name: 'Undo last change' }).click()
+  const undone = await undo
+  assert.equal(undone.status(), 200)
+  const result = await undone.json()
+  assert.equal(result.actionId, paidIds.at(-1))
+  assert.deepEqual(result.actions, edited.slice(0, -1))
+  await settle(b, 4)
+  await expectPeerPreviews(result.actions)
+  assert.deepEqual(await confirm(b, 1, 4), result.actions)
+  await a.reload()
+  await a.locator('[data-connection=ready]').waitFor()
+  const persisted = await (
+    await a.request.get(new URL('/api/v1/game/current', a.url()).href)
+  ).json()
+  assert.equal(persisted.snapshot.boardVersion, 1)
+  for (const [i, id] of ids.entries()) {
+    const transform = result.actions[i]?.intendedTransform ?? fixture.snapshot.groups[i].transform
+    assert.deepEqual(
+      persisted.snapshot.groups.find((group) => group.groupId === id).transform,
+      transform,
+    )
+    await expect(a.locator(`[data-group-id="${id}"]`)).toHaveAttribute(
+      'transform',
+      svgTransform(transform),
+    )
+  }
+  console.log(
+    'five pending pieces repositioned individually; reconnect, Undo and four committed transforms verified by peer reload',
+  )
+  await a.getByRole('button', { name: /Live chat/ }).click()
+  await dragTo(b, ids[4], pieces[4], targets[4])
+  await settle(b, 1)
+  await confirm(b, 2, 5)
   const sixthTransform = await b
     .locator(`[data-group-id="${sixth.groupId}"]`)
     .getAttribute('transform')
@@ -368,7 +422,7 @@ try {
     ),
     saved,
   )
-  console.log('five-action confirmation persisted and peer reload matched')
+  console.log('five charged moves persisted and peer reload matched')
   const targetTransform = await b.locator(`[data-group-id="${ids[1]}"]`).getAttribute('transform')
   const match = /translate\((-?\d+) (-?\d+)\)/.exec(targetTransform)
   assert.ok(match)
@@ -397,10 +451,7 @@ try {
   await a.locator('[data-connection=ready]').waitFor({ timeout: 30000 })
   await dragTo(a, ids[0], pieces[0], { groupId: ids[1] })
   await settle(a, 1)
-  await a.getByRole('button', { name: 'Confirm changes' }).click()
-  await a.waitForFunction(() =>
-    document.querySelector('.pill-count')?.textContent?.includes('4 left'),
-  )
+  await confirm(a, 3, 1)
   await b.reload()
   await b.locator('[data-connection=ready]').waitFor()
   const merged = await b
@@ -425,11 +476,9 @@ try {
     pieces.slice(0, 2).every((id) => groupPreview.includes(id)),
     'whole group previewed',
   )
-  await a.getByRole('button', { name: 'Confirm changes' }).click()
-  await a.waitForFunction(() =>
-    document.querySelector('.pill-count')?.textContent?.includes('3 left'),
-  )
-  const moved = await a.locator(`[data-group-id="${merged}"]`).getAttribute('transform')
+  const [movement] = await confirm(a, 4, 2)
+  const moved = svgTransform(movement.intendedTransform)
+  await expect(a.locator(`[data-group-id="${merged}"]`)).toHaveAttribute('transform', moved)
   await b.reload()
   await b.locator('[data-connection=ready]').waitFor()
   assert.equal(await b.locator(`[data-group-id="${merged}"]`).getAttribute('transform'), moved)
@@ -450,7 +499,7 @@ try {
         `rotate(${((angle + 90000) % 360000) / 1000})`,
       ),
     )
-    await a.getByRole('button', { name: 'Cancel batch' }).click()
+    await cancelTurn(a)
     await b.waitForFunction(() => document.querySelectorAll('[data-preview-action]').length === 0)
     await a.locator('[data-connection=ready]').waitFor()
   }

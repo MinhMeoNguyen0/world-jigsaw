@@ -62,8 +62,12 @@ function Countdown({ serverTime, endsAt }: { serverTime: string; endsAt: string 
   const [time, setTime] = useState(() => duration(Date.parse(endsAt) - Date.parse(serverTime)))
   useEffect(() => {
     const deadline = Date.now() + Date.parse(endsAt) - Date.parse(serverTime)
-    const timer = window.setInterval(() => setTime(duration(deadline - Date.now())), 1000)
-    return () => window.clearInterval(timer)
+    const timer = window.setInterval(() => {
+      setTime(duration(deadline - Date.now()))
+    }, 1000)
+    return () => {
+      window.clearInterval(timer)
+    }
   }, [serverTime, endsAt])
   return time
 }

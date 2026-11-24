@@ -6,14 +6,7 @@ import { suggestJoin } from '../game/join.ts'
 import { outline } from './piece-outline.ts'
 import { canMoveGroup } from './move-availability.ts'
 import { validate } from '@world-jigsaw/contracts'
-import type {
-  Action,
-  Confirm,
-  DraftSummary,
-  Group,
-  Transform,
-  Turn,
-} from '@world-jigsaw/contracts'
+import type { Action, Confirm, DraftSummary, Group, Transform, Turn } from '@world-jigsaw/contracts'
 
 interface Point {
   x: number
@@ -274,13 +267,10 @@ export function useLiveBoard() {
     [pieces],
   )
   const generator = game?.definition.shape.generatorVersion
-  const outlines = useMemo(
-    () => {
-      const gridTabs = /^world-jigsaw-grid-[3-9]$/.test(generator ?? '')
-      return new Map(pieces?.map((piece) => [piece.pieceId.toLowerCase(), outline(piece, gridTabs)]))
-    },
-    [pieces, generator],
-  )
+  const outlines = useMemo(() => {
+    const gridTabs = /^world-jigsaw-grid-[3-9]$/.test(generator ?? '')
+    return new Map(pieces?.map((piece) => [piece.pieceId.toLowerCase(), outline(piece, gridTabs)]))
+  }, [pieces, generator])
   const paths = (ids: string[]) => ids.map((id) => outlines.get(id.toLowerCase())).join(' ')
   const connected =
     game?.snapshot.groups.reduce(

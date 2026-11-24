@@ -1,3 +1,4 @@
+import { origin, requireFreshFixture } from './board-helpers.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -7,12 +8,12 @@ const fixture = JSON.parse(
     'utf8',
   ),
 )
-const base = 'http://127.0.0.1:5173',
-  origin = base
+await requireFreshFixture(fixture)
+const base = origin.origin
 async function session() {
   let r = await fetch(base + '/api/v1/session', {
     method: 'POST',
-    headers: { origin, 'content-type': 'application/json' },
+    headers: { origin: base, 'content-type': 'application/json' },
     body: '{}',
   })
   assert.equal(r.status, 200)
@@ -26,20 +27,13 @@ async function get(cookie) {
 async function post(cookie, path, payload) {
   let r = await fetch(base + path, {
     method: 'POST',
-    headers: { origin, cookie, 'content-type': 'application/json' },
+    headers: { origin: base, cookie, 'content-type': 'application/json' },
     body: JSON.stringify(payload),
   })
-  return { status: r.status, body: await r.json() }
+  return { status: r.status, body: r.ok ? await r.json() : await r.text() }
 }
 const a = await session(),
   b = await session()
-assert.equal(
-  (await get(a)).snapshot.puzzleId,
-  fixture.snapshot.puzzleId,
-  'Import the disposable Hoi An fixture',
-)
-let won = 0,
-  blocked = 0
 for (let i = 0; i < 10; i++) {
   const before = await get(a),
     id = before.snapshot.puzzleId,
@@ -59,21 +53,11 @@ for (let i = 0; i < 10; i++) {
     post(b, '/api/v1/game/turns', begin),
   ])
   assert.equal(t.status, 200, JSON.stringify(t))
-  if (s.status === 200) {
-    won++
-    assert.equal(s.body.outcome, 'updated')
-  } else {
-    blocked++
-    assert.equal(s.status, 409)
-    assert.equal(s.body.error.code, 'PIECE_BUSY')
-  }
+  assert.equal(s.status, 404, 'The player shape route stays retired during turn admission')
   const now = await get(b)
   assert.equal(now.ownTurn.turnId, t.body.turnId)
-  assert.equal(now.snapshot.boardVersion, t.body.boardVersion)
-  assert.equal(
-    now.definition.definitionVersion,
-    before.definition.definitionVersion + (s.status === 200 ? 1 : 0),
-  )
+  assert.deepEqual(now.definition, before.definition)
+  assert.deepEqual(now.snapshot, before.snapshot)
   const cancel = {
     schemaVersion: 1,
     puzzleId: id,
@@ -85,6 +69,7 @@ for (let i = 0; i < 10; i++) {
   const c = await post(b, `/api/v1/game/turns/${t.body.turnId}/cancel`, cancel)
   assert.equal(c.status, 200, JSON.stringify(c))
 }
+assert.equal((await get(b)).ownTurn, null)
 console.log(
-  `10 concurrent begin/shape races preserved admitted turns: shape won ${won}, draft blocked shape ${blocked}`,
+  'Ten concurrent retired-route requests returned 404 and preserved admitted turns and fixed definitions',
 )

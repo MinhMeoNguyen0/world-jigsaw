@@ -60,7 +60,15 @@ services:
     mem_limit: 512m
     memswap_limit: 512m
     healthcheck:
-      test: ['CMD', 'curl', '-fsS', '--cacert', '/run/secrets/internal_ca', 'https://127.0.0.1:8080/actuator/health']
+      test:
+        [
+          'CMD',
+          'curl',
+          '-fsS',
+          '--cacert',
+          '/run/secrets/internal_ca',
+          'https://127.0.0.1:8080/actuator/health',
+        ]
       interval: 15s
       timeout: 4s
       retries: 12
@@ -91,7 +99,19 @@ services:
     mem_limit: 192m
     memswap_limit: 192m
     healthcheck:
-      test: ['CMD', 'curl', '-fsS', '--cacert', '/run/secrets/internal_ca', '--resolve', 'chat.internal:8081:127.0.0.1', '-H', 'Host: 127.0.0.1:8081', 'https://chat.internal:8081/actuator/health']
+      test:
+        [
+          'CMD',
+          'curl',
+          '-fsS',
+          '--cacert',
+          '/run/secrets/internal_ca',
+          '--resolve',
+          'chat.internal:8081:127.0.0.1',
+          '-H',
+          'Host: 127.0.0.1:8081',
+          'https://chat.internal:8081/actuator/health',
+        ]
       interval: 15s
       timeout: 4s
       retries: 8
@@ -157,7 +177,8 @@ secrets:
   key: { file: '${WJ_TLS_KEY:?absolute private key path}' }
   invites: { file: '${WJ_INVITES:?absolute htpasswd file path}' }
   internal_ca: { file: '${WJ_INTERNAL_TLS_DIR:?absolute internal TLS directory}/ca.crt' }
-  internal_trust_store: { file: '${WJ_INTERNAL_TLS_DIR:?absolute internal TLS directory}/trust.p12' }
+  internal_trust_store:
+    { file: '${WJ_INTERNAL_TLS_DIR:?absolute internal TLS directory}/trust.p12' }
   game_cert: { file: '${WJ_INTERNAL_TLS_DIR:?absolute internal TLS directory}/game.crt' }
   game_key: { file: '${WJ_INTERNAL_TLS_DIR:?absolute internal TLS directory}/game.key' }
   chat_key_store: { file: '${WJ_INTERNAL_TLS_DIR:?absolute internal TLS directory}/chat.p12' }
