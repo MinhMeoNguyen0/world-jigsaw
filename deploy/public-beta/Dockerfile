@@ -18,6 +18,12 @@ RUN sed -i -E 's/^worker_processes[[:space:]]+auto;/worker_processes 1;/' /etc/n
  && rm -rf /usr/share/nginx/html && rm /etc/nginx/conf.d/default.conf
 COPY deploy/public-beta/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=web-build /src/apps/web/dist/ /usr/share/nginx/html/
+# Vite emits name-<eight-character hash> for these immutable build outputs.
+RUN set -eu; for asset in /usr/share/nginx/html/assets/*-????????.js /usr/share/nginx/html/assets/*-????????.css; do \
+      [ -f "$asset" ] || continue; \
+      gzip -9c < "$asset" > "$asset.gz"; \
+      touch -r "$asset" "$asset.gz"; \
+    done
 
 FROM eclipse-temurin:21-jdk AS java-source
 WORKDIR /src
