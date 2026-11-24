@@ -18,6 +18,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.server.ServerHttpRequest;
@@ -452,6 +453,7 @@ class LocalStreamHandshake implements HandshakeInterceptor {
 }
 
 @Configuration
+@ConditionalOnWebApplication
 @EnableWebSocket
 @EnableScheduling
 class StreamConfiguration implements WebSocketConfigurer {

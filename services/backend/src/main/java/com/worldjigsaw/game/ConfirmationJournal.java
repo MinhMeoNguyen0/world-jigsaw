@@ -280,7 +280,7 @@ class ConfirmationJournal {
     return rows.isEmpty() ? null : json(rows.getFirst());
   }
 
-  private ObjectNode snapshot(UUID puzzle, long definitionVersion, long version) {
+  ObjectNode snapshot(UUID puzzle, long definitionVersion, long version) {
     ObjectNode snapshot = mapper.createObjectNode();
     snapshot
         .put("schemaVersion", 1)

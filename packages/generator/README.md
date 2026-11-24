@@ -27,3 +27,38 @@ the fixture used by the web UI.
 Pass `--layout expanded` for `world-jigsaw-grid-8` and `--layout compact` for `world-jigsaw-grid-9`.
 
 `fixtures/original-landscape.svg` is original geometric artwork created for this repository; no external image or license is involved. `fixture://original-landscape` is a placeholder identifier, not a hosted URL. The 60-piece review and 80-piece examples can be reproduced by the commands in `fixtures/README.md`; they have no implied production image distribution or import contract.
+
+## Updating the cut on an issued grid-9 edition
+
+For an open compact edition, the maintenance writer can append an Offset ribbon definition to the same puzzle. The current-game API, SVG artwork clip and pointer path, snap tests and collision rules then consume the revised control points. Use the same source revision for the Node generator and the Java 21 backend bootJar.
+
+Export the issued definitions separately for each game database with a read-only psql connection. Keep this file with the installation record.
+
+```sql
+SELECT COALESCE(jsonb_agg(definition ORDER BY closes_at), '[]'::jsonb)
+FROM game_boards
+WHERE closes_at > CURRENT_TIMESTAMP
+  AND definition->'shape'->>'generatorVersion' = 'world-jigsaw-grid-9';
+```
+
+Save the single result from `psql -XqAt -v ON_ERROR_STOP=1` as `issued.json`. From the repository root, prepare both manifests.
+
+```sh
+node packages/generator/src/ribbon-revisions.ts < issued.json > ribbon.json
+node packages/generator/src/ribbon-revisions.ts --rollback < issued.json > original-cut.json
+services/backend/gradlew -p services/backend bootJar
+```
+
+Finish pending turns, drain admission and stop the regular game writer. Use the existing writer lock directory, game database connection and runtime role. Run the temporary writer with the absolute path to this database's manifest.
+
+```sh
+java -jar /path/to/maintenance.jar --spring.flyway.enabled=false --worldjigsaw.ribbon-revisions=/path/to/ribbon.json
+```
+
+The command runs without an HTTP listener. It locks the selected boards and verifies the source checksum, stable fields and current placements. It checks reciprocal seams, group connectivity and forbidden overlaps with the game's own rules. A stale or incompatible board rolls back the whole transaction. Boards that have closed before the lock check are skipped. Repeating the same manifest after a successful revision is a no-op even if more moves have been confirmed.
+
+Each revised board advances one board version and one definition version. Its new checksum covers the same puzzle and piece IDs, seed, artwork, bounds, reference points and neighbor graph with the new cut. The writer appends to definition history and updates the active definition. Groups, transforms, memberships, charges, saved commands, board events and earlier definition history stay intact.
+
+Restart the regular writer before resuming admission. An open tab disconnected by the drain can use **Reconnect** or reload. The client fetches and verifies the full current definition, replaces the old paths on checksum change and subscribes to the new board version. Check the current checksum against the prepared manifest before reopening.
+
+To roll back, repeat the drain and run the same command with `original-cut.json`. This appends the old contours as the next definition version and retains subsequent accepted moves and quota. A placement incompatible with the old contours fails the rollback atomically. Keep the compatible cut active in that case.

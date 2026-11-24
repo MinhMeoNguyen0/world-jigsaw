@@ -468,3 +468,44 @@ test('the default CLI reproduces the grid-10 authority fixture', () => {
     }),
   )
 })
+
+test('issued grid-9 revision uses the fresh B cut with the saved identity and a reversible history step', () => {
+  const opts = { ...options, columns: 3, rows: 2 }
+  const { definition: issued, snapshot } = generate({ ...opts, layout: 'compact' })
+  const { definition: fresh } = generate({ ...opts, layout: 'offset-ribbon' })
+  const cli = new URL('../src/ribbon-revisions.ts', import.meta.url).pathname
+  const prepare = (...args: string[]) => {
+    const input = JSON.stringify([issued])
+    const [revision] = JSON.parse(
+      execFileSync(process.execPath, [cli, ...args], { input, encoding: 'utf8' }),
+    )
+    return revision as { from: string; definition: typeof issued }
+  }
+  const revision = prepare()
+  const { definition } = revision
+  assert.equal(revision.from, issued.checksum)
+  assert.notEqual(definition.checksum, issued.checksum)
+  assert.equal(definition.puzzleId, issued.puzzleId)
+  assert.deepEqual(definition.workspace, issued.workspace)
+  assert.deepEqual(definition.shape, fresh.shape)
+  for (const [i, p] of definition.pieces.entries()) {
+    assert.deepEqual({ ...p, edges: issued.pieces[i].edges }, issued.pieces[i])
+    for (const [j, edge] of p.edges.entries()) {
+      const { start, segments } = fresh.pieces[i].edges[j]
+      assert.deepEqual(edge, { ...issued.pieces[i].edges[j], start, segments })
+    }
+  }
+  assert.ok(
+    validateBoard(definition, { ...snapshot, definitionVersion: issued.definitionVersion + 1 })
+      .valid,
+  )
+  const undo = prepare('--rollback')
+  assert.equal(undo.from, definition.checksum)
+  assert.equal(undo.definition.definitionVersion, issued.definitionVersion + 2)
+  assert.deepEqual(undo.definition, {
+    ...issued,
+    definitionVersion: undo.definition.definitionVersion,
+    checksum: undo.definition.checksum,
+  })
+  assert.notEqual(undo.definition.checksum, issued.checksum)
+})
