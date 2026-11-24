@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Run against prebuilt images for a staged release. All identities and volumes are disposable.
+set -euo pipefail
+tests=$(dirname "$(realpath "$0")")
+source_packet=$(realpath "${1:?supply a staged packet with its three prebuilt images}")
+export WJ_RELEASE
+WJ_RELEASE=$(cat "$source_packet/revision")
+[[ $WJ_RELEASE =~ ^[0-9a-f]{40}$ ]]
+docker=(docker --context default)
+for service in game chat gateway; do
+  "${docker[@]}" image inspect "wj-beta-$service:$WJ_RELEASE" >/dev/null
+done
+umask 077
+root=$(mktemp -d)
+packet=$root/packet
+mkdir "$packet" "$root/boards" "$root/custody" "$root/recovery"
+ln -s "$source_packet/source" "$packet/source"
+cp "$source_packet"/{beta,revision,first-day.yml,second-day.yml,schedule.sql,recovery-inventory.sql} "$packet/"
+cat > "$packet/compose.yml" <<YAML
+include:
+  - path: ['$source_packet/compose.yml', '$packet/fixture.yml']
+YAML
+cat > "$packet/fixture.yml" <<YAML
+services:
+  gateway:
+    ports: !override ['127.0.0.1::443']
+  game:
+    environment:
+      WORLDJIGSAW_SCHEDULE_DIRECTORY: /scheduled
+    volumes: ['$root/boards:/scheduled:ro']
+networks:
+  default:
+    internal: true
+YAML
+# The source directory remains private. The fixture process must read its board mount.
+chmod 0755 "$root/boards"
+export WJ_PUBLIC_HOST=invite.localhost WJ_BIND_IPV4=127.0.0.1 WJ_BETA_ENV=$root/operator.env
+export WJ_INTERNAL_TLS_DIR=$root/internal WJ_TLS_CERT=$root/edge.crt WJ_TLS_KEY=$root/edge.key
+export WJ_INVITES=$root/roster WJ_BACKUP_DIR=$root/recovery
+"$source_packet/internal-tls" "$WJ_INTERNAL_TLS_DIR"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -days 2 \
+  -subj /CN=invite.localhost -addext 'subjectAltName=DNS:invite.localhost' \
+  -keyout "$WJ_TLS_KEY" -out "$WJ_TLS_CERT"
+openssl rand -hex 24 > "$root/invite-password"
+htpasswd -iBc "$WJ_INVITES" rehearsal < "$root/invite-password"
+chmod 0644 "$WJ_INVITES"
+age-keygen -o "$root/custody/identity" 2>/dev/null
+age-keygen -o "$root/custody/wrong" 2>/dev/null
+export WJ_BACKUP_RECIPIENT
+WJ_BACKUP_RECIPIENT=$(age-keygen -y "$root/custody/identity")
+for role in ADMIN GAME MIGRATION CHAT; do
+  printf 'WJ_%s_PASSWORD=' "$role"
+  openssl rand -hex 32
+done > "$WJ_BETA_ENV"
+set -a
+source "$WJ_BETA_ENV"
+set +a
+base=proof-$(openssl rand -hex 6)
+dc() {
+  "${docker[@]}" compose --env-file /dev/null -p "world-jigsaw-public-beta-$WJ_BETA_INSTANCE" -f "$packet/compose.yml" "$@"
+}
+beta=$packet/beta
+for suffix in source restore; do
+  WJ_BETA_INSTANCE=$base-$suffix "$beta" fresh
+done
+cleanup() {
+  for suffix in source restore; do
+    WJ_BETA_INSTANCE=$base-$suffix dc down --volumes >/dev/null
+  done
+  rm -rf -- "$root"
+}
+trap cleanup EXIT
+export WJ_BETA_INSTANCE=$base-source
+db_image=$(dc config --images db)
+"${docker[@]}" run --rm --network none --entrypoint sh -v "$WJ_INTERNAL_TLS_DIR:/fixture" "$db_image" -ec '
+  chown 10001 /fixture/game.key /fixture/chat.p12
+  chown "$(id -u postgres)" /fixture/db.key'
+"$beta" first-day "$(date -u -d '2 days ago' +%F)"
+"$beta" stop
+generator="$tests/../../../packages/generator/src/cli.ts"
+for offset in 0 1; do
+  day=$(date -u -d "+$offset days" +%F)
+  node "$generator" --seed "world-jigsaw-invite-$day" --columns 10 --rows 6 --width 1200000 \
+    --height 800000 --image fixture://original-landscape --layout compact > "$root/boards/$day.json"
+  chmod 0644 "$root/boards/$day.json"
+done
+"$beta" resume
+count_boards() {
+  dc exec -T db psql -XqAt -U postgres -d wj_game -c 'SELECT count(*) FROM puzzles'
+}
+for ((i=0; i<75; i++)); do
+  [[ $(count_boards) != 4 ]] || break
+  sleep 1
+done
+[[ $(count_boards) == 4 ]]
+play() {
+  local port
+  port=$(dc port gateway 443)
+  python3 "$tests/play.py" "$root" "${port##*:}" "$1"
+}
+play before
+dc exec -T db psql -XqAt -U postgres -d wj_game -c \
+  "SELECT usename,version,cipher FROM pg_stat_activity JOIN pg_stat_ssl USING(pid) WHERE usename='wj_game' AND ssl LIMIT 1" | grep '^wj_game|TLS'
+file=$WJ_BACKUP_DIR/cluster.age
+"$beta" backup "$file"
+[[ $(stat -c %a "$file") == 600 ]]
+export WJ_BETA_INSTANCE=$base-restore
+head -c -1 "$file" > "$root/recovery/damaged.age"
+if "$beta" restore "$root/recovery/damaged.age" "$root/custody/identity"; then exit 1; fi
+if "$beta" restore "$file" "$root/custody/wrong"; then exit 1; fi
+"$beta" fresh
+"$beta" restore "$file" "$root/custody/identity"
+"$beta" resume
+"$beta" verify-restore
+play after
