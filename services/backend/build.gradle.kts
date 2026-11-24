@@ -1,6 +1,6 @@
 plugins {
     java
-    id("org.springframework.boot") version "4.1.2"
+    id("org.springframework.boot") version "4.1.3"
     id("com.diffplug.spotless") version "8.11.0"
 }
 
@@ -34,7 +34,14 @@ dependencies {
     implementation("com.networknt:json-schema-validator:3.0.9")
     implementation("io.github.erdtman:java-json-canonicalization:1.1")
     implementation("org.locationtech.jts:jts-core:1.20.0")
-    runtimeOnly("org.postgresql:postgresql")
+    runtimeOnly("org.postgresql:postgresql:42.7.15")
+
+    // Boot 4.1.3 still manages Tomcat 11.0.27. Keep the embedded modules on one patch.
+    constraints {
+        for (module in listOf("core", "el", "websocket")) {
+            implementation("org.apache.tomcat.embed:tomcat-embed-$module:11.0.29")
+        }
+    }
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.boot:spring-boot-testcontainers")
