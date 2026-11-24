@@ -8,6 +8,8 @@ import { canMoveGroup } from './move-availability.ts'
 import { validate } from '@world-jigsaw/contracts'
 import type { Action, Confirm, DraftSummary, Group, Transform, Turn } from '@world-jigsaw/contracts'
 
+export const ZOOM_STEP = 1.8
+
 interface Point {
   x: number
   y: number
@@ -131,7 +133,7 @@ export function useLiveBoard() {
     [error, setError] = useState<string | null>(null)
   const [ghost, setGhost] = useState<{ ids: string[]; transform: Transform } | null>(null),
     [dragging, setDragging] = useState(false)
-  const [camera, setCamera] = useState({ zoom: 1, x: 0, y: 0 })
+  const [camera, setCamera] = useState({ zoom: ZOOM_STEP, x: 0, y: 0 })
   const [summary, setSummary] = useState<DraftSummary | null>(null)
   const [summaryFailure, setSummaryFailure] = useState<string | null>(null)
   const [summaryAttempt, setSummaryAttempt] = useState(0)
@@ -282,6 +284,18 @@ export function useLiveBoard() {
     image = game?.definition.imageBounds
   const width = workspace ? workspace.max.x - workspace.min.x : 1
   const height = workspace ? workspace.max.y - workspace.min.y : 1
+  // The SVG fills the whole viewport. Its longer axis can show more than the viewBox.
+  const constrainCamera = useCallback(
+    (zoom: number, x: number, y: number) => {
+      const viewport = board.current?.getBoundingClientRect()
+      if (!viewport?.width || !viewport.height) return { zoom, x: 0, y: 0 }
+      const scale = Math.min(viewport.width / width, viewport.height / height) * zoom
+      const maxX = Math.max(0, (width - viewport.width / scale) / 2)
+      const maxY = Math.max(0, (height - viewport.height / scale) / 2)
+      return { zoom, x: Math.max(-maxX, Math.min(maxX, x)), y: Math.max(-maxY, Math.min(maxY, y)) }
+    },
+    [width, height],
+  )
   const visibleWidth = width / camera.zoom,
     visibleHeight = height / camera.zoom
   const centerX = workspace ? (workspace.min.x + workspace.max.x) / 2 + camera.x : 0.5
@@ -639,21 +653,13 @@ export function useLiveBoard() {
     }
     if (pan.current) {
       const start = pan.current
-      setCamera((current) => {
-        const maxX = (width - width / current.zoom) / 2
-        const maxY = (height - height / current.zoom) / 2
-        return {
-          ...current,
-          x: Math.max(
-            -maxX,
-            Math.min(maxX, start.originX - (event.clientX - start.x) * start.scaleX),
-          ),
-          y: Math.max(
-            -maxY,
-            Math.min(maxY, start.originY - (event.clientY - start.y) * start.scaleY),
-          ),
-        }
-      })
+      setCamera((current) =>
+        constrainCamera(
+          current.zoom,
+          start.originX - (event.clientX - start.x) * start.scaleX,
+          start.originY - (event.clientY - start.y) * start.scaleY,
+        ),
+      )
       return
     }
     const d = pending.current
@@ -1002,8 +1008,8 @@ export function useLiveBoard() {
     pan,
     camera,
     setCamera,
+    constrainCamera,
     width,
-    height,
     bounds,
     previews,
     previewOwners,

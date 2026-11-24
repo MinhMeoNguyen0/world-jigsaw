@@ -90,6 +90,7 @@ test('a three-piece group stays together when its middle is clicked and dragged'
     page.on('pageerror', (error) => console.log(`browser error: ${error.stack}`))
     await page.goto('/')
     await page.locator('[data-connection=ready]').waitFor({ timeout: 30000 })
+    await page.getByRole('button', { name: 'Fit whole canvas' }).click()
     const initial = await page.evaluate(async () => (await fetch('/api/v1/game/current')).json())
     expect(initial.snapshot.puzzleId).toBe(fixture.snapshot.puzzleId)
     expect(initial.snapshot.boardVersion).toBe(0)

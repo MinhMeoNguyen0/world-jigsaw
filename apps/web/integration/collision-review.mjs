@@ -27,6 +27,7 @@ const browser = await chromium.launch({ headless: true }),
 async function ready(p) {
   await p.goto(base)
   await p.locator('[data-connection=ready]').waitFor({ timeout: 30000 })
+  await p.getByRole('button', { name: 'Fit whole canvas' }).click()
 }
 async function wait(cond, desc) {
   const end = Date.now() + 25000

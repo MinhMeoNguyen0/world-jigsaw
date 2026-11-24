@@ -93,6 +93,8 @@ test('held drag uses only a neighbor unchanged since the turn base', async ({
       page.locator('[data-connection=ready]').waitFor(),
       peer.locator('[data-connection=ready]').waitFor(),
     ])
+    for (const player of [page, peer])
+      await player.getByRole('button', { name: 'Fit whole canvas' }).click()
     const identities = await Promise.all(
       [page, peer].map((p) =>
         p.evaluate(async () => (await fetch('/api/v1/session/identity')).json()),

@@ -26,6 +26,7 @@ export async function requireFreshFixture(fixture) {
 export async function ready(page) {
   await page.goto(origin.href)
   await page.locator('[data-connection=ready]').waitFor({ timeout: 30000 })
+  await page.getByRole('button', { name: 'Fit whole canvas' }).click()
 }
 export async function settle(page, expected) {
   await page.waitForFunction(

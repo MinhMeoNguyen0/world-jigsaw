@@ -4,12 +4,18 @@ import fixture from '../../../packages/generator/fixtures/hoi-an-compact-60.json
 
 const allowance = { limit: 5, used: 0, remaining: 5 }
 
-function requireValue<T>(value: T | null | undefined): T {
-  if (value == null) throw new Error('Expected a value')
-  return value
+function pictureWidth(image: Element) {
+  const matrix = (image as SVGGraphicsElement).getScreenCTM()
+  if (!matrix) throw new Error('Missing artwork transform')
+  return Number(image.getAttribute('width')) * matrix.a
 }
 
 for (const viewport of [
+  { width: 1365, height: 768 },
+  { width: 390, height: 844 },
+  { width: 320, height: 568 },
+  { width: 768, height: 1024 },
+  { width: 1920, height: 720 },
   { width: 1440, height: 900 },
   { width: 700, height: 500 },
   { width: 375, height: 700 },
@@ -72,6 +78,43 @@ for (const viewport of [
     })
     await page.goto('/')
     await expect(page.locator('[data-connection=ready]')).toBeVisible()
+    const picture = page.locator('[data-picture-overlay]')
+    const openingWidth = await picture.evaluate(pictureWidth)
+    const svg = page.locator('svg.board')
+    const viewportBox = await svg.boundingBox()
+    expect(viewportBox?.width).toBe(viewport.width)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width)
+    await expect(page.getByRole('button', { name: 'Move controls' })).toHaveCount(0)
+    if (viewport.width === 390 || viewport.width === 1365) {
+      if (!viewportBox) throw new Error('Missing board viewport')
+      const startX = viewportBox.x + viewportBox.width / 2
+      const startY = viewportBox.y + viewportBox.height / 2
+      const openingView = await svg.getAttribute('viewBox')
+      if (!openingView) throw new Error('Missing opening viewBox')
+      await page.mouse.move(startX, startY)
+      await page.mouse.down()
+      await page.mouse.move(startX + 40, startY + 40)
+      await page.mouse.up()
+      await expect(svg).not.toHaveAttribute('viewBox', openingView)
+      const pannedView = await svg.getAttribute('viewBox')
+      if (!pannedView) throw new Error('Missing panned viewBox')
+      await page.setViewportSize({ width: viewport.width, height: viewport.height - 24 })
+      await expect(svg).toHaveAttribute('viewBox', pannedView)
+      // Pan to the tray edge, then rotate. The newly visible long axis re-centers,
+      // while the user keeps the same magnification and can still fit every piece.
+      await page.mouse.move(startX, startY)
+      await page.mouse.down()
+      await page.mouse.move(startX + viewport.width, startY + viewport.height)
+      await page.mouse.up()
+      await page.setViewportSize(
+        viewport.width === 390 ? { width: 1365, height: 768 } : { width: 390, height: 844 },
+      )
+      await expect(svg).toHaveAttribute('viewBox', openingView)
+      await expect(page.getByRole('button', { name: 'Zoom out' })).toBeEnabled()
+      await page.setViewportSize(viewport)
+    }
+    await page.getByRole('button', { name: 'Fit whole canvas' }).click()
+    expect(openingWidth).toBeGreaterThan((await picture.evaluate(pictureWidth)) * 1.7)
     await expect(page.getByRole('button', { name: 'Zoom out' })).toBeDisabled()
     const pieces = await page.locator('[data-group-id]').evaluateAll(
       (groups, definition) =>
@@ -126,16 +169,8 @@ for (const viewport of [
         }
       }),
     )
-    expect(controls).toHaveLength(8)
+    expect(controls).toHaveLength(7)
     expect(controls.filter((control) => !control.usable)).toEqual([])
-    if (viewport.height <= 401) {
-      const pictureWidth = await page.locator('[data-picture-overlay]').evaluate((image) => {
-        const matrix = (image as SVGImageElement).getScreenCTM()
-        if (matrix == null) throw new Error('Expected a screen transform for the picture')
-        return Number(image.getAttribute('width')) * matrix.a
-      })
-      expect(pictureWidth).toBeGreaterThan(63)
-    }
     if (
       (viewport.width === 375 && viewport.height === 320) ||
       (viewport.width === 1440 && viewport.height === 900)
@@ -144,34 +179,6 @@ for (const viewport of [
       await expect(page.getByRole('button', { name: 'Zoom out' })).toBeEnabled()
       await page.getByRole('button', { name: 'Fit whole canvas' }).click()
       await expect(page.getByRole('button', { name: 'Zoom out' })).toBeDisabled()
-      const pill = page.locator('.move-pill')
-      const handle = page.getByRole('button', { name: 'Move controls' })
-      const before = requireValue(await pill.boundingBox())
-      const grip = requireValue(await handle.boundingBox())
-      await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
-      await page.mouse.down()
-      await page.mouse.move(grip.x + grip.width / 2 + 1, grip.y + grip.height / 2 + 1)
-      const moved = requireValue(await pill.boundingBox())
-      expect(moved.x).toBeCloseTo(before.x + 1, 0)
-      expect(moved.y).toBeCloseTo(before.y + 1, 0)
-      await page.mouse.move(-100, -100)
-      const upperLeft = requireValue(await pill.boundingBox())
-      expect(upperLeft.x).toBeCloseTo(0, 0)
-      expect(upperLeft.y).toBeCloseTo(0, 0)
-      await page.mouse.move(viewport.width + 100, viewport.height + 100)
-      const clamped = requireValue(await pill.boundingBox())
-      expect(clamped.x + clamped.width).toBeCloseTo(viewport.width, 0)
-      expect(clamped.y + clamped.height).toBeCloseTo(viewport.height, 0)
-      await page.mouse.up()
-      await page.setViewportSize({ width: 320, height: 700 })
-      await expect
-        .poll(async () => {
-          const rect = requireValue(await pill.boundingBox())
-          return (
-            rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= 320 && rect.y + rect.height <= 700
-          )
-        })
-        .toBe(true)
     }
   })
 }

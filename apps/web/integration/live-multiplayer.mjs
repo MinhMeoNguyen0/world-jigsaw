@@ -423,29 +423,40 @@ try {
     saved,
   )
   console.log('five charged moves persisted and peer reload matched')
+  // Inspect this close join at playing scale so a subpixel pointer release stays in range.
+  await zoomIn.click()
   const targetTransform = await b.locator(`[data-group-id="${ids[1]}"]`).getAttribute('transform')
   const match = /translate\((-?\d+) (-?\d+)\)/.exec(targetTransform)
   assert.ok(match)
-  const nearTransform = `translate(${Number(match[1]) + 5000} ${match[2]})`
-  await dragTo(a, ids[0], pieces[0], { groupId: ids[1], offsetX: 5000 }, true)
-  await b.waitForFunction(
-    ({ piece, transform }) =>
-      document
-        .querySelector(`[data-preview-piece-ids="${piece}"]`)
-        ?.getAttribute('transform')
-        ?.includes(transform),
-    { piece: pieces[0], transform: nearTransform },
-    { timeout: 20000 },
+  const offsetX = 2500
+  await dragTo(a, ids[0], pieces[0], { groupId: ids[1], offsetX }, true)
+  // Mouse coordinates are quantized by the browser. Compare the intended grab point in
+  // screen pixels, then require the peer to reproduce the owner's exact unsnapped pose.
+  const ghost = a.locator('[data-local-ghost]')
+  await expect
+    .poll(async () => {
+      const pose = await ghost.getAttribute('transform')
+      const held = /translate\((-?\d+) (-?\d+)\)/.exec(pose ?? '')
+      if (!held) return Infinity
+      const scale = await a.locator('svg.board').evaluate((board) => board.getScreenCTM().a)
+      return (
+        Math.hypot(
+          Number(held[1]) - Number(match[1]) - offsetX,
+          Number(held[2]) - Number(match[2]),
+        ) * scale
+      )
+    })
+    .toBeLessThan(1)
+  const heldTransform = await ghost.getAttribute('transform')
+  assert.notEqual(heldTransform, targetTransform)
+  await expect(b.locator(`[data-preview-piece-ids="${pieces[0]}"]`)).toHaveAttribute(
+    'transform',
+    heldTransform,
   )
   await a.mouse.up()
   await settle(a, 1)
-  const peerPreview = b.locator('[data-preview-piece-ids]')
-  await peerPreview.first().waitFor({ state: 'attached' })
-  const members = await peerPreview.first().getAttribute('data-preview-piece-ids')
-  assert.ok(
-    members.includes(pieces[0]) && members.includes(pieces[1]),
-    `join preview members: ${members}`,
-  )
+  const joinedPreview = b.locator(`[data-preview-piece-ids*="${pieces[0]}"]`)
+  await expect(joinedPreview).toHaveAttribute('data-preview-piece-ids', new RegExp(pieces[1]))
   await a.getByRole('button', { name: 'Undo last change' }).click()
   await b.waitForFunction(() => document.querySelectorAll('[data-preview-action]').length === 0)
   await a.locator('[data-connection=ready]').waitFor({ timeout: 30000 })
@@ -464,6 +475,7 @@ try {
     )
   assert.ok(merged, 'merged component after reload')
   console.log('adjacent pieces joined and persisted; one move charged')
+  await fit.click()
   await a.locator('[data-connection=ready]').waitFor()
   await dragTo(a, merged, pieces[0], { x: -200000, y: 0 })
   await settle(a, 1)
@@ -534,7 +546,8 @@ try {
   assert.equal(await a.locator('.feedback').count(), 1)
   const feedback = a.locator('.feedback')
   assert.ok((await feedback.textContent()).includes('Connected to the shared board'))
-  assert.ok((await feedback.boundingBox()).height > 25)
+  await expect(feedback).toBeVisible()
+  await expect(feedback.locator('.visually-hidden')).toHaveText('Connected to the shared board')
   assert.deepEqual(errors, [])
 } catch (error) {
   console.error('FAILED', error)

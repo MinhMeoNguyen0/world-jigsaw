@@ -2,20 +2,11 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { ChatPanel } from '../chat/ChatPanel.tsx'
 import { PlayerStrip } from '../game/PlayerStrip.tsx'
-import { matrix, useLiveBoard } from '../game/use-live-board.ts'
+import { matrix, useLiveBoard, ZOOM_STEP } from '../game/use-live-board.ts'
 import { t } from '../i18n/translate.ts'
 import './HomePage.css'
 
 const MAX_ZOOM = 7.2
-
-// The reviewed page's movable pill stays within the visible viewport.
-const clampPill = (position: { x: number; y: number }, pill: HTMLElement) => {
-  const { width, height } = pill.getBoundingClientRect()
-  return {
-    x: Math.max(0, Math.min(window.innerWidth - width, position.x)),
-    y: Math.max(0, Math.min(window.innerHeight - height, position.y)),
-  }
-}
 
 // Like the reviewed GroupArtwork, clip the whole image once for a connected group.
 const Artwork = memo(function Artwork({
@@ -137,7 +128,7 @@ export function HomePage() {
     camera,
     setCamera,
     width,
-    height,
+    constrainCamera,
     bounds,
     previews,
     previewOwners,
@@ -161,28 +152,20 @@ export function HomePage() {
     undo,
     confirm,
   } = useLiveBoard()
-  const [pillPosition, setPillPosition] = useState<{ x: number; y: number } | null>(null)
-  const pillRef = useRef<HTMLDivElement>(null)
-  const pillDrag = useRef<{ x: number; y: number; left: number; top: number } | null>(null)
   const zoomFocus = useRef<string | null>(null)
   useEffect(() => {
-    const resize = () => {
-      setPillPosition((position) =>
-        position && pillRef.current ? clampPill(position, pillRef.current) : position,
-      )
-      setCamera({ zoom: 1, x: 0, y: 0 })
-      zoomFocus.current = null
-    }
-    window.addEventListener('resize', resize)
+    if (!board.current || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      setCamera((current) => {
+        const next = constrainCamera(current.zoom, current.x, current.y)
+        return current.x === next.x && current.y === next.y ? current : next
+      })
+    })
+    observer.observe(board.current)
     return () => {
-      window.removeEventListener('resize', resize)
+      observer.disconnect()
     }
-  }, [setCamera])
-  const constrainCamera = (zoom: number, x: number, y: number) => {
-    const maxX = Math.max(0, (width - width / zoom) / 2),
-      maxY = Math.max(0, (height - height / zoom) / 2)
-    return { zoom, x: Math.max(-maxX, Math.min(maxX, x)), y: Math.max(-maxY, Math.min(maxY, y)) }
-  }
+  }, [board, constrainCamera, game?.snapshot.puzzleId, setCamera])
   const zoomCanvas = (factor: number) => {
     let focusId = selected?.pieceIds[0] ?? zoomFocus.current
     if (!focusId && factor > 1 && camera.zoom === 1 && game && workspace) {
@@ -323,10 +306,6 @@ export function HomePage() {
           <div className="board-scroll">
             <svg
               ref={board}
-              style={{
-                aspectRatio: `${String(width)} / ${String(height)}`,
-                width: `min(100%, calc((100dvh - var(--board-chrome)) * ${String(width / height)}))`,
-              }}
               className={camera.zoom > 1 ? 'board is-zoomed' : 'board'}
               viewBox={bounds}
               role="img"
@@ -593,7 +572,11 @@ export function HomePage() {
             (selected && remaining !== null && remaining > 0 && !canMove(selected)
               ? t('game.notEnoughMovesForGroup')
               : null) ??
-            t(state.connection === 'ready' ? 'probe.ready' : 'live.connecting')}
+            (state.connection === 'ready' ? (
+              <span className="visually-hidden">{t('probe.ready')}</span>
+            ) : (
+              t('live.connecting')
+            ))}
         </div>
       </section>
       <p id="canvas-help" className="visually-hidden">
@@ -618,7 +601,7 @@ export function HomePage() {
           {t('game.retrySummary')}
         </button>
       )}
-      <div className="board-controls">
+      <div className="board-controls" role="group" aria-label={t('home.movePill')}>
         <div className="canvas-controls" aria-label={t('home.canvasControls')}>
           <button
             type="button"
@@ -639,7 +622,7 @@ export function HomePage() {
           <button
             type="button"
             onClick={() => {
-              zoomCanvas(1.8)
+              zoomCanvas(ZOOM_STEP)
             }}
             disabled={camera.zoom >= MAX_ZOOM}
             aria-label={t('home.zoomIn')}
@@ -650,7 +633,7 @@ export function HomePage() {
           <button
             type="button"
             onClick={() => {
-              zoomCanvas(1 / 1.8)
+              zoomCanvas(1 / ZOOM_STEP)
             }}
             disabled={camera.zoom <= 1}
             aria-label={t('home.zoomOut')}
@@ -671,100 +654,54 @@ export function HomePage() {
             {t('symbol.fitCanvas')}
           </button>
         </div>
-        <div className="pill-slot">
-          <div
-            className="move-pill"
-            ref={pillRef}
-            style={
-              pillPosition
-                ? { position: 'fixed', left: pillPosition.x, top: pillPosition.y }
-                : undefined
-            }
+        <div className="move-actions">
+          <MoveCounts
+            key={JSON.stringify([game?.day, game?.snapshot.puzzleId, game?.ownTurn?.turnId])}
+            saved={committedRemaining}
+            pending={game ? (proven?.length === 0 ? 0 : pendingMoves) : null}
+            hasTurn={Boolean(game?.ownTurn)}
+          />
+          <button
+            className="pill-action"
+            disabled={!game?.ownTurn || state.connection !== 'ready'}
+            onClick={cancel}
+            title={t('game.cancel')}
+            aria-label={t('game.cancel')}
           >
-            <button
-              className="pill-handle"
-              aria-label={t('home.movePill')}
-              onPointerDown={(event) => {
-                event.stopPropagation()
-                event.currentTarget.setPointerCapture(event.pointerId)
-                const rect = event.currentTarget.parentElement?.getBoundingClientRect()
-                if (!rect) return
-                pillDrag.current = {
-                  x: event.clientX,
-                  y: event.clientY,
-                  left: rect.left,
-                  top: rect.top,
-                }
-              }}
-              onPointerMove={(event) => {
-                if (!pillDrag.current || !pillRef.current) return
-                event.stopPropagation()
-                const origin = pillDrag.current
-                setPillPosition(
-                  clampPill(
-                    {
-                      x: origin.left + event.clientX - origin.x,
-                      y: origin.top + event.clientY - origin.y,
-                    },
-                    pillRef.current,
-                  ),
-                )
-              }}
-              onPointerUp={(event) => {
-                event.stopPropagation()
-                pillDrag.current = null
-              }}
-              onPointerCancel={() => {
-                pillDrag.current = null
-              }}
-            >
-              {t('symbol.grip')}
-            </button>
-            <MoveCounts
-              key={JSON.stringify([game?.day, game?.snapshot.puzzleId, game?.ownTurn?.turnId])}
-              saved={committedRemaining}
-              pending={game ? (proven?.length === 0 ? 0 : pendingMoves) : null}
-              hasTurn={Boolean(game?.ownTurn)}
-            />
-            <button
-              className="pill-action"
-              disabled={!game?.ownTurn || state.connection !== 'ready'}
-              onClick={cancel}
-              aria-label={t('game.cancel')}
-            >
-              {t('symbol.close')}
-            </button>
-            <button
-              className="pill-action"
-              disabled={
-                (!actions.length && !undoPending) ||
-                dragging ||
-                state.previewPending ||
-                state.connection !== 'ready'
-              }
-              onClick={undo}
-              aria-label={t('home.undo')}
-            >
-              {t('symbol.undo')}
-            </button>
-            <button
-              className="pill-confirm"
-              disabled={
-                dragging ||
-                !actions.length ||
-                state.previewPending ||
-                state.connection !== 'ready' ||
-                !!state.issue ||
-                !!state.pendingConfirm ||
-                !!state.unresolvedCommand ||
-                !game?.ownTurn
-              }
-              onClick={confirm}
-              aria-label={t('home.confirm')}
-            >
-              {t('symbol.confirm')}
-            </button>
-          </div>
+            {t('symbol.close')}
+          </button>
+          <button
+            className="pill-action"
+            disabled={
+              (!actions.length && !undoPending) ||
+              dragging ||
+              state.previewPending ||
+              state.connection !== 'ready'
+            }
+            onClick={undo}
+            title={t('home.undo')}
+            aria-label={t('home.undo')}
+          >
+            {t('symbol.undo')}
+          </button>
+          <button
+            className="pill-confirm"
+            disabled={
+              dragging ||
+              !actions.length ||
+              state.previewPending ||
+              state.connection !== 'ready' ||
+              !!state.issue ||
+              !!state.pendingConfirm ||
+              !!state.unresolvedCommand ||
+              !game?.ownTurn
+            }
+            onClick={confirm}
+            title={t('home.confirm')}
+            aria-label={t('home.confirm')}
+          >
+            {t('symbol.confirm')}
+          </button>
         </div>
       </div>
       {state.pendingConfirm && (

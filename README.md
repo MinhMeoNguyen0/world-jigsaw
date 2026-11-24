@@ -79,8 +79,8 @@ Use the same literal loopback host for the page throughout a session. The Hoi An
 Players on the same puzzle can see each other's pointers while they are over the board. Pointers
 are temporary and may disappear when updates stop. If no moves remain, dragging and rotation are
 disabled; confirm or undo pending moves when prompted, or retry move availability if it cannot be
-loaded. An invalid placement leaves the last accepted preview in place. The board opens fitted at
-1×; use the zoom controls to inspect it more closely or fit the whole canvas again.
+loaded. An invalid placement leaves the last accepted preview in place. The board opens one zoom step above the full-workspace view.
+Drag the empty canvas to pan, or select **Fit whole canvas** to see the entire tray.
 During reconnection or resynchronization, recently visible joined previews may remain on screen
 temporarily, marked unconfirmed; they can change when synchronization completes.
 
