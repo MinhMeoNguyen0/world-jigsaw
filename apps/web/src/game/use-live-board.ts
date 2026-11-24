@@ -1,5 +1,13 @@
 /* eslint-disable @typescript-eslint/restrict-template-expressions */
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+} from 'react'
 import { LiveGame, type LiveGameState } from '../game/live-game.ts'
 import { t } from '../i18n/translate.ts'
 import { suggestJoin } from '../game/join.ts'
@@ -9,6 +17,31 @@ import { validate } from '@world-jigsaw/contracts'
 import type { Action, Confirm, DraftSummary, Group, Transform, Turn } from '@world-jigsaw/contracts'
 
 export const ZOOM_STEP = 1.8
+
+// Each loose group's outermost edge limits how far a centered camera can zoom.
+function openingZoom(board: SVGSVGElement, workspaceWidth: number) {
+  const viewport = board.getBoundingClientRect()
+  if (!viewport.width || !viewport.height) return ZOOM_STEP
+  const currentZoom = workspaceWidth / board.viewBox.baseVal.width
+  const centerX = viewport.left + viewport.width / 2
+  const centerY = viewport.top + viewport.height / 2
+  const gutter = 8 // CSS pixels of space beyond the cut edge
+  const limits: number[] = []
+  for (const path of board.querySelectorAll('[data-loose] > path')) {
+    const piece = path.getBoundingClientRect()
+    if (!piece.width || !piece.height) continue
+    const extentX = Math.max(centerX - piece.left, piece.right - centerX)
+    const extentY = Math.max(centerY - piece.top, piece.bottom - centerY)
+    limits.push(
+      currentZoom *
+        Math.min((viewport.width / 2 - gutter) / extentX, (viewport.height / 2 - gutter) / extentY),
+    )
+  }
+  limits.sort((a, b) => b - a)
+  const desiredGroups = 6
+  const limit = limits[Math.min(desiredGroups, limits.length) - 1] ?? ZOOM_STEP
+  return Math.max(1, Math.min(ZOOM_STEP, limit))
+}
 
 interface Point {
   x: number
@@ -133,7 +166,12 @@ export function useLiveBoard() {
     [error, setError] = useState<string | null>(null)
   const [ghost, setGhost] = useState<{ ids: string[]; transform: Transform } | null>(null),
     [dragging, setDragging] = useState(false)
-  const [camera, setCamera] = useState({ zoom: ZOOM_STEP, x: 0, y: 0 })
+  const [camera, updateCamera] = useState({ zoom: ZOOM_STEP, x: 0, y: 0 })
+  const automaticCamera = useRef(true)
+  const setCamera: typeof updateCamera = (next) => {
+    automaticCamera.current = false
+    updateCamera(next)
+  }
   const [summary, setSummary] = useState<DraftSummary | null>(null)
   const [summaryFailure, setSummaryFailure] = useState<string | null>(null)
   const [summaryAttempt, setSummaryAttempt] = useState(0)
@@ -296,6 +334,27 @@ export function useLiveBoard() {
     },
     [width, height],
   )
+  useLayoutEffect(() => {
+    const svg = board.current
+    if (!puzzleId || !svg) return
+    const resize = () => {
+      const zoom = automaticCamera.current ? openingZoom(svg, width) : null
+      updateCamera((current) => {
+        const next =
+          zoom === null ? constrainCamera(current.zoom, current.x, current.y) : { zoom, x: 0, y: 0 }
+        return current.zoom === next.zoom && current.x === next.x && current.y === next.y
+          ? current
+          : next
+      })
+    }
+    resize()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(resize)
+    observer.observe(svg)
+    return () => {
+      observer.disconnect()
+    }
+  }, [puzzleId, width, constrainCamera])
   const visibleWidth = width / camera.zoom,
     visibleHeight = height / camera.zoom
   const centerX = workspace ? (workspace.min.x + workspace.max.x) / 2 + camera.x : 0.5

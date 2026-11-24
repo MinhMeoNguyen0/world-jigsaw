@@ -2,6 +2,8 @@
 import { expect, test } from '@playwright/test'
 import fixture from '../../../packages/generator/fixtures/hoi-an-compact-60.json' with { type: 'json' }
 
+test.use({ hasTouch: true })
+
 const allowance = { limit: 5, used: 0, remaining: 5 }
 
 function pictureWidth(image: Element) {
@@ -10,11 +12,44 @@ function pictureWidth(image: Element) {
   return Number(image.getAttribute('width')) * matrix.a
 }
 
+function inspectPieces(groups: Element[], definition: typeof fixture.definition) {
+  const board = document.querySelector('svg.board')?.getBoundingClientRect()
+  if (!board) throw new Error('Missing board viewport')
+  return groups.map((group) => {
+    const id = (group as SVGGElement).dataset.pieceIds
+    const piece = definition.pieces.find((item) => item.pieceId === id)
+    const path = group.querySelector(':scope > path')
+    const matrix = (group as SVGGElement).getScreenCTM()
+    if (id == null || piece == null || path == null || matrix == null) {
+      throw new Error('Expected a piece, path, and screen transform for each group')
+    }
+    const rect = path.getBoundingClientRect()
+    const point = new DOMPoint(
+      piece.solvedPosition.x + piece.referencePoint.x,
+      piece.solvedPosition.y + piece.referencePoint.y,
+    ).matrixTransform(matrix)
+    return {
+      id,
+      x: point.x,
+      y: point.y,
+      visible:
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.left >= board.left &&
+        rect.top >= board.top &&
+        rect.right <= board.right &&
+        rect.bottom <= board.bottom,
+      selectable: document.elementFromPoint(point.x, point.y)?.closest('[data-group-id]') === group,
+    }
+  })
+}
+
 for (const viewport of [
   { width: 1365, height: 768 },
   { width: 390, height: 844 },
   { width: 320, height: 568 },
   { width: 768, height: 1024 },
+  { width: 800, height: 961 },
   { width: 1920, height: 720 },
   { width: 1440, height: 900 },
   { width: 700, height: 500 },
@@ -81,6 +116,12 @@ for (const viewport of [
     const picture = page.locator('[data-picture-overlay]')
     const openingWidth = await picture.evaluate(pictureWidth)
     const svg = page.locator('svg.board')
+    const groups = page.locator('[data-group-id]')
+    const wholeSelectable = async () =>
+      (await groups.evaluateAll(inspectPieces, fixture.definition)).filter(
+        (piece) => piece.visible && piece.selectable,
+      ).length
+    await expect.poll(wholeSelectable).toBeGreaterThanOrEqual(6)
     const viewportBox = await svg.boundingBox()
     expect(viewportBox?.width).toBe(viewport.width)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width)
@@ -113,39 +154,38 @@ for (const viewport of [
       await expect(page.getByRole('button', { name: 'Zoom out' })).toBeEnabled()
       await page.setViewportSize(viewport)
     }
+    if (viewport.width === 800) {
+      const piece = (await groups.evaluateAll(inspectPieces, fixture.definition)).find(
+        (item) => item.visible && item.selectable,
+      )
+      if (!piece) throw new Error('Missing opening piece')
+      await page.touchscreen.tap(piece.x, piece.y)
+      await expect(page.getByRole('button', { name: 'Rotate selected piece' })).toBeEnabled()
+    }
+    if (viewport.width === 768) {
+      const openingView = await svg.getAttribute('viewBox')
+      if (!openingView) throw new Error('Missing opening viewBox')
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await expect(svg).not.toHaveAttribute('viewBox', openingView)
+      await page.setViewportSize(viewport)
+      await expect.poll(wholeSelectable).toBeGreaterThanOrEqual(6)
+      await page.getByRole('button', { name: 'Zoom in' }).click()
+      const chosenView = await svg.getAttribute('viewBox')
+      await page.setViewportSize({ width: 1440, height: 900 })
+      if (!chosenView) throw new Error('Missing chosen viewBox')
+      await expect(svg).toHaveAttribute('viewBox', chosenView)
+      await page.setViewportSize(viewport)
+    }
     await page.getByRole('button', { name: 'Fit whole canvas' }).click()
-    expect(openingWidth).toBeGreaterThan((await picture.evaluate(pictureWidth)) * 1.7)
-    await expect(page.getByRole('button', { name: 'Zoom out' })).toBeDisabled()
-    const pieces = await page.locator('[data-group-id]').evaluateAll(
-      (groups, definition) =>
-        groups.map((group) => {
-          const id = (group as SVGGElement).dataset.pieceIds
-          const piece = definition.pieces.find((item) => item.pieceId === id)
-          const path = group.querySelector(':scope > path')
-          const matrix = (group as SVGGElement).getScreenCTM()
-          if (id == null || piece == null || path == null || matrix == null) {
-            throw new Error('Expected a piece, path, and screen transform for each group')
-          }
-          const rect = path.getBoundingClientRect()
-          const point = new DOMPoint(
-            piece.solvedPosition.x + piece.referencePoint.x,
-            piece.solvedPosition.y + piece.referencePoint.y,
-          ).matrixTransform(matrix)
-          return {
-            id,
-            visible:
-              rect.width > 0 &&
-              rect.height > 0 &&
-              rect.left >= 0 &&
-              rect.top >= 0 &&
-              rect.right <= innerWidth &&
-              rect.bottom <= innerHeight,
-            selectable:
-              document.elementFromPoint(point.x, point.y)?.closest('[data-group-id]') === group,
-          }
-        }),
-      fixture.definition,
+    const zoom = openingWidth / (await picture.evaluate(pictureWidth))
+    expect(zoom).toBeGreaterThan(1)
+    if (
+      [1440, 390, 1365].includes(viewport.width) ||
+      (viewport.width === 320 && viewport.height === 568)
     )
+      expect(zoom).toBeCloseTo(1.8, 4)
+    await expect(page.getByRole('button', { name: 'Zoom out' })).toBeDisabled()
+    const pieces = await groups.evaluateAll(inspectPieces, fixture.definition)
     expect(pieces).toHaveLength(60)
     expect(new Set(pieces.map((piece) => piece.id))).toEqual(
       new Set(fixture.definition.pieces.map((piece) => piece.pieceId)),

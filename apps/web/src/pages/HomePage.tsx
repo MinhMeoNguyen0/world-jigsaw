@@ -153,19 +153,6 @@ export function HomePage() {
     confirm,
   } = useLiveBoard()
   const zoomFocus = useRef<string | null>(null)
-  useEffect(() => {
-    if (!board.current || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => {
-      setCamera((current) => {
-        const next = constrainCamera(current.zoom, current.x, current.y)
-        return current.x === next.x && current.y === next.y ? current : next
-      })
-    })
-    observer.observe(board.current)
-    return () => {
-      observer.disconnect()
-    }
-  }, [board, constrainCamera, game?.snapshot.puzzleId, setCamera])
   const zoomCanvas = (factor: number) => {
     let focusId = selected?.pieceIds[0] ?? zoomFocus.current
     if (!focusId && factor > 1 && camera.zoom === 1 && game && workspace) {
@@ -416,6 +403,7 @@ export function HomePage() {
                     className="board-piece"
                     data-group-id={group.groupId}
                     data-piece-ids={ids.join(',')}
+                    data-loose={group.finalPosition ? undefined : true}
                     transform={matrix(group.transform)}
                     onPointerDown={(event) => {
                       down(event, group)
