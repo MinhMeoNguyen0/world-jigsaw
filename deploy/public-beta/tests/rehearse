@@ -24,7 +24,9 @@ cat > "$packet/fixture.yml" <<YAML
 services:
   gateway:
     ports: !override ['127.0.0.1::443']
+    networks: [browser, default]
 networks:
+  browser: {}
   default:
     internal: true
 YAML
@@ -93,11 +95,19 @@ done
 play() {
   local port
   port=$(dc port gateway 443)
+  [[ $port == 127.0.0.1:* ]]
   python3 "$tests/play.py" "$root" "${port##*:}" "$1"
 }
 play before
 dc exec -T db psql -XqAt -U postgres -d wj_game -c \
   "SELECT usename,version,cipher FROM pg_stat_activity JOIN pg_stat_ssl USING(pid) WHERE usename='wj_game' AND ssl LIMIT 1" | grep '^wj_game|TLS'
+dc exec -T db sh -ec '
+  export PGPASSWORD="$WJ_GAME_PASSWORD"
+  base="dbname=wj_game user=wj_game sslrootcert=/run/secrets/internal_ca"
+  if msg=$(psql -XqAtw "$base host=db sslmode=disable" -c "SELECT 1" 2>&1); then exit 1; fi
+  echo "$msg" | grep -Fq "no encryption"
+  if msg=$(psql -XqAtw "$base host=other.internal hostaddr=127.0.0.1 sslmode=verify-full" -c "SELECT 1" 2>&1); then exit 1; fi
+  echo "$msg" | grep -Fq "does not match host name"'
 file=$WJ_BACKUP_DIR/cluster.age
 "$beta" backup "$file"
 [[ $(stat -c %a "$file") == 600 ]]
