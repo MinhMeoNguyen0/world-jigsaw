@@ -67,6 +67,13 @@ if (x["day"] != day.isoformat() or x["snapshot"]["puzzleId"] != fixture
     sys.exit("Unexpected public board, artwork or UTC close")
 print("Verified original landscape for", day, "at board version", x["snapshot"]["boardVersion"])'
 }
+# Run only on the private DB socket. Inventory SQL emits deterministic recovery metadata.
+inventory() {
+  "${dc[@]}" exec -T db psql -XqAt -v ON_ERROR_STOP=1 -U postgres -d wj_game < "$packet/recovery-inventory.sql" | sha256sum
+}
+verify_recovery() {
+  inventory | "${dc[@]}" exec -T db cmp -s /var/lib/postgresql/wj-recovery-inventory.sha256 -
+}
 fresh() {
   for kind in container volume network; do
     args=(ls -q)
@@ -134,14 +141,23 @@ case "${1:-}" in
     tmp=$(mktemp -- "$backup.XXXXXXXX")
     trap 'rm -f -- "$tmp"' EXIT
     [[ -n $("${dc[@]}" ps --all -q db) ]] || die "No beta database container."
-    "${dc[@]}" stop
-    "${dc[@]}" run --rm --no-deps -T --entrypoint sh db -ec '
+    "${dc[@]}" stop chat game gateway
+    "${dc[@]}" "${up[@]}" db
+    receipt=$(inventory)
+    [[ -n $receipt ]] || die "Missing backup inventory."
+    "${dc[@]}" stop db
+    printf '%s\n' "$receipt" | "${dc[@]}" run --rm --no-deps -T --entrypoint sh db -ec '
       test "$(cat "$PGDATA/PG_VERSION")" = 18
       test ! -e "$PGDATA/postmaster.pid"
-      exec tar -czf - -C /var/lib/postgresql .
+      umask 077
+      cat > /dev/shm/wj-recovery-inventory.sha256
+      exec tar -czf - -C / var/lib/postgresql/18 dev/shm/wj-recovery-inventory.sha256
     ' | age -r "$recipient" > "$tmp"
     ln -T -- "$tmp" "$backup"
     echo "Saved recipient-encrypted cold PostgreSQL backup. Beta remains stopped." ;;
+  verify-restore)
+    verify_recovery || die "Restored inventory differs from the cold backup."
+    echo "Verified restored database inventory." ;;
   restore)
     backup=${2:?supply a trusted absolute .age file}
     identity=${3:?supply an absolute recovery identity file from separate custody}
@@ -155,12 +171,28 @@ case "${1:-}" in
     trap 'rm -f -- "$tmp"' EXIT
     cp --reflink=auto -- "$backup" "$tmp"
     age -d -i "$identity" "$tmp" | tar -tzf - |
-      awk '$0 == "./18/docker/PG_VERSION" { found=1 } END { exit !found }'
+      awk '$0 == "var/lib/postgresql/18/docker/PG_VERSION" { pg=1 }
+           $0 == "dev/shm/wj-recovery-inventory.sha256" { inventory=1 }
+           END { exit !(pg && inventory) }'
     age -d -i "$identity" "$tmp" | "${dc[@]}" run --rm --no-deps -T --entrypoint sh db -ec '
       dir=/var/lib/postgresql
       test -z "$(ls -A "$dir")"
-      exec tar -xzf - -C "$dir"
+      # Publish the data directory only after the complete archive has extracted.
+      mkdir "$dir/.restoring"
+      tar -xzf - -C "$dir/.restoring"
+      stage="$dir/.restoring"
+      test "$(cat "$stage/var/lib/postgresql/18/docker/PG_VERSION")" = 18
+      test -s "$stage/dev/shm/wj-recovery-inventory.sha256"
+      mv "$stage/dev/shm/wj-recovery-inventory.sha256" "$dir/"
+      mv "$stage/var/lib/postgresql/18" "$dir/"
+      rmdir "$stage/var/lib/postgresql" "$stage/var/lib" "$stage/var" "$stage/dev/shm" "$stage/dev" "$stage"
     '
+    "${dc[@]}" "${up[@]}" db
+    if ! verify_recovery; then
+      "${dc[@]}" stop db
+      die "Restored inventory differs. Keep this instance stopped for inspection."
+    fi
+    echo "Verified restored database inventory."
     echo "Restored beta database. Resume with the matching release and credentials." ;;
-  *) die 'Use fresh | config | config-day DAY | build | first-day DAY | verify DAY | resume | reload-edge | stop | ps | backup FILE.age | restore FILE.age IDENTITY.' ;;
+  *) die 'Use fresh | config | config-day DAY | build | first-day DAY | verify DAY | resume | reload-edge | stop | ps | verify-restore | backup FILE.age | restore FILE.age IDENTITY.' ;;
 esac

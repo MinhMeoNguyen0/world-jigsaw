@@ -94,23 +94,23 @@ age-keygen -o /secure/recovery/wj.identity
 age-keygen -y /secure/recovery/wj.identity
 ```
 
-Set `WJ_BACKUP_DIR` to the absolute approved recovery directory and `WJ_BACKUP_RECIPIENT` to that public recipient in the mode 0600 operator file. Verify the destination is mounted and accessible before each export. It must support private files and hard links. Close ingress, ask players to finish or discard drafts, then run the command below. It stops the instance, checks the stopped cluster, and streams the compressed archive directly into age. A successful run publishes a new mode 0600 ciphertext file without overwriting another backup. Preserve pre-existing plaintext backups and volumes under their existing access restrictions pending the owner's retention decision.
+Set `WJ_BACKUP_DIR` to the absolute approved recovery directory and `WJ_BACKUP_RECIPIENT` to that public recipient in the mode 0600 operator file. Verify the destination is mounted and accessible before each export. It must support private files and hard links. Close ingress, ask players to finish or discard drafts, then run the command below. It stops the writers, computes a SHA-256 digest of the recovery inventory on the private database socket, stops the cluster and streams the compressed archive directly into age. A successful run publishes a new mode 0600 ciphertext file without overwriting another backup. Preserve pre-existing plaintext backups and volumes under their existing access restrictions pending the owner's retention decision.
 
 ```bash
 ./beta backup /approved/recovery/wj-before-change.tar.gz.age
 ./beta resume
 ```
 
-Recover on an approved isolated system with protected volume storage, the matching PostgreSQL image digest/platform, release packet, images, credentials and a fresh named instance. Keep the operator settings, roster and TLS material under separate protected custody. They are outside the DB archive. Verify the archive's provenance with the custodian. Anyone with the public recipient can create a new archive for it. The launcher verifies age integrity and checks the PG18 archive before extracting into a fresh volume. Point `TMPDIR` to protected space sufficient for a copy of the ciphertext. If a restore is interrupted, reserve its volume for inspection and retry in another fresh instance.
+Recover on an approved isolated system with protected volume storage, the matching PostgreSQL image digest/platform, release packet, images, credentials and a fresh named instance. Keep the operator settings, roster and TLS material under separate protected custody. They are outside the DB archive. Verify the archive's provenance with the custodian. Anyone with the public recipient can create a new archive for it. The launcher verifies age integrity and checks the PG18 archive before extracting into a fresh volume. It starts only PostgreSQL and compares its inventory digest with the one inside the encrypted backup. The digest covers UTC dates, board and definition versions, player and command rows, and chat settings. It excludes the writer token that changes at every startup. Point `TMPDIR` to protected space sufficient for a copy of the ciphertext. If a restore is interrupted, reserve its volume for inspection and retry in another fresh instance.
 
 ```bash
 export WJ_BETA_INSTANCE=restore-01
 ./beta restore /approved/recovery/wj-before-change.tar.gz.age /secure/recovery/wj.identity
 ./beta resume
 ./beta ps
-./beta verify "$BOARD_DAY"
+./beta verify-restore
 ```
 
-Confirm ordinary game and chat access, the saved board and player quota on the restored instance. Keep the failed installation stopped and retain its volumes. Database files become plaintext inside restored volumes. Windows/WSL/Docker disk encryption, independent custody and an actual off-PC restore require operator evidence. Chat bodies and in-flight drafts are ephemeral.
+Compare immediately after resuming, while admission and new board imports are still held. The inventory covers rolling dates. The strict `./beta verify "$BOARD_DAY"` command checks only the initial two-fixture schedule. Confirm ordinary game and chat access, the saved board and player quota on the restored instance. Keep the failed installation stopped and retain its volumes. Database files become plaintext inside restored volumes. Windows/WSL/Docker disk encryption, independent custody and an actual off-PC restore require operator evidence. Chat bodies and in-flight drafts are ephemeral.
 
 For rollback, stop the failing instance with its own packet and suffix, then use the previous packet, its retained images and its pre-change backup in a fresh suffix as above. Keep ingress closed until the restored state and date are verified. If both dates have passed, schedule a new board before reopening. Retain the selected suffix for subsequent commands. A planned shutdown is `./beta stop`.
