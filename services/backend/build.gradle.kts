@@ -63,7 +63,8 @@ tasks.withType<Test> {
 
 spotless {
     java {
-        googleJavaFormat("2.0.0")
+        target("src/**/*.java")
+        googleJavaFormat("2.0.0").reflowLongStrings()
     }
     kotlinGradle {
         ktlint()
@@ -75,3 +76,7 @@ tasks.processResources {
         into("contracts/v1")
     }
 }
+
+// Both services compile the shared sources directly. Their formatter lives in :shared.
+tasks.named("spotlessCheck") { dependsOn(":shared:spotlessCheck") }
+tasks.named("spotlessApply") { dependsOn(":shared:spotlessApply") }

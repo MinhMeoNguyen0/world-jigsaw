@@ -4,3 +4,6 @@ plugins {
 }
 
 rootProject.name = "world-jigsaw-chat"
+
+include(":shared")
+project(":shared").projectDir = file("../shared")

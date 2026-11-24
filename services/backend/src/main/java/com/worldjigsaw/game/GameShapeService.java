@@ -51,7 +51,8 @@ class GameShapeService {
     UUID request = BoardValidator.id(payload, "requestId");
     List<Map<String, Object>> rows =
         jdbc.queryForList(
-            "SELECT canonical_payload, result::text AS result FROM game_shape_requests WHERE subject_id = ? AND request_id = ?",
+            "SELECT canonical_payload, result::text AS result FROM game_shape_requests WHERE"
+                + " subject_id = ? AND request_id = ?",
             subject,
             request);
     if (rows.isEmpty()) return null;
@@ -73,7 +74,8 @@ class GameShapeService {
     if (cached != null) return cached;
     List<Map<String, Object>> rows =
         jdbc.queryForList(
-            "SELECT definition::text AS definition, definition_version, board_version, closes_at FROM game_boards WHERE puzzle_id = ? FOR UPDATE",
+            "SELECT definition::text AS definition, definition_version, board_version, closes_at"
+                + " FROM game_boards WHERE puzzle_id = ? FOR UPDATE",
             puzzle);
     if (rows.isEmpty()) throw new HttpFailure("PUZZLE_UNAVAILABLE", "Puzzle is unavailable");
     Map<String, Object> row = rows.getFirst();
@@ -115,13 +117,15 @@ class GameShapeService {
         throw new HttpFailure("INVALID_ACTION", "Shape is incompatible with this board");
       }
       jdbc.update(
-          "INSERT INTO game_definition_history(puzzle_id, definition_version, board_version, definition) VALUES (?, ?, ?, ?::jsonb)",
+          "INSERT INTO game_definition_history(puzzle_id, definition_version, board_version,"
+              + " definition) VALUES (?, ?, ?, ?::jsonb)",
           puzzle,
           version + 1,
           boardVersion + 1,
           definition.toString());
       jdbc.update(
-          "UPDATE game_boards SET definition_version = ?, board_version = ?, definition = ?::jsonb WHERE puzzle_id = ?",
+          "UPDATE game_boards SET definition_version = ?, board_version = ?, definition = ?::jsonb"
+              + " WHERE puzzle_id = ?",
           version + 1,
           boardVersion + 1,
           definition.toString(),
@@ -139,7 +143,8 @@ class GameShapeService {
             .put("definitionVersion", version)
             .put("boardVersion", boardVersion);
     jdbc.update(
-        "INSERT INTO game_shape_requests(subject_id, request_id, puzzle_id, canonical_payload, result) VALUES (?, ?, ?, ?, ?::jsonb)",
+        "INSERT INTO game_shape_requests(subject_id, request_id, puzzle_id, canonical_payload,"
+            + " result) VALUES (?, ?, ?, ?, ?::jsonb)",
         subject,
         request,
         puzzle,

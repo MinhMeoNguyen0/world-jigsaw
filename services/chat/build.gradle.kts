@@ -20,6 +20,13 @@ dependencies {
 application { mainClass = "com.worldjigsaw.chat.ChatServer" }
 tasks.withType<Test> { useJUnitPlatform() }
 spotless {
-    java { googleJavaFormat("2.0.0") }
+    java {
+        target("src/**/*.java")
+        googleJavaFormat("2.0.0").reflowLongStrings()
+    }
     kotlinGradle { ktlint() }
 }
+
+// Both services compile the shared sources directly. Their formatter lives in :shared.
+tasks.named("spotlessCheck") { dependsOn(":shared:spotlessCheck") }
+tasks.named("spotlessApply") { dependsOn(":shared:spotlessApply") }

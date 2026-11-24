@@ -90,7 +90,8 @@ class ConfirmationJournal {
         subject);
     List<Map<String, Object>> existing =
         jdbc.queryForList(
-            "SELECT canonical_payload, result::text AS result FROM game_commands WHERE subject_id = ? AND command_id = ?",
+            "SELECT canonical_payload, result::text AS result FROM game_commands WHERE subject_id ="
+                + " ? AND command_id = ?",
             subject,
             command);
     if (!existing.isEmpty()) {
@@ -105,7 +106,8 @@ class ConfirmationJournal {
     }
     var rows =
         jdbc.queryForList(
-            "SELECT definition::text AS definition, definition_version, board_version, closes_at FROM game_boards WHERE puzzle_id = ? FOR UPDATE",
+            "SELECT definition::text AS definition, definition_version, board_version, closes_at"
+                + " FROM game_boards WHERE puzzle_id = ? FOR UPDATE",
             puzzle);
     if (rows.isEmpty()) throw new IllegalArgumentException("unknown puzzle");
     Map<String, Object> row = rows.getFirst();
@@ -182,7 +184,8 @@ class ConfirmationJournal {
       for (JsonNode group : current.path("groups")) removed.add(group.path("groupId").textValue());
       event.set("groups", next.path("groups"));
       jdbc.update(
-          "INSERT INTO game_events(puzzle_id, board_version, event_id, event) VALUES (?, ?, ?::uuid, ?::jsonb)",
+          "INSERT INTO game_events(puzzle_id, board_version, event_id, event) VALUES (?, ?,"
+              + " ?::uuid, ?::jsonb)",
           puzzle,
           nextVersion,
           event.path("eventId").textValue(),
@@ -218,7 +221,8 @@ class ConfirmationJournal {
         "SELECT subject_id FROM game_subjects WHERE subject_id = ? FOR UPDATE", subject);
     List<Map<String, Object>> rows =
         jdbc.queryForList(
-            "SELECT canonical_payload, result::text AS result FROM game_commands WHERE subject_id = ? AND command_id = ?",
+            "SELECT canonical_payload, result::text AS result FROM game_commands WHERE subject_id ="
+                + " ? AND command_id = ?",
             subject,
             command);
     if (rows.isEmpty()) return null;
@@ -267,7 +271,9 @@ class ConfirmationJournal {
         "SELECT subject_id FROM game_subjects WHERE subject_id = ? FOR UPDATE", subject);
     List<String> rows =
         jdbc.query(
-            "SELECT result::text FROM game_commands WHERE subject_id = ? AND lower(canonical_payload::jsonb->>'turnId') = ? AND result->>'outcome' = 'confirmed' LIMIT 1",
+            "SELECT result::text FROM game_commands WHERE subject_id = ? AND"
+                + " lower(canonical_payload::jsonb->>'turnId') = ? AND result->>'outcome' ="
+                + " 'confirmed' LIMIT 1",
             (rs, row) -> rs.getString(1),
             subject,
             turn.toString());
@@ -284,7 +290,10 @@ class ConfirmationJournal {
     ArrayNode groups = snapshot.putArray("groups");
     Map<UUID, ObjectNode> byId = new HashMap<>();
     jdbc.query(
-        "SELECT g.group_id, g.revision, g.translation_x, g.translation_y, g.rotation, g.final_position, m.piece_id FROM game_groups g JOIN game_group_pieces m ON m.puzzle_id = g.puzzle_id AND m.group_id = g.group_id WHERE g.puzzle_id = ? ORDER BY g.group_id, m.piece_id",
+        "SELECT g.group_id, g.revision, g.translation_x, g.translation_y, g.rotation,"
+            + " g.final_position, m.piece_id FROM game_groups g JOIN game_group_pieces m ON"
+            + " m.puzzle_id = g.puzzle_id AND m.group_id = g.group_id WHERE g.puzzle_id = ? ORDER"
+            + " BY g.group_id, m.piece_id",
         rs -> {
           UUID id = rs.getObject("group_id", UUID.class);
           ObjectNode group = byId.get(id);
@@ -362,7 +371,8 @@ class ConfirmationJournal {
             || group.path("revision").longValue() != previous.path("revision").longValue() + 1)
           throw new IllegalStateException("Invalid retained group revision or membership");
         jdbc.update(
-            "UPDATE game_groups SET revision = ?, translation_x = ?, translation_y = ?, rotation = ?, final_position = ? WHERE puzzle_id = ? AND group_id = ?",
+            "UPDATE game_groups SET revision = ?, translation_x = ?, translation_y = ?, rotation ="
+                + " ?, final_position = ? WHERE puzzle_id = ? AND group_id = ?",
             group.path("revision").longValue(),
             transform.path("translation").path("x").intValue(),
             transform.path("translation").path("y").intValue(),
@@ -374,7 +384,8 @@ class ConfirmationJournal {
         if (group.path("revision").longValue() != 0)
           throw new IllegalStateException("New group revision must be zero");
         jdbc.update(
-            "INSERT INTO game_groups(puzzle_id, group_id, revision, translation_x, translation_y, rotation, final_position) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO game_groups(puzzle_id, group_id, revision, translation_x, translation_y,"
+                + " rotation, final_position) VALUES (?, ?, ?, ?, ?, ?, ?)",
             puzzle,
             id,
             0,
@@ -395,7 +406,8 @@ class ConfirmationJournal {
   private void saveResult(
       UUID subject, UUID puzzle, UUID command, String payload, JsonNode result) {
     jdbc.update(
-        "INSERT INTO game_commands(subject_id, puzzle_id, command_id, canonical_payload, result) VALUES (?, ?, ?, ?, ?::jsonb)",
+        "INSERT INTO game_commands(subject_id, puzzle_id, command_id, canonical_payload, result)"
+            + " VALUES (?, ?, ?, ?, ?::jsonb)",
         subject,
         puzzle,
         command,

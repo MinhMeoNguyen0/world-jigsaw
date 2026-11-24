@@ -4,3 +4,6 @@ plugins {
 }
 
 rootProject.name = "world-jigsaw-backend"
+
+include(":shared")
+project(":shared").projectDir = file("../shared")

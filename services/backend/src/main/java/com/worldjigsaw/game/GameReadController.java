@@ -17,7 +17,8 @@ class GameReadController {
   private final GameCoordinator coordinator;
   private final GameRequestOrigin origin;
 
-  GameReadController(LocalSessions sessions, GameCoordinator coordinator, GameRequestOrigin origin) {
+  GameReadController(
+      LocalSessions sessions, GameCoordinator coordinator, GameRequestOrigin origin) {
     this.origin = origin;
     this.sessions = sessions;
     this.coordinator = coordinator;

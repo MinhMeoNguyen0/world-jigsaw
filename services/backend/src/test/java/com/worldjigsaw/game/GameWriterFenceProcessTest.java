@@ -77,7 +77,8 @@ class GameWriterFenceProcessTest {
       long key = 0x574a494753415645L;
       Integer owner =
           jdbc.queryForObject(
-              "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND classid::bigint = ? AND objid::bigint = ? AND granted",
+              "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND classid::bigint = ? AND"
+                  + " objid::bigint = ? AND granted",
               Integer.class,
               key >>> 32,
               key & 0xffffffffL);
@@ -102,7 +103,8 @@ class GameWriterFenceProcessTest {
       while (waiters == 0 && System.nanoTime() < deadline) {
         waiters =
             jdbc.queryForObject(
-                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'SELECT pg_advisory_xact_lock(%'",
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query"
+                    + " LIKE 'SELECT pg_advisory_xact_lock(%'",
                 Integer.class);
         if (waiters == 0) Thread.sleep(20);
       }

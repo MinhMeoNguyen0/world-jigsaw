@@ -467,7 +467,8 @@ class StreamConfiguration implements WebSocketConfigurer {
 
   @Override
   public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
-    var registration = registry.addHandler(stream, "/api/v1/game/stream").addInterceptors(handshake);
+    var registration =
+        registry.addHandler(stream, "/api/v1/game/stream").addInterceptors(handshake);
     // The servlet sees plain HTTP after TLS termination. Spring also checks the WS origin.
     origin.publicOrigin.ifPresent(site -> registration.setAllowedOrigins(site.serialized()));
   }

@@ -1122,7 +1122,9 @@ class GameCoordinator {
   private JsonNode boardState(UUID subject, UUID puzzle) {
     List<Map<String, Object>> rows =
         jdbc.queryForList(
-            "SELECT b.board_version, COALESCE(a.used, 0) AS used FROM game_boards b LEFT JOIN game_allowances a ON a.puzzle_id = b.puzzle_id AND a.subject_id = ? WHERE b.puzzle_id = ?",
+            "SELECT b.board_version, COALESCE(a.used, 0) AS used FROM game_boards b LEFT JOIN"
+                + " game_allowances a ON a.puzzle_id = b.puzzle_id AND a.subject_id = ? WHERE"
+                + " b.puzzle_id = ?",
             subject,
             puzzle);
     if (rows.isEmpty()) throw error("PUZZLE_UNAVAILABLE", "Puzzle is unavailable");

@@ -116,9 +116,11 @@ class GameRolloverIntegrationTest {
     ObjectNode confirmA = confirm(puzzle, turnA, actionA),
         confirmB = confirm(puzzle, turnB, actionB);
     jdbc.execute(
-        "CREATE FUNCTION block_test_board_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(88442211); RETURN NEW; END $$");
+        "CREATE FUNCTION block_test_board_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN"
+            + " PERFORM pg_advisory_xact_lock(88442211); RETURN NEW; END $$");
     jdbc.execute(
-        "CREATE TRIGGER block_test_board_update BEFORE UPDATE OF board_version ON game_boards FOR EACH ROW EXECUTE FUNCTION block_test_board_update()");
+        "CREATE TRIGGER block_test_board_update BEFORE UPDATE OF board_version ON game_boards FOR"
+            + " EACH ROW EXECUTE FUNCTION block_test_board_update()");
     try (Connection lock = dataSource.getConnection();
         var statement = lock.createStatement()) {
       statement.execute("SELECT pg_advisory_lock(88442211)");
@@ -139,7 +141,8 @@ class GameRolloverIntegrationTest {
         while (waiters == 0 && System.nanoTime() < deadline) {
           waiters =
               jdbc.queryForObject(
-                  "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE game_boards SET board_version%'",
+                  "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query"
+                      + " LIKE 'UPDATE game_boards SET board_version%'",
                   Integer.class);
           if (waiters == 0) Thread.sleep(20);
         }

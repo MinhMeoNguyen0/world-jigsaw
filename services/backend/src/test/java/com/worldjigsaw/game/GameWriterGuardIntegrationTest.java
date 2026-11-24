@@ -111,7 +111,8 @@ class GameWriterGuardIntegrationTest {
     long key = 0x574a494753415645L, high = key >>> 32, low = key & 0xffffffffL;
     Integer pid =
         jdbc.queryForObject(
-            "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND classid::bigint = ? AND objid::bigint = ? AND granted",
+            "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND classid::bigint = ? AND"
+                + " objid::bigint = ? AND granted",
             Integer.class,
             high,
             low);
@@ -132,7 +133,8 @@ class GameWriterGuardIntegrationTest {
       do {
         waiting =
             jdbc.queryForObject(
-                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'SELECT pg_advisory_xact_lock(%'",
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query"
+                    + " LIKE 'SELECT pg_advisory_xact_lock(%'",
                 Integer.class);
         if (waiting == 0) Thread.sleep(50);
       } while (waiting == 0 && System.nanoTime() < waitDeadline);
@@ -172,7 +174,8 @@ class GameWriterGuardIntegrationTest {
       synchronized (writer) {
         Integer recoveredPid =
             jdbc.queryForObject(
-                "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND classid::bigint = ? AND objid::bigint = ? AND granted",
+                "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND classid::bigint = ? AND"
+                    + " objid::bigint = ? AND granted",
                 Integer.class,
                 high,
                 low);

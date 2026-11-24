@@ -31,7 +31,8 @@ class GameIdentityLedger {
     for (int i = 0; i < 10; i++) {
       UUID id = UUID.randomUUID();
       if (jdbc.update(
-              "INSERT INTO game_turn_ids(turn_id, puzzle_id, subject_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+              "INSERT INTO game_turn_ids(turn_id, puzzle_id, subject_id) VALUES (?, ?, ?) ON"
+                  + " CONFLICT DO NOTHING",
               id,
               puzzle,
               subject)
@@ -46,7 +47,8 @@ class GameIdentityLedger {
     for (int i = 0; i < 10; i++) {
       UUID id = UUID.randomUUID();
       if (jdbc.update(
-              "INSERT INTO game_group_ids(puzzle_id, group_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
+              "INSERT INTO game_group_ids(puzzle_id, group_id) VALUES (?, ?) ON CONFLICT DO"
+                  + " NOTHING",
               puzzle,
               id)
           == 1) return id;
@@ -75,7 +77,8 @@ class GameIdentityLedger {
         subject);
     List<Map<String, Object>> existing =
         jdbc.queryForList(
-            "SELECT request_kind, canonical_payload, result::text AS result FROM game_requests WHERE subject_id = ? AND request_id = ?",
+            "SELECT request_kind, canonical_payload, result::text AS result FROM game_requests"
+                + " WHERE subject_id = ? AND request_id = ?",
             subject,
             requestId);
     if (!existing.isEmpty()) {
@@ -85,7 +88,8 @@ class GameIdentityLedger {
       return new Receipt(false, json((String) row.get("result")));
     }
     jdbc.update(
-        "INSERT INTO game_requests(subject_id, request_id, puzzle_id, request_kind, canonical_payload, result) VALUES (?, ?, ?, ?, ?, ?::jsonb)",
+        "INSERT INTO game_requests(subject_id, request_id, puzzle_id, request_kind,"
+            + " canonical_payload, result) VALUES (?, ?, ?, ?, ?, ?::jsonb)",
         subject,
         requestId,
         puzzle,
@@ -101,7 +105,8 @@ class GameIdentityLedger {
         "SELECT subject_id FROM game_subjects WHERE subject_id = ? FOR UPDATE", subject);
     List<Map<String, Object>> rows =
         jdbc.queryForList(
-            "SELECT request_kind, canonical_payload, result::text AS result FROM game_requests WHERE subject_id = ? AND request_id = ?",
+            "SELECT request_kind, canonical_payload, result::text AS result FROM game_requests"
+                + " WHERE subject_id = ? AND request_id = ?",
             subject,
             requestId);
     if (rows.isEmpty()) return null;
@@ -121,7 +126,8 @@ class GameIdentityLedger {
   public boolean ownsTurn(UUID subject, UUID puzzle, UUID turn) {
     Integer count =
         jdbc.queryForObject(
-            "SELECT count(*) FROM game_turn_ids WHERE subject_id = ? AND puzzle_id = ? AND turn_id = ?",
+            "SELECT count(*) FROM game_turn_ids WHERE subject_id = ? AND puzzle_id = ? AND turn_id"
+                + " = ?",
             Integer.class,
             subject,
             puzzle,

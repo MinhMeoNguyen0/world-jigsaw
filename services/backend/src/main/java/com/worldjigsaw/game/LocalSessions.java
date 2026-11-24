@@ -47,7 +47,8 @@ class LocalSessions {
     if (token == null || !token.matches("[A-Za-z0-9_-]{43}")) return null;
     List<Session> sessions =
         jdbc.query(
-            "SELECT subject_id, display_name, expires_at FROM game_sessions WHERE token_hash = ? AND expires_at > ?",
+            "SELECT subject_id, display_name, expires_at FROM game_sessions WHERE token_hash = ?"
+                + " AND expires_at > ?",
             (rs, row) ->
                 new Session(
                     rs.getObject("subject_id", UUID.class),
@@ -73,7 +74,8 @@ class LocalSessions {
         clock.instant().plus(LIFETIME).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
     jdbc.update("INSERT INTO game_subjects(subject_id) VALUES (?)", subject);
     jdbc.update(
-        "INSERT INTO game_sessions(token_hash, subject_id, display_name, expires_at) VALUES (?, ?, ?, ?)",
+        "INSERT INTO game_sessions(token_hash, subject_id, display_name, expires_at) VALUES (?, ?,"
+            + " ?, ?)",
         hash(secret),
         subject,
         display,

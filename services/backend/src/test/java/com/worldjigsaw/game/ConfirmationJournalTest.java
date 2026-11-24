@@ -218,9 +218,11 @@ class ConfirmationJournalTest {
 
     // An event insert failure occurs after board replacement; the entire transaction rolls back.
     jdbc.execute(
-        "CREATE FUNCTION fail_journal_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test failure'; END $$");
+        "CREATE FUNCTION fail_journal_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE"
+            + " EXCEPTION 'test failure'; END $$");
     jdbc.execute(
-        "CREATE TRIGGER fail_journal_event BEFORE INSERT ON game_events FOR EACH ROW EXECUTE FUNCTION fail_journal_event()");
+        "CREATE TRIGGER fail_journal_event BEFORE INSERT ON game_events FOR EACH ROW EXECUTE"
+            + " FUNCTION fail_journal_event()");
     UUID failure = UUID.randomUUID();
     assertThatThrownBy(() ->
             journal.confirm(subject, puzzle, failure, payload(puzzle, failure, 1), move(4, 100)))
@@ -311,7 +313,8 @@ class ConfirmationJournalTest {
         while (waiters == 0 && System.nanoTime() < deadline) {
           waiters =
               jdbc.queryForObject(
-                  "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'SELECT definition%FOR UPDATE%'",
+                  "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query"
+                      + " LIKE 'SELECT definition%FOR UPDATE%'",
                   Integer.class);
           if (waiters == 0) Thread.sleep(20);
         }
@@ -451,7 +454,8 @@ class ConfirmationJournalTest {
                         UUID.class,
                         subject);
                     jdbc.update(
-                        "INSERT INTO game_commands(subject_id, command_id, puzzle_id, canonical_payload, result) VALUES (?, ?, ?, ?, ?::jsonb)",
+                        "INSERT INTO game_commands(subject_id, command_id, puzzle_id,"
+                            + " canonical_payload, result) VALUES (?, ?, ?, ?, ?::jsonb)",
                         subject,
                         command,
                         puzzle,
@@ -459,7 +463,9 @@ class ConfirmationJournalTest {
                         commandResult.toString());
                     for (int i = 0; i < kinds.size(); i++)
                       jdbc.update(
-                          "INSERT INTO game_requests(subject_id, request_id, puzzle_id, request_kind, canonical_payload, result) VALUES (?, ?, ?, ?, ?, ?::jsonb)",
+                          "INSERT INTO game_requests(subject_id, request_id, puzzle_id,"
+                              + " request_kind, canonical_payload, result) VALUES (?, ?, ?, ?, ?,"
+                              + " ?::jsonb)",
                           subject,
                           requests.get(i),
                           puzzle,
@@ -511,7 +517,8 @@ class ConfirmationJournalTest {
         while (waiting < readers.size() && System.nanoTime() < deadline) {
           waiting =
               jdbc.queryForObject(
-                  "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'SELECT subject_id FROM game_subjects%FOR UPDATE%'",
+                  "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query"
+                      + " LIKE 'SELECT subject_id FROM game_subjects%FOR UPDATE%'",
                   Integer.class);
           if (waiting < readers.size()) Thread.sleep(20);
         }

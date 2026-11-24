@@ -59,14 +59,16 @@ public class GameBoards {
       throw new IllegalArgumentException("puzzle identity or day already assigned");
     }
     jdbc.update(
-        "INSERT INTO game_boards(puzzle_id, definition_version, definition, board_version, closes_at) VALUES (?, ?, ?::jsonb, ?, ?)",
+        "INSERT INTO game_boards(puzzle_id, definition_version, definition, board_version,"
+            + " closes_at) VALUES (?, ?, ?::jsonb, ?, ?)",
         puzzle,
         definition.path("definitionVersion").longValue(),
         definition.toString(),
         snapshot.path("boardVersion").longValue(),
         day.plusDays(1).atStartOfDay().atOffset(ZoneOffset.UTC));
     jdbc.update(
-        "INSERT INTO game_definition_history(puzzle_id, definition_version, board_version, definition) VALUES (?, ?, ?, ?::jsonb)",
+        "INSERT INTO game_definition_history(puzzle_id, definition_version, board_version,"
+            + " definition) VALUES (?, ?, ?, ?::jsonb)",
         puzzle,
         definition.path("definitionVersion").longValue(),
         snapshot.path("boardVersion").longValue(),
@@ -81,7 +83,8 @@ public class GameBoards {
       UUID groupId = BoardValidator.id(group, "groupId");
       JsonNode transform = group.path("transform");
       jdbc.update(
-          "INSERT INTO game_groups(puzzle_id, group_id, revision, translation_x, translation_y, rotation, final_position) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO game_groups(puzzle_id, group_id, revision, translation_x, translation_y,"
+              + " rotation, final_position) VALUES (?, ?, ?, ?, ?, ?, ?)",
           puzzle,
           groupId,
           group.path("revision").longValue(),
@@ -112,7 +115,8 @@ public class GameBoards {
     LocalDate day = now.atZone(ZoneOffset.UTC).toLocalDate();
     var boards =
         jdbc.query(
-            "SELECT p.id, b.definition::text, b.definition_version, b.board_version, b.closes_at FROM puzzles p JOIN game_boards b ON b.puzzle_id = p.id WHERE p.puzzle_day = ?",
+            "SELECT p.id, b.definition::text, b.definition_version, b.board_version, b.closes_at"
+                + " FROM puzzles p JOIN game_boards b ON b.puzzle_id = p.id WHERE p.puzzle_day = ?",
             (rs, row) -> {
               try {
                 return new Board(
@@ -130,7 +134,10 @@ public class GameBoards {
     Board board = boards.getFirst();
     List<Map<String, Object>> groups = new ArrayList<>();
     jdbc.query(
-        "SELECT g.group_id, g.revision, g.translation_x, g.translation_y, g.rotation, g.final_position, m.piece_id FROM game_groups g JOIN game_group_pieces m ON m.puzzle_id = g.puzzle_id AND m.group_id = g.group_id WHERE g.puzzle_id = ? ORDER BY g.group_id, m.piece_id",
+        "SELECT g.group_id, g.revision, g.translation_x, g.translation_y, g.rotation,"
+            + " g.final_position, m.piece_id FROM game_groups g JOIN game_group_pieces m ON"
+            + " m.puzzle_id = g.puzzle_id AND m.group_id = g.group_id WHERE g.puzzle_id = ? ORDER"
+            + " BY g.group_id, m.piece_id",
         rs -> {
           UUID groupId = rs.getObject("group_id", UUID.class);
           Map<String, Object> group;

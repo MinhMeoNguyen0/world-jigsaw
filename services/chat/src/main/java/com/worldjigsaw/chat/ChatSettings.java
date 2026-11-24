@@ -21,8 +21,8 @@ record ChatSettings(int maxGraphemes, String unicodeVersion) {
               + "unicode_version VARCHAR(10) NOT NULL CHECK (unicode_version = '15.1'))");
       try {
         statement.executeUpdate(
-            "INSERT INTO chat_settings (id, max_graphemes, unicode_version) "
-                + "SELECT 1, 40, '15.1' WHERE NOT EXISTS (SELECT 1 FROM chat_settings WHERE id = 1)");
+            "INSERT INTO chat_settings (id, max_graphemes, unicode_version) SELECT 1, 40, '15.1'"
+                + " WHERE NOT EXISTS (SELECT 1 FROM chat_settings WHERE id = 1)");
       } catch (SQLException ex) {
         if (!"23505".equals(ex.getSQLState())) throw ex;
       }

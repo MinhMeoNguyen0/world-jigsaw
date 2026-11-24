@@ -112,7 +112,10 @@ public final class ChatServer implements AutoCloseable {
     int port = Integer.parseInt(env.getOrDefault("CHAT_PORT", "8081"));
     ChatServer chat =
         new ChatServer(
-            port, IdentityAdapter.fromEnvironment(env), ChatSettings.fromEnvironment(env), publicOrigin);
+            port,
+            IdentityAdapter.fromEnvironment(env),
+            ChatSettings.fromEnvironment(env),
+            publicOrigin);
     Runtime.getRuntime().addShutdownHook(new Thread(chat::close));
     chat.start();
     System.out.println("Local chat listening on 127.0.0.1:" + chat.port());
