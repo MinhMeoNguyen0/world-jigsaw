@@ -69,6 +69,15 @@ test('fixtures are byte-reproducible and conform to the board contract', () => {
 test('each contour closes and every shared edge has exact reversed solved geometry', () => {
   for (const opts of [
     options,
+    { ...options, layout: 'offset-ribbon' as const },
+    {
+      ...options,
+      layout: 'offset-ribbon' as const,
+      columns: 8,
+      rows: 10,
+      width: 1000001,
+      height: 1700003,
+    },
     { ...options, columns: 8, rows: 10, width: 1000001, height: 1700003 },
     { ...options, columns: 1, rows: 1, placedPieces: 0 },
   ]) {
@@ -240,7 +249,7 @@ test('extreme valid aspect ratios and sizes remain within contract bounds', () =
     { ...options, columns: 1, rows: 80, width: 10000000, height: 80000, placedPieces: 0 },
     { ...options, columns: 80, rows: 1, width: 80000, height: 10000000, placedPieces: 0 },
     { ...options, columns: 1, rows: 1, width: 1000, height: 1000, placedPieces: 0 },
-  ]) {
+  ].flatMap((opts) => [opts, { ...opts, layout: 'offset-ribbon' as const }])) {
     const board = generate(opts)
     assert.deepEqual(validateBoard(board.definition, board.snapshot), { valid: true, errors: [] })
     for (const group of board.snapshot.groups) {
@@ -350,16 +359,21 @@ test('expanded fixture retains its original surface and initial board', () => {
   assert.deepEqual(validateBoard(board.definition, board.snapshot), { valid: true, errors: [] })
 })
 
-test('default compact 60-piece boards surround the surface without overlapping contour bounds', () => {
+function checkScatter(layout: 'compact' | 'offset-ribbon') {
   const { layout: _layout, placedPieces: _placed, ...defaults } = options
   for (const seed of ['review-60', 'another-seed', 'third-seed']) {
-    const board = generate({ ...defaults, seed, image: 'fixture://hoi-an-generated' })
-    if (seed === 'review-60')
+    const opts = { ...defaults, seed, image: 'fixture://hoi-an-generated' }
+    const board = generate({ ...opts, layout })
+    if (layout === 'compact' && seed === 'review-60')
       assert.equal(`${JSON.stringify(board, null, 2)}\n`, fixture('hoi-an-compact-60'))
     const expanded = generate({ ...defaults, seed, layout: 'expanded' })
-    assert.equal(board.definition.shape.generatorVersion, 'world-jigsaw-grid-9')
+    assert.equal(
+      board.definition.shape.generatorVersion,
+      layout === 'compact' ? 'world-jigsaw-grid-9' : 'world-jigsaw-grid-10',
+    )
+    if (layout === 'offset-ribbon') assert.deepEqual(board, generate(opts))
     assert.notEqual(board.definition.puzzleId, expanded.definition.puzzleId)
-    assert.deepEqual(board, generate({ ...defaults, seed, image: 'fixture://hoi-an-generated' }))
+    assert.deepEqual(board, generate({ ...opts, layout }))
     assert.deepEqual(validateBoard(board.definition, board.snapshot), { valid: true, errors: [] })
     const members = board.snapshot.groups.flatMap((g) => g.pieceIds)
     assert.equal(members.length, 60)
@@ -423,4 +437,34 @@ test('default compact 60-piece boards surround the surface without overlapping c
       for (const b of boxes.slice(i + 1))
         assert.ok(a.maxX < b.minX || b.maxX < a.minX || a.maxY < b.minY || b.maxY < a.minY)
   }
+}
+
+for (const layout of ['compact', 'offset-ribbon'] as const)
+  test(`${layout} 60-piece boards surround the surface without overlapping contour bounds`, () =>
+    checkScatter(layout))
+
+test('the default CLI reproduces the grid-10 authority fixture', () => {
+  const cli = new URL('../src/cli.ts', import.meta.url).pathname
+  const args = [
+    '--seed',
+    'offset-fit',
+    '--columns',
+    '2',
+    '--rows',
+    '2',
+    '--width',
+    '240000',
+    '--height',
+    '266667',
+    '--image',
+    'fixture://original-landscape',
+  ]
+  const result = execFileSync(process.execPath, [cli, ...args], { encoding: 'utf8' })
+  assert.equal(result, fixture('offset-fit-4'))
+  assert.equal(
+    result,
+    execFileSync(process.execPath, [cli, ...args, '--layout', 'offset-ribbon'], {
+      encoding: 'utf8',
+    }),
+  )
 })

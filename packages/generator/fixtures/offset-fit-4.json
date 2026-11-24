@@ -1,0 +1,1360 @@
+{
+  "definition": {
+    "schemaVersion": 1,
+    "puzzleId": "9e22624c-cf40-536a-babc-d4d4e843c9e6",
+    "definitionVersion": 2,
+    "image": "fixture://original-landscape",
+    "pieces": [
+      {
+        "pieceId": "d7dc26f2-80e5-528b-bc0f-fa7f5e3d42bc",
+        "solvedPosition": {
+          "x": 0,
+          "y": 0
+        },
+        "edges": [
+          {
+            "edgeId": "top",
+            "neighborPieceId": null,
+            "neighborEdgeId": null,
+            "start": {
+              "x": 0,
+              "y": 0
+            },
+            "segments": [
+              {
+                "kind": "line",
+                "to": {
+                  "x": 125523,
+                  "y": 0
+                }
+              }
+            ]
+          },
+          {
+            "edgeId": "right",
+            "neighborPieceId": "2c312a94-6ee0-50a3-ab45-07159efc9f17",
+            "neighborEdgeId": "left",
+            "start": {
+              "x": 125523,
+              "y": 0
+            },
+            "segments": [
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 130197,
+                  "y": 15669
+                },
+                "control2": {
+                  "x": 133827,
+                  "y": 22915
+                },
+                "to": {
+                  "x": 133267,
+                  "y": 35778
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 132678,
+                  "y": 49284
+                },
+                "control2": {
+                  "x": 124637,
+                  "y": 64399
+                },
+                "to": {
+                  "x": 116973,
+                  "y": 64065
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 112868,
+                  "y": 63886
+                },
+                "control2": {
+                  "x": 111485,
+                  "y": 57855
+                },
+                "to": {
+                  "x": 105464,
+                  "y": 57593
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 99169,
+                  "y": 57318
+                },
+                "control2": {
+                  "x": 95148,
+                  "y": 67776
+                },
+                "to": {
+                  "x": 94686,
+                  "y": 78388
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 94224,
+                  "y": 89001
+                },
+                "control2": {
+                  "x": 97867,
+                  "y": 99793
+                },
+                "to": {
+                  "x": 104435,
+                  "y": 100079
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 110730,
+                  "y": 100353
+                },
+                "control2": {
+                  "x": 111791,
+                  "y": 88589
+                },
+                "to": {
+                  "x": 115897,
+                  "y": 88768
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 123286,
+                  "y": 89090
+                },
+                "control2": {
+                  "x": 118947,
+                  "y": 97123
+                },
+                "to": {
+                  "x": 118661,
+                  "y": 103688
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 118375,
+                  "y": 110254
+                },
+                "control2": {
+                  "x": 119870,
+                  "y": 113937
+                },
+                "to": {
+                  "x": 120214,
+                  "y": 121845
+                }
+              }
+            ]
+          },
+          {
+            "edgeId": "bottom",
+            "neighborPieceId": "29d47293-4bb8-5afd-939d-2c29ae16b58c",
+            "neighborEdgeId": "top",
+            "start": {
+              "x": 120214,
+              "y": 121845
+            },
+            "segments": [
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 104465,
+                  "y": 121567
+                },
+                "control2": {
+                  "x": 97244,
+                  "y": 121303
+                },
+                "to": {
+                  "x": 84131,
+                  "y": 121580
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 71017,
+                  "y": 121857
+                },
+                "control2": {
+                  "x": 54612,
+                  "y": 121571
+                },
+                "to": {
+                  "x": 54770,
+                  "y": 129040
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 54858,
+                  "y": 133189
+                },
+                "control2": {
+                  "x": 67069,
+                  "y": 133484
+                },
+                "to": {
+                  "x": 67204,
+                  "y": 139847
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 67344,
+                  "y": 146486
+                },
+                "control2": {
+                  "x": 57532,
+                  "y": 150844
+                },
+                "to": {
+                  "x": 47633,
+                  "y": 151054
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 37733,
+                  "y": 151263
+                },
+                "control2": {
+                  "x": 27758,
+                  "y": 147876
+                },
+                "to": {
+                  "x": 27623,
+                  "y": 141513
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 27495,
+                  "y": 135428
+                },
+                "control2": {
+                  "x": 32640,
+                  "y": 133658
+                },
+                "to": {
+                  "x": 32552,
+                  "y": 129509
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 32389,
+                  "y": 121763
+                },
+                "control2": {
+                  "x": 24498,
+                  "y": 116852
+                },
+                "to": {
+                  "x": 17688,
+                  "y": 116996
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 11202,
+                  "y": 117133
+                },
+                "control2": {
+                  "x": 7739,
+                  "y": 122157
+                },
+                "to": {
+                  "x": 0,
+                  "y": 124385
+                }
+              }
+            ]
+          },
+          {
+            "edgeId": "left",
+            "neighborPieceId": null,
+            "neighborEdgeId": null,
+            "start": {
+              "x": 0,
+              "y": 124385
+            },
+            "segments": [
+              {
+                "kind": "line",
+                "to": {
+                  "x": 0,
+                  "y": 0
+                }
+              }
+            ]
+          }
+        ],
+        "referencePoint": {
+          "x": 60000,
+          "y": 66667
+        }
+      },
+      {
+        "pieceId": "2c312a94-6ee0-50a3-ab45-07159efc9f17",
+        "solvedPosition": {
+          "x": 120000,
+          "y": 0
+        },
+        "edges": [
+          {
+            "edgeId": "top",
+            "neighborPieceId": null,
+            "neighborEdgeId": null,
+            "start": {
+              "x": 5523,
+              "y": 0
+            },
+            "segments": [
+              {
+                "kind": "line",
+                "to": {
+                  "x": 120000,
+                  "y": 0
+                }
+              }
+            ]
+          },
+          {
+            "edgeId": "right",
+            "neighborPieceId": null,
+            "neighborEdgeId": null,
+            "start": {
+              "x": 120000,
+              "y": 0
+            },
+            "segments": [
+              {
+                "kind": "line",
+                "to": {
+                  "x": 120000,
+                  "y": 133198
+                }
+              }
+            ]
+          },
+          {
+            "edgeId": "bottom",
+            "neighborPieceId": "dd57f0ec-9626-5eeb-9fa5-e24e92258b50",
+            "neighborEdgeId": "top",
+            "start": {
+              "x": 120000,
+              "y": 133198
+            },
+            "segments": [
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 111524,
+                  "y": 132971
+                },
+                "control2": {
+                  "x": 107549,
+                  "y": 133822
+                },
+                "to": {
+                  "x": 100531,
+                  "y": 133157
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 93512,
+                  "y": 132492
+                },
+                "control2": {
+                  "x": 85075,
+                  "y": 128125
+                },
+                "to": {
+                  "x": 84330,
+                  "y": 135988
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 83916,
+                  "y": 140356
+                },
+                "control2": {
+                  "x": 96943,
+                  "y": 142178
+                },
+                "to": {
+                  "x": 96308,
+                  "y": 148876
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 95646,
+                  "y": 155865
+                },
+                "control2": {
+                  "x": 84849,
+                  "y": 159249
+                },
+                "to": {
+                  "x": 74466,
+                  "y": 158265
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 64083,
+                  "y": 157281
+                },
+                "control2": {
+                  "x": 54059,
+                  "y": 152511
+                },
+                "to": {
+                  "x": 54694,
+                  "y": 145813
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 55301,
+                  "y": 139407
+                },
+                "control2": {
+                  "x": 61201,
+                  "y": 138203
+                },
+                "to": {
+                  "x": 61615,
+                  "y": 133835
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 62388,
+                  "y": 125681
+                },
+                "control2": {
+                  "x": 47967,
+                  "y": 119472
+                },
+                "to": {
+                  "x": 34951,
+                  "y": 118239
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 22555,
+                  "y": 117064
+                },
+                "control2": {
+                  "x": 15455,
+                  "y": 119396
+                },
+                "to": {
+                  "x": 214,
+                  "y": 121845
+                }
+              }
+            ]
+          },
+          {
+            "edgeId": "left",
+            "neighborPieceId": "d7dc26f2-80e5-528b-bc0f-fa7f5e3d42bc",
+            "neighborEdgeId": "right",
+            "start": {
+              "x": 214,
+              "y": 121845
+            },
+            "segments": [
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": -130,
+                  "y": 113937
+                },
+                "control2": {
+                  "x": -1625,
+                  "y": 110254
+                },
+                "to": {
+                  "x": -1339,
+                  "y": 103688
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": -1053,
+                  "y": 97123
+                },
+                "control2": {
+                  "x": 3286,
+                  "y": 89090
+                },
+                "to": {
+                  "x": -4103,
+                  "y": 88768
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": -8209,
+                  "y": 88589
+                },
+                "control2": {
+                  "x": -9270,
+                  "y": 100353
+                },
+                "to": {
+                  "x": -15565,
+                  "y": 100079
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": -22133,
+                  "y": 99793
+                },
+                "control2": {
+                  "x": -25776,
+                  "y": 89001
+                },
+                "to": {
+                  "x": -25314,
+                  "y": 78388
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": -24852,
+                  "y": 67776
+                },
+                "control2": {
+                  "x": -20831,
+                  "y": 57318
+                },
+                "to": {
+                  "x": -14536,
+                  "y": 57593
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": -8515,
+                  "y": 57855
+                },
+                "control2": {
+                  "x": -7132,
+                  "y": 63886
+                },
+                "to": {
+                  "x": -3027,
+                  "y": 64065
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 4637,
+                  "y": 64399
+                },
+                "control2": {
+                  "x": 12678,
+                  "y": 49284
+                },
+                "to": {
+                  "x": 13267,
+                  "y": 35778
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 13827,
+                  "y": 22915
+                },
+                "control2": {
+                  "x": 10197,
+                  "y": 15669
+                },
+                "to": {
+                  "x": 5523,
+                  "y": 0
+                }
+              }
+            ]
+          }
+        ],
+        "referencePoint": {
+          "x": 60000,
+          "y": 66667
+        }
+      },
+      {
+        "pieceId": "29d47293-4bb8-5afd-939d-2c29ae16b58c",
+        "solvedPosition": {
+          "x": 0,
+          "y": 133334
+        },
+        "edges": [
+          {
+            "edgeId": "top",
+            "neighborPieceId": "d7dc26f2-80e5-528b-bc0f-fa7f5e3d42bc",
+            "neighborEdgeId": "bottom",
+            "start": {
+              "x": 0,
+              "y": -8949
+            },
+            "segments": [
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 7739,
+                  "y": -11177
+                },
+                "control2": {
+                  "x": 11202,
+                  "y": -16201
+                },
+                "to": {
+                  "x": 17688,
+                  "y": -16338
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 24498,
+                  "y": -16482
+                },
+                "control2": {
+                  "x": 32389,
+                  "y": -11571
+                },
+                "to": {
+                  "x": 32552,
+                  "y": -3825
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 32640,
+                  "y": 324
+                },
+                "control2": {
+                  "x": 27495,
+                  "y": 2094
+                },
+                "to": {
+                  "x": 27623,
+                  "y": 8179
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 27758,
+                  "y": 14542
+                },
+                "control2": {
+                  "x": 37733,
+                  "y": 17929
+                },
+                "to": {
+                  "x": 47633,
+                  "y": 17720
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 57532,
+                  "y": 17510
+                },
+                "control2": {
+                  "x": 67344,
+                  "y": 13152
+                },
+                "to": {
+                  "x": 67204,
+                  "y": 6513
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 67069,
+                  "y": 150
+                },
+                "control2": {
+                  "x": 54858,
+                  "y": -145
+                },
+                "to": {
+                  "x": 54770,
+                  "y": -4294
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 54612,
+                  "y": -11763
+                },
+                "control2": {
+                  "x": 71017,
+                  "y": -11477
+                },
+                "to": {
+                  "x": 84131,
+                  "y": -11754
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 97244,
+                  "y": -12031
+                },
+                "control2": {
+                  "x": 104465,
+                  "y": -11767
+                },
+                "to": {
+                  "x": 120214,
+                  "y": -11489
+                }
+              }
+            ]
+          },
+          {
+            "edgeId": "right",
+            "neighborPieceId": "dd57f0ec-9626-5eeb-9fa5-e24e92258b50",
+            "neighborEdgeId": "left",
+            "start": {
+              "x": 120214,
+              "y": -11489
+            },
+            "segments": [
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 124785,
+                  "y": 7650
+                },
+                "control2": {
+                  "x": 127953,
+                  "y": 16444
+                },
+                "to": {
+                  "x": 127615,
+                  "y": 32305
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 127261,
+                  "y": 48959
+                },
+                "control2": {
+                  "x": 120856,
+                  "y": 67864
+                },
+                "to": {
+                  "x": 111533,
+                  "y": 67665
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 106538,
+                  "y": 67559
+                },
+                "control2": {
+                  "x": 104848,
+                  "y": 53061
+                },
+                "to": {
+                  "x": 97523,
+                  "y": 52905
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 89864,
+                  "y": 52742
+                },
+                "control2": {
+                  "x": 85288,
+                  "y": 64286
+                },
+                "to": {
+                  "x": 85040,
+                  "y": 75923
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 84792,
+                  "y": 87560
+                },
+                "control2": {
+                  "x": 89539,
+                  "y": 99303
+                },
+                "to": {
+                  "x": 97530,
+                  "y": 99473
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 105189,
+                  "y": 99636
+                },
+                "control2": {
+                  "x": 105966,
+                  "y": 94401
+                },
+                "to": {
+                  "x": 110961,
+                  "y": 94508
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 119951,
+                  "y": 94699
+                },
+                "control2": {
+                  "x": 118391,
+                  "y": 104339
+                },
+                "to": {
+                  "x": 118227,
+                  "y": 112075
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 118062,
+                  "y": 119810
+                },
+                "control2": {
+                  "x": 117515,
+                  "y": 124055
+                },
+                "to": {
+                  "x": 117130,
+                  "y": 133333
+                }
+              }
+            ]
+          },
+          {
+            "edgeId": "bottom",
+            "neighborPieceId": null,
+            "neighborEdgeId": null,
+            "start": {
+              "x": 117130,
+              "y": 133333
+            },
+            "segments": [
+              {
+                "kind": "line",
+                "to": {
+                  "x": 0,
+                  "y": 133333
+                }
+              }
+            ]
+          },
+          {
+            "edgeId": "left",
+            "neighborPieceId": null,
+            "neighborEdgeId": null,
+            "start": {
+              "x": 0,
+              "y": 133333
+            },
+            "segments": [
+              {
+                "kind": "line",
+                "to": {
+                  "x": 0,
+                  "y": -8949
+                }
+              }
+            ]
+          }
+        ],
+        "referencePoint": {
+          "x": 60000,
+          "y": 66667
+        }
+      },
+      {
+        "pieceId": "dd57f0ec-9626-5eeb-9fa5-e24e92258b50",
+        "solvedPosition": {
+          "x": 120000,
+          "y": 133334
+        },
+        "edges": [
+          {
+            "edgeId": "top",
+            "neighborPieceId": "2c312a94-6ee0-50a3-ab45-07159efc9f17",
+            "neighborEdgeId": "bottom",
+            "start": {
+              "x": 214,
+              "y": -11489
+            },
+            "segments": [
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 15455,
+                  "y": -13938
+                },
+                "control2": {
+                  "x": 22555,
+                  "y": -16270
+                },
+                "to": {
+                  "x": 34951,
+                  "y": -15095
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 47967,
+                  "y": -13862
+                },
+                "control2": {
+                  "x": 62388,
+                  "y": -7653
+                },
+                "to": {
+                  "x": 61615,
+                  "y": 501
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 61201,
+                  "y": 4869
+                },
+                "control2": {
+                  "x": 55301,
+                  "y": 6073
+                },
+                "to": {
+                  "x": 54694,
+                  "y": 12479
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 54059,
+                  "y": 19177
+                },
+                "control2": {
+                  "x": 64083,
+                  "y": 23947
+                },
+                "to": {
+                  "x": 74466,
+                  "y": 24931
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 84849,
+                  "y": 25915
+                },
+                "control2": {
+                  "x": 95646,
+                  "y": 22531
+                },
+                "to": {
+                  "x": 96308,
+                  "y": 15542
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 96943,
+                  "y": 8844
+                },
+                "control2": {
+                  "x": 83916,
+                  "y": 7022
+                },
+                "to": {
+                  "x": 84330,
+                  "y": 2654
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 85075,
+                  "y": -5209
+                },
+                "control2": {
+                  "x": 93512,
+                  "y": -842
+                },
+                "to": {
+                  "x": 100531,
+                  "y": -177
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 107549,
+                  "y": 488
+                },
+                "control2": {
+                  "x": 111524,
+                  "y": -363
+                },
+                "to": {
+                  "x": 120000,
+                  "y": -136
+                }
+              }
+            ]
+          },
+          {
+            "edgeId": "right",
+            "neighborPieceId": null,
+            "neighborEdgeId": null,
+            "start": {
+              "x": 120000,
+              "y": -136
+            },
+            "segments": [
+              {
+                "kind": "line",
+                "to": {
+                  "x": 120000,
+                  "y": 133333
+                }
+              }
+            ]
+          },
+          {
+            "edgeId": "bottom",
+            "neighborPieceId": null,
+            "neighborEdgeId": null,
+            "start": {
+              "x": 120000,
+              "y": 133333
+            },
+            "segments": [
+              {
+                "kind": "line",
+                "to": {
+                  "x": -2870,
+                  "y": 133333
+                }
+              }
+            ]
+          },
+          {
+            "edgeId": "left",
+            "neighborPieceId": "29d47293-4bb8-5afd-939d-2c29ae16b58c",
+            "neighborEdgeId": "right",
+            "start": {
+              "x": -2870,
+              "y": 133333
+            },
+            "segments": [
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": -2485,
+                  "y": 124055
+                },
+                "control2": {
+                  "x": -1938,
+                  "y": 119810
+                },
+                "to": {
+                  "x": -1773,
+                  "y": 112075
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": -1609,
+                  "y": 104339
+                },
+                "control2": {
+                  "x": -49,
+                  "y": 94699
+                },
+                "to": {
+                  "x": -9039,
+                  "y": 94508
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": -14034,
+                  "y": 94401
+                },
+                "control2": {
+                  "x": -14811,
+                  "y": 99636
+                },
+                "to": {
+                  "x": -22470,
+                  "y": 99473
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": -30461,
+                  "y": 99303
+                },
+                "control2": {
+                  "x": -35208,
+                  "y": 87560
+                },
+                "to": {
+                  "x": -34960,
+                  "y": 75923
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": -34712,
+                  "y": 64286
+                },
+                "control2": {
+                  "x": -30136,
+                  "y": 52742
+                },
+                "to": {
+                  "x": -22477,
+                  "y": 52905
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": -15152,
+                  "y": 53061
+                },
+                "control2": {
+                  "x": -13462,
+                  "y": 67559
+                },
+                "to": {
+                  "x": -8467,
+                  "y": 67665
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 856,
+                  "y": 67864
+                },
+                "control2": {
+                  "x": 7261,
+                  "y": 48959
+                },
+                "to": {
+                  "x": 7615,
+                  "y": 32305
+                }
+              },
+              {
+                "kind": "cubic",
+                "control1": {
+                  "x": 7953,
+                  "y": 16444
+                },
+                "control2": {
+                  "x": 4785,
+                  "y": 7650
+                },
+                "to": {
+                  "x": 214,
+                  "y": -11489
+                }
+              }
+            ]
+          }
+        ],
+        "referencePoint": {
+          "x": 60000,
+          "y": 66667
+        }
+      }
+    ],
+    "imageBounds": {
+      "min": {
+        "x": 0,
+        "y": 0
+      },
+      "max": {
+        "x": 240000,
+        "y": 266667
+      }
+    },
+    "playSurface": {
+      "min": {
+        "x": -84000,
+        "y": -97778
+      },
+      "max": {
+        "x": 324000,
+        "y": 364445
+      }
+    },
+    "workspace": {
+      "min": {
+        "x": -520033,
+        "y": -727509
+      },
+      "max": {
+        "x": 772387,
+        "y": 998315
+      }
+    },
+    "shape": {
+      "generatorVersion": "world-jigsaw-grid-10",
+      "seed": "offset-fit",
+      "tabDepthPermille": 235,
+      "tabWidthPermille": 325,
+      "edgeWavePermille": 80
+    },
+    "checksum": "sha256:6432329f274851aca10962bf91ec22423bb9fd1dc8b66e28050d02055abb9773"
+  },
+  "snapshot": {
+    "schemaVersion": 1,
+    "puzzleId": "9e22624c-cf40-536a-babc-d4d4e843c9e6",
+    "definitionVersion": 2,
+    "boardVersion": 0,
+    "groups": [
+      {
+        "groupId": "fc223607-42f9-5b05-8034-006bbb978081",
+        "revision": 0,
+        "pieceIds": [
+          "d7dc26f2-80e5-528b-bc0f-fa7f5e3d42bc"
+        ],
+        "transform": {
+          "translation": {
+            "x": 50685,
+            "y": -577791
+          },
+          "rotation": 0
+        },
+        "finalPosition": false
+      },
+      {
+        "groupId": "d6c20686-12bf-5dc6-98ea-aa0f7504cf78",
+        "revision": 0,
+        "pieceIds": [
+          "2c312a94-6ee0-50a3-ab45-07159efc9f17"
+        ],
+        "transform": {
+          "translation": {
+            "x": 736002,
+            "y": -440341
+          },
+          "rotation": 180000
+        },
+        "finalPosition": false
+      },
+      {
+        "groupId": "8dcb2fa2-5895-56fc-90c1-814a193cd87f",
+        "revision": 0,
+        "pieceIds": [
+          "29d47293-4bb8-5afd-939d-2c29ae16b58c"
+        ],
+        "transform": {
+          "translation": {
+            "x": -302402,
+            "y": 841930
+          },
+          "rotation": 270000
+        },
+        "finalPosition": false
+      },
+      {
+        "groupId": "0cba6ae7-a40e-5b3d-b07a-d85c973713f7",
+        "revision": 0,
+        "pieceIds": [
+          "dd57f0ec-9626-5eeb-9fa5-e24e92258b50"
+        ],
+        "transform": {
+          "translation": {
+            "x": -123648,
+            "y": 320795
+          },
+          "rotation": 180000
+        },
+        "finalPosition": false
+      }
+    ]
+  }
+}

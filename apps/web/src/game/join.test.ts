@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Action, CurrentGame, PreviewState } from '@world-jigsaw/contracts'
 import fixture from '../../../../packages/generator/fixtures/surround-60.json'
 import balancedFixture from '../../../../packages/generator/fixtures/hoi-an-balanced-60.json'
+import ribbonFixture from '../../../../packages/generator/fixtures/offset-fit-4.json'
 import { suggestJoin } from './join'
 
 const game = fixture as unknown as CurrentGame
@@ -73,6 +74,29 @@ describe('join proposal', () => {
         suggestJoin(oriented, {}, proposal, transform(6600), [proposal]).affectedPieceIds,
       ).toContain(neighbor.pieceIds[0])
       expect(suggestJoin(oriented, {}, proposal, transform(6650), [proposal])).toBe(proposal)
+    },
+  )
+  it.each([0, 90000, 180000, 270000])(
+    'matches the grid-10 authority snap at rotation %i',
+    (rotation) => {
+      const ribbon = ribbonFixture as unknown as CurrentGame
+      const [moving, neighbor] = ribbon.snapshot.groups
+      if (!neighbor) throw new Error('Expected adjacent pieces')
+      const proposal: Action = {
+        ...action,
+        targetId: moving.pieceIds[0],
+        affectedPieceIds: moving.pieceIds,
+        baseRevisions: [{ groupId: moving.groupId, revision: moving.revision }],
+      }
+      const transform = (x: number) => ({ rotation, translation: { x, y: 0 } })
+      const target = { ...neighbor, transform: transform(0) }
+      for (const [offset, expected] of [
+        [6666, true],
+        [6667, false],
+      ] as const) {
+        const result = suggestJoin(ribbon, {}, proposal, transform(offset), [proposal], [target])
+        expect(result.affectedPieceIds.includes(neighbor.pieceIds[0])).toBe(expected)
+      }
     },
   )
   it('requests the whole adjacent group only within the conservative snap range', () => {

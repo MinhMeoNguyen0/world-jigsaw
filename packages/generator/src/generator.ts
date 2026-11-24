@@ -1,3 +1,4 @@
+import { ribbonJunction, ribbonSeam } from './offset-ribbon.ts'
 import { createHash } from 'node:crypto'
 import type {
   ContourSegment,
@@ -19,7 +20,7 @@ export interface Options {
   image: string
   definitionVersion?: number
   placedPieces?: number
-  layout?: 'tray' | 'surround' | 'balanced' | 'expanded' | 'compact'
+  layout?: 'tray' | 'surround' | 'balanced' | 'expanded' | 'compact' | 'offset-ribbon'
 }
 export interface GeneratedBoard {
   definition: Definition
@@ -121,20 +122,20 @@ function localSegments(segments: ContourSegment[], origin: Point): Edge['segment
 
 export function generate(options: Options): GeneratedBoard {
   const { seed, columns, rows, width, height, image } = options
-  const layout = options.layout ?? 'compact'
-  const compact = layout === 'compact'
+  const layout = options.layout ?? 'offset-ribbon'
+  const ribbon = layout === 'offset-ribbon'
+  const compact = layout === 'compact' || ribbon
   const expanded = layout === 'expanded'
   const surroundLayout = layout !== 'tray'
-  const generatorVersion = compact
-    ? COMPACT_VERSION
-    : expanded
-      ? EXPANDED_VERSION
-      : layout === 'balanced'
-        ? BALANCED_VERSION
-        : surroundLayout
-          ? SURROUND_VERSION
-          : VERSION
-  const version = options.definitionVersion ?? 1,
+  const generatorVersion = {
+    tray: VERSION,
+    surround: SURROUND_VERSION,
+    balanced: BALANCED_VERSION,
+    expanded: EXPANDED_VERSION,
+    compact: COMPACT_VERSION,
+    'offset-ribbon': 'world-jigsaw-grid-10',
+  }[layout]
+  const version = options.definitionVersion ?? (ribbon ? 2 : 1),
     placed = options.placedPieces ?? 0
   if (
     typeof seed !== 'string' ||
@@ -182,27 +183,64 @@ export function generate(options: Options): GeneratedBoard {
   const pieceId = (r: number, c: number) => uuid(`${puzzleId}:piece:${r}:${c}`)
   const xs = Array.from({ length: columns + 1 }, (_, c) => Math.round((width * c) / columns))
   const ys = Array.from({ length: rows + 1 }, (_, r) => Math.round((height * r) / rows))
-  const depth = Math.round(Math.min(width / columns, height / rows) * 0.1)
+  const cellSize = Math.min(width / columns, height / rows)
+  const depth = Math.round(cellSize * 0.1)
+  const jitter = Math.min(cellSize * 0.1, (cellSize - 1000) / 2)
+  const corners = ys.map((y, r) =>
+    xs.map((x, c) =>
+      ribbon
+        ? ribbonJunction(
+            `${identity}:corner:${r}:${c}`,
+            x,
+            y,
+            c > 0 && c < columns ? jitter : 0,
+            r > 0 && r < rows ? jitter : 0,
+          )
+        : point(x, y),
+    ),
+  )
+  const center = (r: number, c: number) =>
+    point(xs[c] + Math.round((xs[c + 1] - xs[c]) / 2), ys[r] + Math.round((ys[r + 1] - ys[r]) / 2))
+  const shared = new Map<string, ContourSegment[]>()
+  let maxRadius = 0
   const pieces: Piece[] = []
   for (let r = 0; r < rows; r++)
     for (let c = 0; c < columns; c++) {
-      const origin = point(xs[c], ys[r]),
-        x0 = xs[c],
-        x1 = xs[c + 1],
-        y0 = ys[r],
-        y1 = ys[r + 1]
+      const origin = point(xs[c], ys[r])
+      const reference = center(r, c)
       const specs: [string, Point, Point, number, number, string, boolean][] = [
-        ['top', point(x0, y0), point(x1, y0), r - 1, c, 'bottom', false],
-        ['right', point(x1, y0), point(x1, y1), r, c + 1, 'left', false],
-        ['bottom', point(x0, y1), point(x1, y1), r + 1, c, 'top', true],
-        ['left', point(x0, y0), point(x0, y1), r, c - 1, 'right', true],
+        ['top', corners[r][c], corners[r][c + 1], r - 1, c, 'bottom', false],
+        ['right', corners[r][c + 1], corners[r + 1][c + 1], r, c + 1, 'left', false],
+        ['bottom', corners[r + 1][c], corners[r + 1][c + 1], r + 1, c, 'top', true],
+        ['left', corners[r][c], corners[r + 1][c], r, c - 1, 'right', true],
       ]
       const edges = specs.map(([edgeId, start, end, nr, nc, neighborEdgeId, backwards]) => {
         const inside = nr >= 0 && nr < rows && nc >= 0 && nc < columns
         const key = `${identity}:${edgeId === 'top' || edgeId === 'bottom' ? `h:${edgeId === 'top' ? r : r + 1}:${c}` : `v:${r}:${edgeId === 'left' ? c : c + 1}`}`
-        const segments: ContourSegment[] = inside
-          ? seam(start, end, key, depth)
-          : [{ kind: 'line', to: end }]
+        let segments = shared.get(key)
+        if (!segments) {
+          segments = !inside
+            ? [{ kind: 'line', to: end }]
+            : ribbon
+              ? ribbonSeam(start, end, key, [reference, center(nr, nc)])
+              : seam(start, end, key, depth)
+          if (inside) shared.set(key, segments)
+        }
+        if (ribbon) {
+          // At any quarter turn the entire cubic fits within this control hull.
+          for (const segment of segments) {
+            const hull =
+              segment.kind === 'line'
+                ? [start, segment.to]
+                : [start, segment.control1, segment.control2, segment.to]
+            for (const p of hull)
+              maxRadius = Math.max(
+                maxRadius,
+                Math.abs(p.x - reference.x),
+                Math.abs(p.y - reference.y),
+              )
+          }
+        }
         const path = backwards ? reverse(start, segments) : { start, segments }
         return {
           edgeId,
@@ -216,7 +254,7 @@ export function generate(options: Options): GeneratedBoard {
         pieceId: pieceId(r, c),
         solvedPosition: origin,
         edges,
-        referencePoint: point(Math.round((x1 - x0) / 2), Math.round((y1 - y0) / 2)),
+        referencePoint: sub(reference, origin),
       })
     }
   const margin = Math.max(width, height, 100000)
@@ -226,7 +264,13 @@ export function generate(options: Options): GeneratedBoard {
   const trayX = width + margin
   // The new layout is authored once in the snapshot, so every client sees the same positions.
   const surround: Point[] = []
-  const step = Math.ceil(Math.max(width / columns, height / rows) * (compact ? 1.55 : 1.8))
+  const step = Math.ceil(
+    Math.max(
+      Math.max(width / columns, height / rows) * (compact ? 1.55 : 1.8),
+      // Two centers may jitter towards each other by a total of 12% of a step.
+      (2 * maxRadius + 2) / 0.88,
+    ),
+  )
   // Match the reviewed inset picture: a separate central play surface surrounds it.
   const marginX = Math.round(width * (expanded ? 0.65 : 0.35)),
     marginY = Math.round(height * (expanded ? 0.65 : 0.3666666667))
@@ -301,9 +345,9 @@ export function generate(options: Options): GeneratedBoard {
     shape: {
       generatorVersion,
       seed,
-      tabDepthPermille: 100,
-      tabWidthPermille: 340,
-      edgeWavePermille: 60,
+      tabDepthPermille: ribbon ? 235 : 100,
+      tabWidthPermille: ribbon ? 325 : 340,
+      edgeWavePermille: ribbon ? 80 : 60,
     },
   }
   const definition: Definition = { ...base, checksum: checksum(base) }

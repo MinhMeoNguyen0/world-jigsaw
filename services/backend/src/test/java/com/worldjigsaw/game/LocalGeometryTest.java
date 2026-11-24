@@ -63,6 +63,51 @@ class LocalGeometryTest {
   }
 
   @Test
+  void offsetRibbonFitsAndUsesTheStoredCurvesAtEveryQuarterTurn() throws Exception {
+    JsonNode board =
+        mapper.readTree(Path.of("../../packages/generator/fixtures/offset-fit-4.json").toFile());
+    JsonNode definition = board.path("definition"), snapshot = board.path("snapshot");
+    new BoardValidator().validate(definition, snapshot);
+    assertThat(LocalGeometry.hasForbiddenOverlap(definition, snapshot)).isFalse();
+    JsonNode left = definition.path("pieces").get(0), right = definition.path("pieces").get(1);
+    long tolerance =
+        (long)
+            Math.min(
+                LocalGeometry.snapToleranceUpperBound(
+                    definition, java.util.Set.of(BoardValidator.id(left, "pieceId"))),
+                LocalGeometry.snapToleranceUpperBound(
+                    definition, java.util.Set.of(BoardValidator.id(right, "pieceId"))));
+    assertThat(tolerance).isEqualTo(6666);
+    for (int angle : new int[] {0, 90000, 180000, 270000}) {
+      for (JsonNode group : snapshot.path("groups")) {
+        ObjectNode transform = (ObjectNode) group.path("transform");
+        transform.put("rotation", angle);
+        transform.putObject("translation").put("x", 0).put("y", 0);
+      }
+      assertThat(LocalGeometry.hasForbiddenOverlap(definition, snapshot)).isFalse();
+      ObjectNode a = (ObjectNode) snapshot.path("groups").get(0).path("transform");
+      ObjectNode b = (ObjectNode) snapshot.path("groups").get(1).path("transform");
+      ObjectNode shift = (ObjectNode) b.path("translation");
+      shift.put("x", tolerance);
+      assertThat(LocalGeometry.canSnap(left, a, right, b)).isTrue();
+      shift.put("x", tolerance + 1);
+      assertThat(LocalGeometry.canSnap(left, a, right, b)).isFalse();
+      shift.put("x", 0);
+      b.put("rotation", (angle + 90000) % 360000);
+      assertThat(LocalGeometry.canSnap(left, a, right, b)).isFalse();
+      b.put("rotation", angle);
+      // Move the right piece half a cell towards the left in board coordinates.
+      switch (angle) {
+        case 0 -> shift.put("x", -60000);
+        case 90000 -> shift.put("y", -60000);
+        case 180000 -> shift.put("x", 60000);
+        case 270000 -> shift.put("y", 60000);
+      }
+      assertThat(LocalGeometry.hasForbiddenOverlap(definition, snapshot)).isTrue();
+    }
+  }
+
+  @Test
   void malformedValuesAndOverlappingGroupMembersFailClosed() throws Exception {
     JsonNode vectors =
         mapper.readTree(

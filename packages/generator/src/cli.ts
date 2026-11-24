@@ -1,7 +1,7 @@
-import { generate } from './generator.ts'
+import { generate, type Options } from './generator.ts'
 
 const usage =
-  'Usage: node src/cli.ts --seed TEXT --columns N --rows N --width N --height N --image URI [--definition-version N] [--placed-pieces N] [--layout tray|surround|balanced|expanded|compact]'
+  'Usage: node src/cli.ts --seed TEXT --columns N --rows N --width N --height N --image URI [--definition-version N] [--placed-pieces N] [--layout tray|surround|balanced|expanded|compact|offset-ribbon]'
 try {
   const args = process.argv.slice(2)
   if (args.length === 1 && args[0] === '--help') {
@@ -39,9 +39,11 @@ try {
   }
   if (
     values.layout &&
-    !['tray', 'surround', 'balanced', 'expanded', 'compact'].includes(values.layout)
+    !['tray', 'surround', 'balanced', 'expanded', 'compact', 'offset-ribbon'].includes(
+      values.layout,
+    )
   )
-    throw new Error('layout must be tray, surround, balanced, expanded or compact')
+    throw new Error('layout must be tray, surround, balanced, expanded, compact or offset-ribbon')
   const board = generate({
     seed: values.seed,
     columns: number('columns'),
@@ -49,9 +51,10 @@ try {
     width: number('width'),
     height: number('height'),
     image: values.image,
-    definitionVersion: number('definition-version', 1),
+    definitionVersion:
+      values['definition-version'] === undefined ? undefined : number('definition-version'),
     placedPieces: number('placed-pieces', 0),
-    layout: values.layout as 'tray' | 'surround' | 'balanced' | 'expanded' | 'compact' | undefined,
+    layout: values.layout as Options['layout'],
   })
   process.stdout.write(`${JSON.stringify(board, null, 2)}\n`)
 } catch (error) {
