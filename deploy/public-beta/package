@@ -8,6 +8,8 @@ out=$(realpath -m -- "$2")
 case "$out/" in "$root/"*) echo 'Choose a directory outside the checkout' >&2; exit 2;; esac
 mkdir -m 700 -- "$out"
 mkdir "$out/source"
+# Parent is private. Public config and build inputs must be readable inside containers.
+umask 022
 files=(
   package.json pnpm-workspace.yaml pnpm-lock.yaml
   apps/web/{index.html,package.json,vite.config.ts,tsconfig.json,tsconfig.app.json,tsconfig.node.json}
@@ -25,7 +27,7 @@ files=(
   deploy/public-beta/{Dockerfile,nginx.conf.template,afterMigrate.sql}
 )
 git -C "$root" archive "$rev" -- "${files[@]}" | tar -xf - -C "$out/source"
-git -C "$root" archive "$rev:deploy/public-beta" -- README.md compose.yml first-day.yml second-day.yml init.sql schedule.sql beta | tar -xf - -C "$out"
+git -C "$root" archive "$rev:deploy/public-beta" -- README.md compose.yml first-day.yml second-day.yml init.sql pg_hba.conf schedule.sql internal-tls beta | tar -xf - -C "$out"
 ( cd "$out/source" && sha256sum -c <<'HASHES'
 b316cf3927584308e31dc8d8e586af26455c2986582f919a3e4ec924351f54e0  apps/web/public/original-landscape.svg
 c9dc57674a3cae8783612e5f106c50d856ed60117367b65de66767854eea449a  packages/generator/fixtures/review-60.json

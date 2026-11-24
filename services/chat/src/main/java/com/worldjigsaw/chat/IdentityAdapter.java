@@ -44,7 +44,7 @@ interface IdentityAdapter {
     };
   }
 
-  static IdentityAdapter fromEnvironment(Map<String, String> env) throws Exception {
+  static IdentityAdapter fromEnvironment(Map<String, String> env, String scheme) throws Exception {
     String mode = env.getOrDefault("CHAT_IDENTITY_MODE", "session");
     if (mode.equals("session")) {
       String port = env.getOrDefault("GAME_PORT", "8080");
@@ -52,7 +52,7 @@ interface IdentityAdapter {
           || Integer.parseInt(port) < 1
           || Integer.parseInt(port) > 65535)
         throw new IllegalArgumentException("Invalid GAME_PORT");
-      return session(URI.create("http://127.0.0.1:" + port + "/api/v1/session/identity"));
+      return session(URI.create(scheme + "://127.0.0.1:" + port + "/api/v1/session/identity"));
     }
     if (mode.equals("local")) return local();
     if (!mode.equals("assertion")) throw new IllegalArgumentException("Invalid CHAT_IDENTITY_MODE");

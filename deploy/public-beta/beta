@@ -16,7 +16,7 @@ set +a
 label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
 [[ ${WJ_PUBLIC_HOST:-} =~ ^($label\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$ && ${#WJ_PUBLIC_HOST} -le 253 ]] || die "Expected a lower-case DNS hostname."
 python3 -c 'import ipaddress, os; ipaddress.IPv4Address(os.environ["WJ_BIND_IPV4"])'
-for key in WJ_TLS_CERT WJ_TLS_KEY WJ_INVITES; do
+for key in WJ_TLS_CERT WJ_TLS_KEY WJ_INVITES WJ_INTERNAL_TLS_DIR; do
   [[ ${!key:-} == /* ]] || die "Expected an absolute path for $key."
 done
 declare -A passwords=()
@@ -52,7 +52,7 @@ verify_schedule() {
   esac
 }
 verify_board() {
-  "${dc[@]}" exec -T game curl -fsS -H "Host: $WJ_PUBLIC_HOST" http://127.0.0.1:8080/api/v1/game/current |
+  "${dc[@]}" exec -T game curl -fsS --cacert /run/secrets/internal_ca -H "Host: $WJ_PUBLIC_HOST" https://127.0.0.1:8080/api/v1/game/current |
     python3 -c '
 import datetime, json, os, sys
 x = json.load(sys.stdin)
@@ -67,18 +67,23 @@ if (x["day"] != day.isoformat() or x["snapshot"]["puzzleId"] != fixture
     sys.exit("Unexpected public board, artwork or UTC close")
 print("Verified original landscape for", day, "at board version", x["snapshot"]["boardVersion"])'
 }
+fresh() {
+  for kind in container volume network; do
+    args=(ls -q)
+    [[ $kind != container ]] || args+=(-a)
+    owned=$(docker --context default "$kind" "${args[@]}" --filter "label=com.docker.compose.project=$project")
+    [[ -z $owned ]] || die "Existing $project $kind. Use the existing beta's resumption procedure."
+  done
+  volumes=$(docker --context default volume ls --format '{{.Name}}')
+  for suffix in pg-data writer-lock; do
+    if grep -Fxq "${project}_$suffix" <<<"$volumes"; then die "Existing target volume."; fi
+  done
+}
+# Serialize cold-copy, restore and lifecycle operations using this installation's operator file.
+exec {lock_fd}<"$WJ_BETA_ENV"
+flock --exclusive "$lock_fd"
 case "${1:-}" in
-  fresh)
-    for kind in container volume network; do
-      args=(ls -q)
-      [[ $kind != container ]] || args+=(-a)
-      owned=$(docker --context default "$kind" "${args[@]}" --filter "label=com.docker.compose.project=$project")
-      [[ -z $owned ]] || die "Existing $project $kind. Use the existing beta's resumption procedure."
-    done
-    volumes=$(docker --context default volume ls --format '{{.Name}}')
-    for suffix in pg-data writer-lock; do
-      if grep -Fxq "${project}_$suffix" <<<"$volumes"; then die "Existing target volume."; fi
-    done ;;
+  fresh) fresh ;;
   config) "${dc[@]}" config -q ;;
   config-day) day "${2:-}"; "${dc_day[@]}" config -q; "${dc_next[@]}" config -q ;;
   build)
@@ -116,28 +121,46 @@ case "${1:-}" in
     "${dc[@]}" "${up[@]}" --force-recreate --no-deps chat ;;
   stop|ps) "${dc[@]}" "$1" ;;
   backup)
-    backup=${2:?supply a new absolute backup path}
-    [[ $backup == /* && ! -e $backup ]] || die "Choose a new absolute backup path."
+    backup=${2:?supply a new absolute .age file in the approved recovery directory}
+    dest=${WJ_BACKUP_DIR:?configure the separately authorized recovery destination}
+    recipient=${WJ_BACKUP_RECIPIENT:?configure the recovery custodian public age recipient}
+    [[ $dest == /* && -d $dest && $backup == /*.age && ! -e $backup && ! -L $backup &&
+       $(realpath -e -- "$(dirname -- "$backup")") == "$(realpath -e -- "$dest")" ]] ||
+      die "Choose a new .age file directly inside the approved recovery directory."
+    [[ $recipient =~ ^age1[0-9a-z]{58}$ ]] || die "Expected a native age X25519 recipient."
+    # Validate the supplied recipient and write access before taking the service offline.
+    age -r "$recipient" </dev/null >/dev/null
     umask 077
     tmp=$(mktemp -- "$backup.XXXXXXXX")
     trap 'rm -f -- "$tmp"' EXIT
-    # Verify that this installation exists before a one-off can create its volume.
     [[ -n $("${dc[@]}" ps --all -q db) ]] || die "No beta database container."
     "${dc[@]}" stop
-    "${dc[@]}" run --rm --no-deps -T --entrypoint tar db -czf - -C /var/lib/postgresql . > "$tmp"
-    tar -tzf "$tmp" | awk '/\/PG_VERSION$/ { found=1 } END { exit !found }'
-    ln -- "$tmp" "$backup"
-    echo "Saved cold PostgreSQL backup. Beta remains stopped." ;;
-  restore)
-    backup=${2:?supply absolute trusted backup path}
-    [[ $backup == /* && -s $backup && -n ${WJ_BETA_INSTANCE:-} ]] || die "Restore requires a backup and a fresh named beta instance."
-    [[ -z $("${dc[@]}" ps --all -q) ]] || die "Restore target already has containers."
-    tar -tzf "$backup" | awk '/\/PG_VERSION$/ { found=1 } END { exit !found }'
     "${dc[@]}" run --rm --no-deps -T --entrypoint sh db -ec '
+      test "$(cat "$PGDATA/PG_VERSION")" = 18
+      test ! -e "$PGDATA/postmaster.pid"
+      exec tar -czf - -C /var/lib/postgresql .
+    ' | age -r "$recipient" > "$tmp"
+    ln -T -- "$tmp" "$backup"
+    echo "Saved recipient-encrypted cold PostgreSQL backup. Beta remains stopped." ;;
+  restore)
+    backup=${2:?supply a trusted absolute .age file}
+    identity=${3:?supply an absolute recovery identity file from separate custody}
+    [[ $backup == /* && -s $backup && $identity == /* && -f $identity && -r $identity &&
+       -n ${WJ_BETA_INSTANCE:-} ]] || die "Restore requires a named fresh instance, backup and recovery identity."
+    fresh
+    # Authenticate the entire stream before creating a volume or extracting any file.
+    # Keep the checked ciphertext stable across both reads. Plaintext only traverses pipes.
+    umask 077
+    tmp=$(mktemp)
+    trap 'rm -f -- "$tmp"' EXIT
+    cp --reflink=auto -- "$backup" "$tmp"
+    age -d -i "$identity" "$tmp" | tar -tzf - |
+      awk '$0 == "./18/docker/PG_VERSION" { found=1 } END { exit !found }'
+    age -d -i "$identity" "$tmp" | "${dc[@]}" run --rm --no-deps -T --entrypoint sh db -ec '
       dir=/var/lib/postgresql
       test -z "$(ls -A "$dir")"
       exec tar -xzf - -C "$dir"
-    ' < "$backup"
+    '
     echo "Restored beta database. Resume with the matching release and credentials." ;;
-  *) die 'Use fresh | config | config-day DAY | build | first-day DAY | verify DAY | resume | reload-edge | stop | ps | backup FILE | restore FILE.' ;;
+  *) die 'Use fresh | config | config-day DAY | build | first-day DAY | verify DAY | resume | reload-edge | stop | ps | backup FILE.age | restore FILE.age IDENTITY.' ;;
 esac

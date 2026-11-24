@@ -9,6 +9,8 @@ import com.ibm.icu.text.BreakIterator;
 import com.ibm.icu.text.Normalizer2;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsServer;
 import com.worldjigsaw.http.PublicOrigin;
 import java.io.IOException;
 import java.net.InetAddress;
@@ -28,6 +30,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import javax.net.ssl.SSLContext;
 
 /** Loopback chat relay. No message body is persisted or replayed. */
 public final class ChatServer implements AutoCloseable {
@@ -71,11 +74,15 @@ public final class ChatServer implements AutoCloseable {
           new ThreadPoolExecutor.AbortPolicy());
 
   ChatServer(int port, IdentityAdapter identityAdapter, ChatSettings settings) throws IOException {
-    this(port, identityAdapter, settings, Optional.empty());
+    this(HttpServer.create(loopback(port), 32), identityAdapter, settings, Optional.empty());
+  }
+
+  private static InetSocketAddress loopback(int port) throws IOException {
+    return new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port);
   }
 
   private ChatServer(
-      int port,
+      HttpServer server,
       IdentityAdapter identityAdapter,
       ChatSettings settings,
       Optional<PublicOrigin> publicOrigin)
@@ -83,7 +90,7 @@ public final class ChatServer implements AutoCloseable {
     this.publicOrigin = publicOrigin;
     this.identityAdapter = identityAdapter;
     this.settings = settings;
-    server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 32);
+    this.server = server;
     server.setExecutor(executor);
     server.createContext("/", this::handle);
   }
@@ -110,10 +117,21 @@ public final class ChatServer implements AutoCloseable {
         && !"session".equals(env.getOrDefault("CHAT_IDENTITY_MODE", "session")))
       throw new IllegalArgumentException("Public chat requires session identity");
     int port = Integer.parseInt(env.getOrDefault("CHAT_PORT", "8081"));
+    String scheme = env.getOrDefault("CHAT_TRANSPORT", "http");
+    HttpServer listener =
+        switch (scheme) {
+          case "https" -> {
+            HttpsServer https = HttpsServer.create(loopback(port), 32);
+            https.setHttpsConfigurator(new HttpsConfigurator(SSLContext.getDefault()));
+            yield https;
+          }
+          case "http" -> HttpServer.create(loopback(port), 32);
+          default -> throw new IllegalArgumentException("Invalid CHAT_TRANSPORT");
+        };
     ChatServer chat =
         new ChatServer(
-            port,
-            IdentityAdapter.fromEnvironment(env),
+            listener,
+            IdentityAdapter.fromEnvironment(env, scheme),
             ChatSettings.fromEnvironment(env),
             publicOrigin);
     Runtime.getRuntime().addShutdownHook(new Thread(chat::close));

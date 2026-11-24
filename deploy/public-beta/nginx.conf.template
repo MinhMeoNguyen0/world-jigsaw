@@ -13,6 +13,10 @@ map "$request_method:$uri" $upstream_socket {
     "GET:/api/v1/chat/stream"    127.0.0.1:8081;
     "POST:/api/v1/chat/messages" 127.0.0.1:8081;
 }
+map $upstream_socket $upstream_tls_name {
+    127.0.0.1:8080 game.internal;
+    127.0.0.1:8081 chat.internal;
+}
 map "$uri:$http_upgrade" $ws_upgrade {
     default "";
     "/api/v1/game/stream:websocket" websocket;
@@ -35,11 +39,6 @@ limit_req_zone $server_name zone=all_requests:1m rate=60r/s;
 limit_conn_zone $binary_remote_addr zone=peer:1m;
 limit_conn_zone $server_name zone=site:1m;
 
-server {
-    listen 127.0.0.1:8082;
-    location = /health { access_log off; return 204; }
-    location / { return 404; }
-}
 server {
     listen 443 ssl default_server;
     ssl_reject_handshake on;
@@ -98,7 +97,12 @@ server {
         proxy_read_timeout 120s;
         proxy_send_timeout 20s;
         proxy_connect_timeout 3s;
-        proxy_pass http://$upstream_socket$uri$is_args$args;
+        proxy_ssl_verify on;
+        proxy_ssl_trusted_certificate /run/secrets/internal_ca;
+        proxy_ssl_name $upstream_tls_name;
+        proxy_ssl_server_name on;
+        proxy_ssl_protocols TLSv1.2 TLSv1.3;
+        proxy_pass https://$upstream_socket$uri$is_args$args;
     }
     location / { return 404; }
 }

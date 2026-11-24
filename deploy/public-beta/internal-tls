@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Provision one isolated release's private CA and three server identities.
+set -euo pipefail
+umask 077
+out=${1:?supply a new absolute directory in protected Linux storage}
+[[ $out == /* ]] || exit 2
+mkdir -m 700 -- "$out"
+work=$(mktemp -d -- "$out/.issuer.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -sha256 -days 397 \
+  -subj '/CN=World Jigsaw internal CA' -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
+  -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$work/ca.key" -out "$out/ca.crt"
+
+for service in game chat db; do
+  case $service in
+    game) san=DNS:game.internal,IP:127.0.0.1 ;;
+    chat) san=DNS:chat.internal ;;
+    db) san=DNS:db ;;
+  esac
+  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc \
+    -subj "/CN=$service" -keyout "$work/$service.key" -out "$work/request"
+  printf '%s\n' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature' \
+    'extendedKeyUsage=serverAuth' "subjectAltName=$san" > "$work/extensions"
+  openssl x509 -req -in "$work/request" -CA "$out/ca.crt" -CAkey "$work/ca.key" \
+    -days 90 -sha256 -extfile "$work/extensions" -out "$work/$service.crt"
+  openssl verify -purpose sslserver -CAfile "$out/ca.crt" "$work/$service.crt"
+done
+# JSSE reads the restricted service key file. The trust store contains only the public CA.
+openssl pkcs12 -export -in "$work/chat.crt" -inkey "$work/chat.key" -name chat \
+  -passout pass: -certpbe NONE -out "$out/chat.p12"
+openssl pkcs12 -export -in "$out/ca.crt" -jdktrust serverAuth -name internal-ca \
+  -passout pass: -certpbe NONE -out "$out/trust.p12"
+for service in game db; do
+  install -m 0644 "$work/$service.crt" "$out/$service.crt"
+  install -m 0600 "$work/$service.key" "$out/$service.key"
+done
+chmod 0644 "$out/ca.crt" "$out/trust.p12"
+echo 'Set container key ownership as described in README.md before starting the packet.'

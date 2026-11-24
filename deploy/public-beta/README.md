@@ -15,9 +15,9 @@ The new directory contains the revision, operator files and an allowlisted build
 
 ## Prepare the host
 
-Use Bash, Python 3, Git, GNU tar/coreutils, OpenSSL, htpasswd, and Linux/amd64 Docker Engine with Compose v2 or later and BuildKit. The launcher selects Docker context `default`. Confirm the engine, free TCP 443 on the chosen IP and available memory. The four runtime memory ceilings total 1 GiB, with zero additional container swap. Image builds need separate headroom. On a shared host obtain a build/start slot and build sequentially.
+Use Bash, Python 3, Git, GNU tar/coreutils, util-linux flock, OpenSSL 3.2+ (with `pkcs12 -jdktrust`), age and age-keygen, htpasswd, and Linux/amd64 Docker Engine with Compose v2 or later and BuildKit. The launcher selects Docker context `default`. Confirm the engine, free TCP 443 on the chosen IP and available memory. The four runtime memory ceilings total 1 GiB, with zero additional container swap. Image builds need separate headroom. On a shared host obtain a build/start slot and build sequentially.
 
-Keep external TCP 443 closed until the board and admission checks pass. Supply a certificate chain and private key for the canonical host through the operator's certificate process. Provide one htpasswd entry per invite. Use `htpasswd -cB /etc/wj-beta/invites first-player` for a **new** file, then `htpasswd -B /etc/wj-beta/invites next-player` to add someone. The Nginx worker needs read access to the mounted roster (e.g. 0644 inside an operator-owned 0700 directory). Only the gateway receives the roster and TLS material. Its root master can read a 0600 key.
+Keep external TCP 443 closed until the board and admission checks pass. Supply a certificate chain and private key for the canonical host through the operator's certificate process. Provide one htpasswd entry per invite. Use `htpasswd -cB /etc/wj-beta/invites first-player` for a **new** file, then `htpasswd -B /etc/wj-beta/invites next-player` to add someone. The Nginx worker needs read access to the mounted roster (e.g. 0644 inside an operator-owned 0700 directory). Only the gateway receives the roster and external TLS material. Its root master can read a 0600 key.
 
 Create the private operator file once. Replace the reserved hostname, documentation IP and absolute paths below. Use the **same DNS name**, without a port or trailing dot, in the certificate, DNS record, browser URL and `WJ_PUBLIC_HOST`. Compose derives the exact `WJ_PUBLIC_ORIGIN=https://<host>` for both apps. Direct TLS termination at the gateway preserves the client IP for rate limits.
 
@@ -30,6 +30,7 @@ export WJ_BETA_ENV=/etc/wj-beta/operator.env
     echo 'WJ_TLS_CERT=/etc/wj-beta/fullchain.pem'
     echo 'WJ_TLS_KEY=/etc/wj-beta/key.pem'
     echo 'WJ_INVITES=/etc/wj-beta/invites'
+    echo 'WJ_INTERNAL_TLS_DIR=/etc/wj-beta/tls-01'
     for role in ADMIN MIGRATION GAME CHAT; do
       printf 'WJ_%s_PASSWORD=' "$role"
       openssl rand -hex 32
@@ -39,6 +40,20 @@ export WJ_BETA_ENV=/etc/wj-beta/operator.env
 ```
 
 Keep this trusted Bash assignment file at mode 0600. PostgreSQL initializes roles only on an empty volume. Flyway uses a schema migration login. The game uses a separate DML login, and chat can initialize tables in its own database. The app logins lack superuser, database creation and role administration privileges. Docker administrators can read container environments. Use the launcher's quiet config check with real credentials. Rotate passwords in PostgreSQL and the file together.
+
+## Provision internal TLS
+
+In an operator-owned mode 0700 directory on a protected Linux filesystem, run the packet helper. Keep these files outside the packet and its build context. Use a separate directory for each installation. For the supplied Linux/amd64 images the Java processes run as UID 10001 and Alpine PostgreSQL runs as UID 70. Docker Compose file-backed secrets use the source files' ownership and mode. Verify those IDs if you change the images.
+
+```bash
+./internal-tls /etc/wj-beta/tls-01
+sudo chown 10001 /etc/wj-beta/tls-01/{game.key,chat.p12}
+sudo chown 70 /etc/wj-beta/tls-01/db.key
+```
+
+Each listener receives only its own mode 0600 key. The helper issues three 90-day server certificates using a dedicated private CA, then removes the temporary issuer material. The gateway verifies `game.internal` and `chat.internal` over HTTPS on their loopback sockets. Chat uses Java HTTPS with the dedicated trust store to verify the game's IP SAN `127.0.0.1`. It sends only the session cookie to that endpoint. HTTP Host and browser Origin are checked separately. The PostgreSQL SAN is `db`. Game, Flyway and chat use pgJDBC `verify-full` with the mounted CA. The HBA file permits TLS with SCRAM only for the three named application/DB role pairs. Operator and image initialization commands use the DB container's private Unix socket.
+
+Monitor expiry with `openssl x509 -in /etc/wj-beta/tls-01/game.crt -noout -enddate`. Before expiry or after suspected key exposure, provision a new directory and prepare the new owner settings. Close ingress, stop the instance, replace `WJ_INTERNAL_TLS_DIR` in its operator file and resume all four services together. Verify app health, a game session, chat, and DB TLS before readmission. The helper and packet do not modify host trust. See the [pgJDBC verification modes](https://jdbc.postgresql.org/documentation/ssl/), [PostgreSQL server file permissions](https://www.postgresql.org/docs/18/ssl-tcp.html) and [Nginx upstream TLS options](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_ssl_verify).
 
 ## Prepare both UTC boards
 
@@ -71,24 +86,31 @@ Removing the invite challenge admits anyone to anonymous session issuance, game 
 
 ## Backup, restore and rollback
 
-Ask players to finish or discard drafts, close ingress and take a cold backup before changing the release. Keep the operator file, packet and exact images in protected storage alongside TLS and invite material. The archive contains both public databases, role hashes and session records. Encrypt and restrict off-host copies. Chat bodies and in-flight drafts are ephemeral. The writer takes new file and database locks on restart.
+The cold archive includes both databases, role verifiers and session records. Before a live export, obtain separate authorization for the recovery destination, its access controls and the custodian's native age X25519 public recipient. Verify the recipient through an independent channel. On the **recovery system**, the custodian can run the commands below. Keep the identity in protected independent custody and give only the public recipient to the backup operator.
 
 ```bash
-./beta backup /secure/backups/wj-before-change.tar.gz
-# The beta stays stopped. To continue the same release:
+umask 077
+age-keygen -o /secure/recovery/wj.identity
+age-keygen -y /secure/recovery/wj.identity
+```
+
+Set `WJ_BACKUP_DIR` to the absolute approved recovery directory and `WJ_BACKUP_RECIPIENT` to that public recipient in the mode 0600 operator file. Verify the destination is mounted and accessible before each export. It must support private files and hard links. Close ingress, ask players to finish or discard drafts, then run the command below. It stops the instance, checks the stopped cluster, and streams the compressed archive directly into age. A successful run publishes a new mode 0600 ciphertext file without overwriting another backup. Preserve pre-existing plaintext backups and volumes under their existing access restrictions pending the owner's retention decision.
+
+```bash
+./beta backup /approved/recovery/wj-before-change.tar.gz.age
 ./beta resume
 ```
 
-Restore a trusted archive on the same PostgreSQL major, image digest and platform. Use the **matching release, images and credentials** and a new beta project suffix with empty storage. Keep the failed installation stopped and its volumes available.
+Recover on an approved isolated system with protected volume storage, the matching PostgreSQL image digest/platform, release packet, images, credentials and a fresh named instance. Keep the operator settings, roster and TLS material under separate protected custody. They are outside the DB archive. Verify the archive's provenance with the custodian. Anyone with the public recipient can create a new archive for it. The launcher verifies age integrity and checks the PG18 archive before extracting into a fresh volume. Point `TMPDIR` to protected space sufficient for a copy of the ciphertext. If a restore is interrupted, reserve its volume for inspection and retry in another fresh instance.
 
 ```bash
 export WJ_BETA_INSTANCE=restore-01
-./beta fresh
-./beta restore /secure/backups/wj-before-change.tar.gz
+./beta restore /approved/recovery/wj-before-change.tar.gz.age /secure/recovery/wj.identity
 ./beta resume
 ./beta ps
-# Supply the original opening date to check both saved boards:
 ./beta verify "$BOARD_DAY"
 ```
+
+Confirm ordinary game and chat access, the saved board and player quota on the restored instance. Keep the failed installation stopped and retain its volumes. Database files become plaintext inside restored volumes. Windows/WSL/Docker disk encryption, independent custody and an actual off-PC restore require operator evidence. Chat bodies and in-flight drafts are ephemeral.
 
 For rollback, stop the failing instance with its own packet and suffix, then use the previous packet, its retained images and its pre-change backup in a fresh suffix as above. Keep ingress closed until the restored state and date are verified. If both dates have passed, schedule a new board before reopening. Retain the selected suffix for subsequent commands. A planned shutdown is `./beta stop`.
