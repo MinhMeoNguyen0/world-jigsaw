@@ -34,5 +34,11 @@ c9dc57674a3cae8783612e5f106c50d856ed60117367b65de66767854eea449a  packages/gener
 1b6bb1006a065a473391f5bc5f8b07f9461532d33e12568294538fb892a7c2bc  packages/generator/fixtures/surround-60.json
 HASHES
 )
+# Older packets can still serve their existing local hostname. The Windows apex
+# launcher requires an encrypted upstream template and the socket-only overlay.
+if git -C "$root" cat-file -e "$rev:deploy/windows-tunnel/gateway-template" 2>/dev/null; then
+  git -C "$root" archive "$rev:deploy/windows-tunnel" -- gateway-template gateway.compose.yml | tar -xf - -C "$out"
+  "$out/gateway-template" "$out/source/deploy/public-beta/nginx.conf.template" > "$out/tunnel-nginx.conf.template"
+fi
 # Written last so an interrupted packet cannot be started with ./beta.
 echo "$rev" > "$out/revision"

@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+here=$(dirname "$(realpath "$0")")
+out=${1:?supply an absolute durable stage directory}
+[[ $out == /* && -d $out ]]
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+url=https://pkg.cloudflare.com/cloudflared/pool/main/c/cloudflared/cloudflared_2026.11.2_amd64.deb
+curl -fsSL --proto '=https' --proto-redir '=https' "$url" -o "$tmp/vendor.deb"
+echo "420c785222100e1e6bf9f692aca24ce0971d7918f642c52cf8ad8b6af5b41d2d  $tmp/vendor.deb" | sha256sum -c -
+mkdir "$tmp/context"
+dpkg-deb --fsys-tarfile "$tmp/vendor.deb" | tar -xO ./usr/bin/cloudflared > "$tmp/context/cloudflared"
+echo "56f13335143ec0e22772963290683a84a04114a35ec64cbc794a4d39ff9bb8cf  $tmp/context/cloudflared" | sha256sum -c -
+chmod 0555 "$tmp/context/cloudflared"
+cp "$here"/{Dockerfile,entrypoint,egress.nft} "$tmp/context/"
+docker --context default build --platform linux/amd64 --iidfile "$tmp/image.id" --tag wj-windows-connector:2026.11.2 "$tmp/context"
+install -m 0600 "$tmp/image.id" "$out/image.id.new"
+mv "$out/image.id.new" "$out/image.id"

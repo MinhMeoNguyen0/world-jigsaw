@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+# All rules are confined to this container's network namespace.
+nft -f /etc/wj-egress.nft
+exec setpriv --reuid=65532 --regid=65532 --clear-groups --bounding-set=-all \
+    --inh-caps=-all --ambient-caps=-all --no-new-privs /bin/sh -ec '
+  while [ ! -s /run/credential/token ]; do sleep 2; done
+  exec cloudflared tunnel --no-autoupdate --protocol auto --edge-ip-version 4 \
+      --management-diagnostics=false --metrics 127.0.0.1:20241 --loglevel warn \
+      run --token-file /run/credential/token
+'

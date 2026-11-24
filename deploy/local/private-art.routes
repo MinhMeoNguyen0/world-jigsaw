@@ -1,0 +1,3 @@
+# Mount read-only at /etc/nginx/wj-local/private-art.routes only on the private preview.
+"~^(GET|HEAD):/private-daily-art/catalog[.]json$" 127.0.0.1:8080;
+"~^(GET|HEAD):/private-daily-art/[0-9a-f]{64}[.]jpg$" 127.0.0.1:8080;

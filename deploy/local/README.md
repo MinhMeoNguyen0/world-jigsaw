@@ -41,6 +41,14 @@ database, on this host, with the shared writer-lock volume intact. Do not scale 
 volume while a game process is running. If the web container is recreated, recreate game and chat
 as well, because they share its network namespace.
 
+The local gateway accepts localhost and 127.0.0.1 Host headers. Its method/path
+map includes the session, game and chat operations used by the browser. The
+internal identity and management routes stay within the service namespace.
+A private artwork installation can mount `deploy/local/private-art.routes`
+read-only at `/etc/nginx/wj-local/private-art.routes` alongside the same gateway
+configuration. This enables GET/HEAD for `/private-daily-art/<64-lowercase-hex>.jpg`
+and the exact `/private-daily-art/catalog.json` credits manifest only on that installation.
+
 A new database has no puzzle. To import the bundled synthetic fixture for today, first ensure the
 stack is running and the game database is healthy. Check `curl -i http://127.0.0.1:8088/api/v1/game/current`;
 proceed only if it reports `PUZZLE_UNAVAILABLE` with HTTP 503. An existing board causes the import

@@ -32,6 +32,17 @@ if [[ -n ${WJ_BETA_INSTANCE:-} ]]; then
   project+="-$WJ_BETA_INSTANCE"
 fi
 dc=(docker --context default compose --env-file /dev/null -p "$project" -f "$packet/compose.yml")
+if [[ $WJ_PUBLIC_HOST == worldjigsaw.com ]]; then
+  [[ ${WJ_BETA_INSTANCE:-} == windows-tunnel || ${WJ_BETA_INSTANCE:-} == windows-tunnel-* ]] ||
+    die "Use an isolated windows-tunnel instance for the apex."
+  [[ $WJ_BIND_IPV4 == 127.0.0.1 && -s "$packet/tunnel-nginx.conf.template" ]] ||
+    die "The apex requires loopback settings and the internally encrypted socket packet."
+  [[ ${WJ_TUNNEL_ORIGIN_CA:-} == /* && -s "$WJ_TUNNEL_ORIGIN_CA" ]] ||
+    die "Supply the approved public origin trust PEM for the socket health check."
+  export WJ_SOCKET_TEMPLATE="$packet/tunnel-nginx.conf.template"
+  export WJ_SOCKET_VOLUME="wj-windows-invite-socket${WJ_BETA_INSTANCE#windows-tunnel}"
+  dc+=(-f "$packet/gateway.compose.yml")
+fi
 dc_run=("${dc[@]}")
 if [[ -n ${WJ_SCHEDULE_DIR:-} ]]; then
   [[ $WJ_SCHEDULE_DIR == /* ]] || die "Expected an absolute UTC schedule directory."

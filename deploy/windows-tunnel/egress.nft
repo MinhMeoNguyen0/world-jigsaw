@@ -1,0 +1,26 @@
+add table inet wj_connector
+flush table inet wj_connector
+table inet wj_connector {
+    set tunnel_edges {
+        type ipv4_addr
+        elements = {
+            198.41.192.167, 198.41.192.67, 198.41.192.57, 198.41.192.107, 198.41.192.27,
+            198.41.192.7, 198.41.192.227, 198.41.192.47, 198.41.192.37, 198.41.192.77,
+            198.41.200.13, 198.41.200.193, 198.41.200.33, 198.41.200.233, 198.41.200.53,
+            198.41.200.63, 198.41.200.113, 198.41.200.73, 198.41.200.43, 198.41.200.23
+        }
+    }
+    chain output {
+        type filter hook output priority mangle; policy drop;
+        ct state established,related accept
+        ip daddr @tunnel_edges meta l4proto { tcp, udp } th dport 7844 accept
+        ip daddr 127.0.0.11 meta l4proto { udp, tcp } th dport 53 accept
+        meta skuid 0 ip daddr 127.0.0.1 tcp dport 20241 accept
+    }
+    chain input {
+        type filter hook input priority filter; policy drop;
+        ct state established,related accept
+        iifname "lo" ip daddr 127.0.0.11 accept
+        iifname "lo" ip daddr 127.0.0.1 tcp dport 20241 accept
+    }
+}

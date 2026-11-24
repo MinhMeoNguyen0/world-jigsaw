@@ -1,0 +1,18 @@
+# Future approved origin only. Used alongside the connector's compose.yml.
+services:
+  connector:
+    volumes:
+      - type: volume
+        source: invite-socket
+        target: /run/wj-origin
+        read_only: true
+        volume: { nocopy: true }
+      - type: bind
+        source: ./trust/origin.pem
+        target: /run/wj-trust/origin.pem
+        read_only: true
+        bind: { create_host_path: false }
+volumes:
+  invite-socket:
+    name: wj-windows-invite-socket
+    external: true

@@ -1,0 +1,30 @@
+name: wj-windows-tunnel
+services:
+  connector:
+    image: ${WJ_CONNECTOR_IMAGE:?use the pinned built image ID}
+    pull_policy: never
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    # Used only by bootstrap in the private network namespace.
+    cap_add: [NET_ADMIN, SETPCAP, SETUID, SETGID]
+    security_opt: ['no-new-privileges:true']
+    sysctls:
+      net.ipv4.ping_group_range: '1 0'
+    tmpfs:
+      - /run/credential:rw,noexec,nosuid,nodev,size=64k,mode=0700,uid=65532,gid=65532
+    cpus: 0.5
+    mem_limit: 96m
+    memswap_limit: 96m
+    pids_limit: 64
+    ulimits:
+      core: 0
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-T', '3', '-O', '/dev/null', 'http://127.0.0.1:20241/ready']
+      interval: 20s
+      timeout: 4s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options: { max-size: '1m', max-file: '2' }

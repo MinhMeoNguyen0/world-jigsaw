@@ -1,0 +1,27 @@
+# Apply last in the separately staged, encrypted public-beta project only.
+services:
+  gateway:
+    ports: !reset []
+    secrets: [origin_ca]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          test "$$(curl --disable -sS --max-time 3 --noproxy '*' --unix-socket /run/wj-origin/gateway.sock
+          --cacert /run/secrets/origin_ca -o /dev/null -w '%{http_code}' https://worldjigsaw.com/)" = 401
+    volumes:
+      - type: bind
+        source: ${WJ_SOCKET_TEMPLATE:?set absolute path to rendered socket listener template}
+        target: /etc/nginx/templates/default.conf.template
+        read_only: true
+        bind: { create_host_path: false }
+      - type: volume
+        source: invite-socket
+        target: /run/wj-origin
+        volume: { nocopy: true }
+volumes:
+  invite-socket:
+    name: ${WJ_SOCKET_VOLUME:?use the staged beta launcher}
+    external: true
+secrets:
+  origin_ca: { file: '${WJ_TUNNEL_ORIGIN_CA:?set the approved public trust PEM path}' }

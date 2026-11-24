@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Supply a token only to the reviewed image, after each fresh tmpfs mount."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import ssl
+import subprocess
+import sys
+import time
+import uuid
+
+HERE = Path(__file__).resolve().parent
+DOCKER = ["docker", "--context", "default"]
+INSTANCE = "wj-windows-tunnel-connector-1"
+
+
+def verify_isolation(cid, with_origin):
+    fields = [
+        ".Config.Entrypoint", ".Config.Cmd", ".HostConfig.CapAdd", ".HostConfig.CapDrop",
+        ".HostConfig.SecurityOpt", ".HostConfig.ReadonlyRootfs", ".HostConfig.Privileged",
+        ".HostConfig.NetworkMode", ".HostConfig.PortBindings", ".HostConfig.Binds",
+        ".HostConfig.Devices", ".HostConfig.PidMode", ".HostConfig.IpcMode",
+        ".HostConfig.Tmpfs", ".Mounts", ".NetworkSettings.Networks",
+        ".HostConfig.VolumesFrom", ".HostConfig.Sysctls", ".HostConfig.DeviceRequests",
+    ]
+    fmt = "\n".join("{{json " + field + "}}" for field in fields)
+    output = subprocess.check_output(DOCKER + ["inspect", "--format", fmt, cid], text=True)
+    (entry, cmd, caps, drop, opts, readonly, privileged, network, ports, binds, devices,
+     pid, ipc, tmpfs, mounts, attached, from_volumes, sysctls, requests) = (
+         json.loads(line) for line in output.splitlines())
+    root = "/run/credential"
+    net = "wj-windows-tunnel_default"
+    if (entry != ["/usr/local/bin/start-connector"] or cmd or not readonly or privileged or
+        set(c.removeprefix("CAP_") for c in caps) != {"NET_ADMIN", "SETUID", "SETGID", "SETPCAP"} or
+        drop != ["ALL"] or opts != ["no-new-privileges:true"] or
+        network != net or set(attached) != {net} or ports or binds or devices or requests or
+        pid or ipc not in ("private", "") or from_volumes or
+        sysctls != {"net.ipv4.ping_group_range": "1 0"} or set(tmpfs or {}) != {root} or
+        any(m["Destination"] == root and m["Type"] != "tmpfs" for m in mounts)):
+        raise ValueError("connector confinement differs")
+    attached_files = {m["Destination"]: m for m in mounts if m["Destination"] != root}
+    if with_origin:
+        ca = "/run/wj-trust/origin.pem"
+        if set(attached_files) != {"/run/wj-origin", ca}:
+            raise ValueError("unexpected gateway mounts")
+        socket, pem = attached_files["/run/wj-origin"], attached_files[ca]
+        if (socket.get("Name") != "wj-windows-invite-socket" or socket["Type"] != "volume"
+                or socket["RW"] or pem["Type"] != "bind" or pem["RW"]):
+            raise ValueError("gateway mount permissions differ")
+        peers = subprocess.check_output(DOCKER + ["ps", "-aq", "--no-trunc", "--filter",
+                                          "volume=wj-windows-invite-socket"], text=True).split()
+        gateways = [peer for peer in peers if peer != cid]
+        if cid not in peers or len(gateways) != 1:
+            raise ValueError("unexpected consumers of invite socket")
+        gateway_fmt = ('{{index .Config.Labels "com.docker.compose.project"}} '
+                       '{{index .Config.Labels "com.docker.compose.service"}} '
+                       '{{json .HostConfig.PortBindings}}')
+        project, service, published = subprocess.check_output(
+            DOCKER + ["inspect", "--format", gateway_fmt, gateways[0]], text=True).split()
+        if project != "world-jigsaw-public-beta-windows-tunnel" or service != "gateway" or json.loads(published):
+            raise ValueError("unexpected or published socket gateway")
+        trust = HERE / "trust/origin.pem"
+        if not 0 < trust.stat().st_size <= 65536:
+            raise ValueError("invalid trust material size")
+        pem_bytes = trust.read_bytes()
+        if (pem_bytes.count(b"-----BEGIN CERTIFICATE-----") != 1 or
+                not pem_bytes.strip().endswith(b"-----END CERTIFICATE-----") or b"PRIVATE KEY" in pem_bytes):
+            raise ValueError("expected one public trust certificate")
+        ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=pem_bytes.decode("ascii"))
+        expected = (HERE / "trust/origin.sha256").read_text().strip()
+        if expected != hashlib.sha256(pem_bytes).hexdigest():
+            raise ValueError("trust certificate differs from approved receipt")
+        actual = subprocess.check_output(DOCKER + ["exec", "--user", "65532:65532",
+                                         cid, "sha256sum", ca], text=True).split()[0]
+        if actual != expected:
+            raise ValueError("origin trust differs")
+    elif attached_files:
+        raise ValueError("deny-only staging cannot have origin mounts")
+    # Reject any environment overrides without reading arbitrary environment values.
+    env_fmt = ('{{if eq (len .Config.Env) 1}}{{eq (index .Config.Env 0) '
+               '"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}}{{end}}')
+    if subprocess.check_output(DOCKER + ["inspect", "--format", env_fmt, cid], text=True).strip() != "true":
+        raise ValueError("connector environment differs")
+    # Confirm the running process has completed the namespace firewall bootstrap.
+    check = '''test "$(stat -f -c %T /run/credential)" = tmpfs
+test "$(stat -c %a:%u:%g /run/credential)" = 700:65532:65532
+awk '$5 == "/run/credential" && $6 ~ /nosuid/ && $6 ~ /nodev/ && $6 ~ /noexec/ {found=1}
+     END {exit !found}' /proc/self/mountinfo
+awk '$1=="Uid:" && $2==65532 && $3==65532 {u=1}
+     $1=="CapBnd:" && $2=="0000000000000000" {b=1}
+     $1=="CapEff:" && $2=="0000000000000000" {c=1}
+     $1=="NoNewPrivs:" && $2==1 {n=1} END {exit !(u && b && c && n)}' /proc/1/status'''
+    for _ in range(10):
+        if subprocess.run(DOCKER + ["exec", "--user", "65532:65532", cid, "sh", "-ec", check],
+                          stderr=subprocess.DEVNULL).returncode == 0:
+            return
+        time.sleep(0.5)
+    raise ValueError("tmpfs or daemon privileges differ")
+
+
+def deliver(with_origin):
+    image = (HERE / "image.id").read_text().strip()
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
+        raise ValueError("invalid image receipt")
+    # Select fields explicitly. Never collect a raw container environment or logs.
+    fmt = ('{{.Id}} {{.Image}} {{.State.Running}} {{index .Config.Labels '
+           '"com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}')
+    cid, actual, running, project, service = subprocess.check_output(
+        DOCKER + ["inspect", "--format", fmt, INSTANCE], text=True, stderr=subprocess.DEVNULL).split()
+    if (actual, running, project, service) != (image, "true", "wj-windows-tunnel", "connector"):
+        raise ValueError("container identity or state differs")
+    execute = DOCKER + ["exec", "--user", "65532:65532"]
+    if subprocess.run(execute + [cid, "test", "-s", "/run/credential/token"]).returncode == 0:
+        return
+    verify_isolation(cid, with_origin)
+    environment = os.environ.copy()
+    if not environment.get("WSL_INTEROP"):
+        environment["WSL_INTEROP"] = "/run/WSL/1_interop"
+    powershell = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+    args = [powershell, "-NoLogo", "-NoProfile", "-NonInteractive"]
+    appdata = subprocess.check_output(args + ["-Command", "$env:LOCALAPPDATA"],
+                                      text=True, env=environment).strip()
+    path = appdata + r"\WorldJigsaw\Tunnel\unlock.ps1"
+    local_helper = subprocess.check_output(["wslpath", "-u", path], text=True).strip()
+    if Path(local_helper).read_bytes() != (HERE / "unlock.ps1").read_bytes():
+        raise ValueError("installed DPAPI helper differs")
+    # Decrypted bytes pass from PowerShell directly into Docker stdin. Publish the
+    # tmpfs file only after both the DPAPI process and Docker copy have succeeded.
+    tmp = "/run/credential/pending-" + uuid.uuid4().hex
+    try:
+        with subprocess.Popen(args + ["-File", path], env=environment,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as source:
+            try:
+                subprocess.run(execute + ["-i", cid, "sh", "-ec",
+                    'umask 077; cat > "$1"', "receive", tmp], stdin=source.stdout, check=True)
+            finally:
+                source.stdout.close()
+            if source.wait() != 0:
+                raise ValueError("DPAPI read failed")
+        subprocess.run(execute + [cid, "sh", "-ec",
+            'n=$(wc -c < "$1"); [ "$n" -ge 32 ] && [ "$n" -le 8192 ] || exit 1; '
+            'mv "$1" /run/credential/token', "publish", tmp], check=True)
+    finally:
+        subprocess.run(execute + [cid, "rm", "-f", tmp], stderr=subprocess.DEVNULL)
+    print("Delivered credential to connector tmpfs.", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--watch", action="store_true")
+    parser.add_argument("--origin", action="store_true", help="require the approved read-only origin mounts")
+    options = parser.parse_args()
+    watch = options.watch
+    failed = False
+    while True:
+        try:
+            deliver(options.origin)
+            failed = False
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            if not failed:
+                print("Credential delivery unavailable. Check identity, ACL, Docker and Windows interop.",
+                      file=sys.stderr, flush=True)
+            if not watch:
+                sys.exit(1)
+            failed = True
+        if not watch:
+            break
+        time.sleep(15)
