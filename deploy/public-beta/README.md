@@ -74,7 +74,7 @@ read -r -p 'Approved board date (YYYY-MM-DD UTC): ' BOARD_DAY
 
 After interruption, keep ingress closed and repeat `./beta first-day "$BOARD_DAY"`. The launcher skips verified boards, preserves confirmed moves and stops if it finds a conflicting board or an incomplete record. Partial database initialization requires operator inspection before retry. Use `./beta resume` for ordinary starts.
 
-After the second board closes there is no current board. Further dates in this database require new reviewed generator inputs, distinct puzzle IDs and an updated import schedule. Each fixture ID is unique across dates. The staged files and offline renders establish the schedule inputs. Live import, rollover and client reconnection require an authorized rehearsal.
+To continue beyond the initial fixtures, set `WJ_SCHEDULE_DIR` to an absolute operator-controlled board directory and run `./beta resume`. Resume and edge reload mount it read-only for the writer. Stage reviewed original-landscape files named `YYYY-MM-DD.json` with distinct puzzle IDs for today and tomorrow in UTC. Give UID 10001 read access and publish each complete file by atomic rename. The writer checks every minute and preserves dates already in the database. The operator supplies subsequent dates before midnight. Without further scheduled input the final board closes at midnight UTC. The strict two-fixture bootstrap runs independently of this optional mount.
 
 ## Admission and release checks
 

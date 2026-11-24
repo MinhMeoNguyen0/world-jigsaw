@@ -15,7 +15,7 @@ root=$(mktemp -d)
 packet=$root/packet
 mkdir "$packet" "$root/boards" "$root/custody" "$root/recovery"
 ln -s "$source_packet/source" "$packet/source"
-cp "$source_packet"/{beta,revision,first-day.yml,second-day.yml,schedule.sql,recovery-inventory.sql} "$packet/"
+cp "$source_packet"/{beta,revision,first-day.yml,second-day.yml,schedule.yml,schedule.sql,recovery-inventory.sql} "$packet/"
 cat > "$packet/compose.yml" <<YAML
 include:
   - path: ['$source_packet/compose.yml', '$packet/fixture.yml']
@@ -24,10 +24,6 @@ cat > "$packet/fixture.yml" <<YAML
 services:
   gateway:
     ports: !override ['127.0.0.1::443']
-  game:
-    environment:
-      WORLDJIGSAW_SCHEDULE_DIRECTORY: /scheduled
-    volumes: ['$root/boards:/scheduled:ro']
 networks:
   default:
     internal: true
@@ -77,6 +73,7 @@ db_image=$(dc config --images db)
   chown "$(id -u postgres)" /fixture/db.key'
 "$beta" first-day "$(date -u -d '2 days ago' +%F)"
 "$beta" stop
+export WJ_SCHEDULE_DIR=$root/boards
 generator="$tests/../../../packages/generator/src/cli.ts"
 for offset in 0 1; do
   day=$(date -u -d "+$offset days" +%F)

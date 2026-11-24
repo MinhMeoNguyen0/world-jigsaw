@@ -32,6 +32,11 @@ if [[ -n ${WJ_BETA_INSTANCE:-} ]]; then
   project+="-$WJ_BETA_INSTANCE"
 fi
 dc=(docker --context default compose --env-file /dev/null -p "$project" -f "$packet/compose.yml")
+dc_run=("${dc[@]}")
+if [[ -n ${WJ_SCHEDULE_DIR:-} ]]; then
+  [[ $WJ_SCHEDULE_DIR == /* ]] || die "Expected an absolute UTC schedule directory."
+  dc_run+=(-f "$packet/schedule.yml")
+fi
 dc_day=("${dc[@]}" -f "$packet/first-day.yml")
 dc_next=("${dc[@]}" -f "$packet/second-day.yml")
 up=(up -d --wait --wait-timeout 240 --no-build)
@@ -91,7 +96,7 @@ exec {lock_fd}<"$WJ_BETA_ENV"
 flock --exclusive "$lock_fd"
 case "${1:-}" in
   fresh) fresh ;;
-  config) "${dc[@]}" config -q ;;
+  config) "${dc_run[@]}" config -q ;;
   config-day) day "${2:-}"; "${dc_day[@]}" config -q; "${dc_next[@]}" config -q ;;
   build)
     for service in gateway game chat; do "${dc[@]}" build "$service"; done ;;
@@ -120,11 +125,11 @@ case "${1:-}" in
     "${dc[@]}" "${up[@]}"
     verify_schedule ;;
   verify) day "${2:-}"; verify_schedule ;;
-  resume) "${dc[@]}" "${up[@]}" ;;
+  resume) "${dc_run[@]}" "${up[@]}" ;;
   reload-edge)
     "${dc[@]}" stop chat game gateway
     "${dc[@]}" "${up[@]}" --force-recreate --no-deps gateway
-    "${dc[@]}" "${up[@]}" --force-recreate --no-deps game
+    "${dc_run[@]}" "${up[@]}" --force-recreate --no-deps game
     "${dc[@]}" "${up[@]}" --force-recreate --no-deps chat ;;
   stop|ps) "${dc[@]}" "$1" ;;
   backup)
