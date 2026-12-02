@@ -34,6 +34,9 @@ The [shared v1 contract](packages/contracts/README.md) describes the wire used b
 
 The [single-host invite beta operator guide](deploy/public-beta/README.md) covers packaging the original landscape, TLS admission, UTC board import and recovery.
 
+The [local full-game overlay](deploy/local-game/README.md) removes the browser login at
+`https://jigsaw.localhost/` while preserving loopback-only HTTPS and the existing saved game.
+
 ## Local infrastructure
 
 Self-hosting currently means running the full stack on one computer with Docker Compose. Docker

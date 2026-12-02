@@ -193,6 +193,88 @@ function confirmed() {
 }
 
 describe('live game adapter', () => {
+  it.each(['opening', 'subscribing'] as const)(
+    'makes a stalled %s socket reconnectable without losing a pending confirmation',
+    async (phase) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const h = harness()
+      try {
+        h.client.restorePendingConfirm(fixture.confirm as Confirm)
+        await h.client.connect()
+        const socket = socketAt(h.sockets, 0)
+        if (phase === 'subscribing') socket.open()
+        const close = vi.spyOn(socket, 'close')
+        vi.advanceTimersByTime(10_000)
+        expect(h.client.getState().connection).toBe('disconnected')
+        expect(h.client.getState().issue).toContain('timed out')
+        expect(h.client.getState().pendingConfirm).toEqual(fixture.confirm)
+        expect(close).toHaveBeenCalledOnce()
+      } finally {
+        h.client.disconnect()
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it('reconnects after a timeout and ignores the old socket after the fresh handoff', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const h = harness()
+    const handoff = {
+      schemaVersion: 1,
+      type: 'subscribed.v2',
+      snapshot: current.snapshot,
+      watermark: current.snapshot.boardVersion,
+      previews: [],
+      allowance: current.allowance,
+      ownTurn: null,
+      actions: [],
+      nextSequence: 0,
+      draftRevision: null,
+    }
+    try {
+      const stale = await h.start()
+      const delayedMessage = stale.onmessage
+      vi.advanceTimersByTime(10_000)
+      expect(h.client.getState().connection).toBe('disconnected')
+      const fresh = await h.start()
+      fresh.emit(handoff)
+      delayedMessage?.call(
+        stale as unknown as WebSocket,
+        new MessageEvent('message', { data: JSON.stringify(handoff) }),
+      )
+      vi.advanceTimersByTime(30_000)
+      expect(h.client.getState().connection).toBe('ready')
+      expect(h.client.getState().issue).toBeNull()
+      expect(h.client.getState().game?.allowance).toEqual(current.allowance)
+      expect(h.sockets).toHaveLength(2)
+    } finally {
+      h.client.disconnect()
+      vi.useRealTimers()
+    }
+  })
+
+  it('gives a replacement socket its own deadline and cancels it on disconnect', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const h = harness()
+    try {
+      await h.start()
+      vi.advanceTimersByTime(5000)
+      await h.start()
+      vi.advanceTimersByTime(5000)
+      expect(h.client.getState().connection).toBe('resyncing')
+      h.client.disconnect()
+      const listener = vi.fn()
+      const unsubscribe = h.client.subscribe(listener)
+      listener.mockClear()
+      vi.advanceTimersByTime(30_000)
+      expect(listener).not.toHaveBeenCalled()
+      unsubscribe()
+    } finally {
+      h.client.disconnect()
+      vi.useRealTimers()
+    }
+  })
+
   it.each([
     ['before', 'open'],
     ['before', 'canceled'],

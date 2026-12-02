@@ -1,0 +1,25 @@
+# Apply LAST to the existing local installation's Compose files.
+# Keep its project, pinned images, original volumes, secrets and single writer.
+services:
+  gateway:
+    ports: !override ['127.0.0.1:443:443']
+    environment:
+      WJ_PUBLIC_HOST: jigsaw.localhost
+    secrets: !override [cert, key, internal_ca]
+    volumes:
+      - type: bind
+        source: ${WJ_LOCAL_GAME_TEMPLATE:?absolute rendered local gateway template}
+        target: /etc/nginx/templates/default.conf.template
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${WJ_LOCAL_GAME_WEB:?absolute verified web build directory}
+        target: /usr/share/nginx/html
+        read_only: true
+        bind: { create_host_path: false }
+  game:
+    environment:
+      WJ_PUBLIC_ORIGIN: https://jigsaw.localhost
+  chat:
+    environment:
+      WJ_PUBLIC_ORIGIN: https://jigsaw.localhost

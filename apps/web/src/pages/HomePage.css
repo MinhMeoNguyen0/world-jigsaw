@@ -497,12 +497,6 @@ input:focus-visible,
 .chat-compose button:disabled {
   opacity: 0.45;
 }
-.preview-label {
-  color: #a0a69d;
-  font-size: 9px;
-  letter-spacing: 0.1em;
-  white-space: nowrap;
-}
 @media (max-width: 700px) {
   .topbar {
     height: 52px;
@@ -527,9 +521,6 @@ input:focus-visible,
   .footer {
     padding: 0 12px;
     gap: 10px;
-  }
-  .preview-label {
-    display: none;
   }
 }
 @media (max-width: 420px) {

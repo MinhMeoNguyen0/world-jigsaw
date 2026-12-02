@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""Render the existing HTTPS gateway for the login-free, loopback-only local game."""
+
+from pathlib import Path
+import sys
+
+template = (Path(__file__).resolve().parents[1] / "public-beta/nginx.conf.template").read_text()
+admission = '    auth_basic "World Jigsaw beta";\n    auth_basic_user_file /run/secrets/invites;\n'
+if template.count(admission) != 1 or template.count("${WJ_PUBLIC_HOST}") != 2:
+    sys.exit("Gateway template changed; review the local rendering before installation.")
+
+# Keep the route allowlist, TLS checks, header filtering and resource limits.
+# A fixed Host/SNI prevents this artifact from becoming an open public gateway.
+sys.stdout.write(
+    template.replace(admission, "    auth_basic off;\n").replace(
+        "${WJ_PUBLIC_HOST}", "jigsaw.localhost"
+    )
+)

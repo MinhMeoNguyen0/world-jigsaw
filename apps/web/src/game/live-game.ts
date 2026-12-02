@@ -181,6 +181,7 @@ export class LiveGame {
     timer: ReturnType<typeof setTimeout>
   } | null = null
   private socket: Socket | null = null
+  private connectionTimer: ReturnType<typeof setTimeout> | null = null
   private epoch = 0
   private history: BoardEventHistory = { byVersion: new Map(), eventIds: new Set() }
   private sequence = 0
@@ -465,7 +466,7 @@ export class LiveGame {
       socket.onmessage = (event) => {
         if (epoch === this.epoch) this.receive(event.data)
       }
-      socket.onclose = () => {
+      const connectionLost = (issue: string) => {
         if (epoch === this.epoch && this.undoHandoff) {
           this.refreshAfterUndoMismatch()
           return
@@ -490,13 +491,21 @@ export class LiveGame {
           recoveryView,
           peerRecoveryViews,
           previewPending: false,
-          issue: 'Connection lost; reconnect to resynchronize.',
+          issue,
         })
+      }
+      socket.onclose = () => {
+        connectionLost('Connection lost; reconnect to resynchronize.')
       }
       socket.onerror = () => {
         if (epoch === this.epoch)
           this.publish({ issue: 'Game stream error; reconnect if it closes.' })
       }
+      // Opening the transport is not enough: editing needs the atomic handoff.
+      // A silent socket must still expose the existing explicit Reconnect action.
+      this.connectionTimer = setTimeout(() => {
+        connectionLost('Game connection timed out; reconnect to resynchronize.')
+      }, 10_000)
     } catch (error) {
       if (epoch === this.epoch && this.undoHandoff) {
         this.refreshAfterUndoMismatch()
@@ -622,6 +631,7 @@ export class LiveGame {
   }
 
   private stopSocket() {
+    this.clearConnectionTimer()
     this.clearUndoHandoff()
     for (const timer of this.cursorTimers.values()) clearTimeout(timer)
     this.cursorTimers.clear()
@@ -631,6 +641,11 @@ export class LiveGame {
       socket.onclose = null
       socket.close()
     }
+  }
+
+  private clearConnectionTimer() {
+    if (this.connectionTimer !== null) clearTimeout(this.connectionTimer)
+    this.connectionTimer = null
   }
 
   private resync(
@@ -879,6 +894,7 @@ export class LiveGame {
               }
             : null
         this.history = { byVersion: new Map(), eventIds: new Set() }
+        this.clearConnectionTimer()
         this.clearUndoHandoff()
         this.sequence = reply.nextSequence
         this.draftRevision = reply.draftRevision

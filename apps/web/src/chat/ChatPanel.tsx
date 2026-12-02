@@ -133,7 +133,6 @@ export function ChatPanel({ presence, ready }: { presence: ReactNode; ready: boo
           <span>{t('chat.title')}</span>
           <span className="chat-count">{state.messages.length}</span>
         </button>
-        <span className="preview-label">{t('chat.private')}</span>
       </footer>
     </>
   )
