@@ -150,6 +150,7 @@ function harness() {
     client,
     sockets,
     calls,
+    fetcher,
     undoBodies,
     shapeBodies,
     start,
@@ -193,6 +194,78 @@ function confirmed() {
 }
 
 describe('live game adapter', () => {
+  it.each(['session headers', 'current headers', 'current body'] as const)(
+    'bounds stalled %s and permits recovery without losing a Confirm',
+    async (phase) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const h = harness()
+      const late = deferred<Response>()
+      try {
+        h.client.restorePendingConfirm(fixture.confirm as Confirm)
+        if (phase !== 'session headers')
+          h.fetcher.mockResolvedValueOnce(
+            new Response(
+              JSON.stringify({
+                schemaVersion: 1,
+                displayName: 'Player',
+                expiresAt: '2026-11-09T00:00:00Z',
+              }),
+            ),
+          )
+        h.fetcher.mockReturnValueOnce(
+          phase === 'current body'
+            ? Promise.resolve(new Response(new ReadableStream()))
+            : late.promise,
+        )
+        const pending = h.client.connect()
+        const rejected = expect(pending).rejects.toThrow('timed out')
+        await vi.advanceTimersByTimeAsync(20_000)
+        await rejected
+        expect(h.client.getState().connection).toBe('disconnected')
+        expect(h.client.getState().pendingConfirm).toEqual(fixture.confirm)
+        expect(h.fetcher.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true)
+        const socket = await h.start()
+        socket.emit({
+          schemaVersion: 1,
+          type: 'subscribed.v2',
+          snapshot: current.snapshot,
+          watermark: current.snapshot.boardVersion,
+          previews: [],
+          allowance: current.allowance,
+          ownTurn: null,
+          actions: [],
+          nextSequence: 0,
+          draftRevision: null,
+        })
+        late.resolve(new Response(JSON.stringify(current)))
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(h.client.getState().connection).toBe('ready')
+        expect(h.sockets).toHaveLength(1)
+      } finally {
+        h.client.disconnect()
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it('aborts a superseded HTTP connection without disturbing its replacement', async () => {
+    const h = harness()
+    h.fetcher.mockReturnValueOnce(
+      new Promise(() => {
+        // Model a transport that never settles, even when aborted.
+      }),
+    )
+    const old = h.client.connect()
+    const aborted = expect(old).rejects.toThrow('replaced or disconnected')
+    const signal = h.fetcher.mock.calls[0]?.[1]?.signal
+    await h.start()
+    await aborted
+    expect(signal?.aborted).toBe(true)
+    expect(h.client.getState().connection).toBe('resyncing')
+    expect(h.sockets).toHaveLength(1)
+    h.client.disconnect()
+  })
+
   it.each(['opening', 'subscribing'] as const)(
     'makes a stalled %s socket reconnectable without losing a pending confirmation',
     async (phase) => {
@@ -576,6 +649,25 @@ describe('live game adapter', () => {
       },
     })
     expect(h.client.getState().game).toBeNull()
+    expect(h.client.getState().puzzleUnavailable).toBe(true)
+    expect(h.client.getState().connection).toBe('disconnected')
+    await h.start()
+    expect(h.client.getState().puzzleUnavailable).toBe(true)
+    socketAt(h.sockets, 1).emit({
+      schemaVersion: 1,
+      type: 'subscribed.v2',
+      snapshot: current.snapshot,
+      watermark: current.snapshot.boardVersion,
+      previews: [],
+      allowance: current.allowance,
+      ownTurn: null,
+      actions: [],
+      nextSequence: 0,
+      draftRevision: null,
+    })
+    expect(h.client.getState().puzzleUnavailable).toBe(false)
+    expect(h.client.getState().connection).toBe('ready')
+    h.client.disconnect()
   })
 
   it.each(['new command', 'new connection'] as const)(

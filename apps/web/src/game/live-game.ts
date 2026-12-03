@@ -33,6 +33,7 @@ import type {
 /** Provisional adapter for the private same-origin v1 service. It does not render a game. */
 export interface LiveGameState {
   connection: 'disconnected' | 'connecting' | 'ready' | 'resyncing'
+  puzzleUnavailable: boolean
   game: CurrentGame | null
   turnBase: Snapshot | null
   previews: Record<string, PreviewState>
@@ -156,6 +157,7 @@ function matchesDraft(
 export class LiveGame {
   private state: LiveGameState = {
     connection: 'disconnected',
+    puzzleUnavailable: false,
     game: null,
     turnBase: null,
     previews: {},
@@ -182,6 +184,7 @@ export class LiveGame {
   } | null = null
   private socket: Socket | null = null
   private connectionTimer: ReturnType<typeof setTimeout> | null = null
+  private connectionRequest: AbortController | null = null
   private epoch = 0
   private history: BoardEventHistory = { byVersion: new Map(), eventIds: new Set() }
   private sequence = 0
@@ -356,29 +359,53 @@ export class LiveGame {
     return views
   }
 
-  private async request<T>(path: string, name: string, body?: unknown): Promise<T> {
-    const response = await this.deps.fetch(path, {
-      method: body === undefined ? 'GET' : 'POST',
-      credentials: 'same-origin',
-      cache: 'no-store',
-      ...(body === undefined
-        ? {}
-        : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
-    })
-    const value: unknown = await response.json()
-    if (!response.ok) {
-      const error = checked<{ error: { code: string; message: string; retryable: boolean } }>(
-        'ErrorResponse',
-        value,
-      )
-      throw new GameRequestError(
-        `${error.error.code}: ${error.error.message}`,
-        response.status < 500 && !error.error.retryable,
-        error.error.code,
-        path,
-      )
+  private async request<T>(
+    path: string,
+    name: string,
+    body?: unknown,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    const read = async () => {
+      const response = await this.deps.fetch(path, {
+        ...(signal ? { signal } : {}),
+        method: body === undefined ? 'GET' : 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        ...(body === undefined
+          ? {}
+          : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+      })
+      const value: unknown = await response.json()
+      if (!response.ok) {
+        const error = checked<{ error: { code: string; message: string; retryable: boolean } }>(
+          'ErrorResponse',
+          value,
+        )
+        throw new GameRequestError(
+          `${error.error.code}: ${error.error.message}`,
+          response.status < 500 && !error.error.retryable,
+          error.error.code,
+          path,
+        )
+      }
+      return checked<T>(name, value)
     }
-    return checked<T>(name, value)
+    if (!signal) return read()
+    signal.throwIfAborted()
+    let onAbort: (() => void) | undefined
+    const aborted = new Promise<never>((_resolve, reject) => {
+      onAbort = () => {
+        const reason: unknown = signal.reason
+        reject(reason instanceof Error ? reason : new Error('Game request canceled'))
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
+    try {
+      // Bound both headers and body, even if a transport ignores cancellation.
+      return await Promise.race([read(), aborted])
+    } finally {
+      if (onAbort) signal.removeEventListener('abort', onAbort)
+    }
   }
 
   /** Explicit reconnects always re-read the current game. */
@@ -417,8 +444,18 @@ export class LiveGame {
       previewRejection: null,
     })
     if (epoch !== this.epoch) return
+    const controller = new AbortController()
+    this.connectionRequest = controller
+    const requestTimer = setTimeout(() => {
+      controller.abort(new Error('Game request timed out; reconnect to resynchronize.'))
+    }, 20_000)
     try {
-      const session = await this.request<Session>('/api/v1/session', 'Session', {})
+      const session = await this.request<Session>(
+        '/api/v1/session',
+        'Session',
+        {},
+        controller.signal,
+      )
       if (epoch !== this.epoch) return
       const cached = this.state.game
       const turn = cached?.ownTurn
@@ -444,9 +481,11 @@ export class LiveGame {
         this.undoHandoff = { request: undo, sessionExpiresAt: session.expiresAt, timer }
         this.publish({ connection: 'resyncing' })
       } else {
-        game = await this.readCurrent(epoch)
+        game = await this.readCurrent(epoch, controller.signal)
       }
       if (!game || epoch !== this.epoch) return
+      clearTimeout(requestTimer)
+      this.connectionRequest = null
       const url = new URL('/api/v1/game/stream', this.deps.origin)
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
       const socket = this.deps.socket(url.toString())
@@ -466,36 +505,8 @@ export class LiveGame {
       socket.onmessage = (event) => {
         if (epoch === this.epoch) this.receive(event.data)
       }
-      const connectionLost = (issue: string) => {
-        if (epoch === this.epoch && this.undoHandoff) {
-          this.refreshAfterUndoMismatch()
-          return
-        }
-        if (epoch !== this.epoch) return
-        const recoveryView = this.retainRecoveryView() ?? this.state.recoveryView
-        const peerRecoveryViews = this.retainPeerRecovery()
-        this.previewDeadlines.clear()
-        if (!recoveryView) this.clearRecoveryView()
-        ++this.epoch
-        if (this.inFlight) {
-          this.uncertainDraft = true
-          this.lostPreview = this.inFlight
-        }
-        this.inFlight = null
-        this.stopSocket()
-        this.publish({
-          connection: 'disconnected',
-          turnBase: null,
-          cursors: {},
-          previews: {},
-          recoveryView,
-          peerRecoveryViews,
-          previewPending: false,
-          issue,
-        })
-      }
       socket.onclose = () => {
-        connectionLost('Connection lost; reconnect to resynchronize.')
+        this.connectionLost(epoch, 'Connection lost; reconnect to resynchronize.')
       }
       socket.onerror = () => {
         if (epoch === this.epoch)
@@ -504,7 +515,7 @@ export class LiveGame {
       // Opening the transport is not enough: editing needs the atomic handoff.
       // A silent socket must still expose the existing explicit Reconnect action.
       this.connectionTimer = setTimeout(() => {
-        connectionLost('Game connection timed out; reconnect to resynchronize.')
+        this.connectionLost(epoch, 'Game connection timed out; reconnect to resynchronize.')
       }, 10_000)
     } catch (error) {
       if (epoch === this.epoch && this.undoHandoff) {
@@ -523,20 +534,60 @@ export class LiveGame {
           ...(error instanceof GameRequestError &&
           error.path === '/api/v1/game/current' &&
           error.code === 'PUZZLE_UNAVAILABLE'
-            ? { game: null, previews: {} }
+            ? { game: null, previews: {}, puzzleUnavailable: true }
             : {}),
         })
       }
       throw error
+    } finally {
+      clearTimeout(requestTimer)
+      if (this.connectionRequest === controller) this.connectionRequest = null
     }
   }
 
-  private async readCurrent(epoch: number): Promise<CurrentGame | null> {
+  private connectionLost(epoch: number, issue: string, unavailable = false) {
+    if (epoch === this.epoch && this.undoHandoff && !unavailable) {
+      this.refreshAfterUndoMismatch()
+      return
+    }
+    if (epoch !== this.epoch) return
+    const recoveryView = unavailable ? null : (this.retainRecoveryView() ?? this.state.recoveryView)
+    const peerRecoveryViews = unavailable ? {} : this.retainPeerRecovery()
+    if (unavailable) this.clearPeerRecovery()
+    this.previewDeadlines.clear()
+    if (!recoveryView) this.clearRecoveryView()
+    ++this.epoch
+    if (this.inFlight) {
+      this.uncertainDraft = true
+      this.lostPreview = this.inFlight
+    }
+    this.inFlight = null
+    this.stopSocket()
+    this.publish({
+      connection: 'disconnected',
+      turnBase: null,
+      cursors: {},
+      previews: {},
+      recoveryView,
+      peerRecoveryViews,
+      previewPending: false,
+      issue,
+      ...(unavailable ? { game: null, puzzleUnavailable: true } : {}),
+    })
+  }
+
+  private async readCurrent(epoch: number, signal?: AbortSignal): Promise<CurrentGame | null> {
     const currentReadStarted = performance.now()
     const currentReadWallTime = Date.now()
-    const game = await this.request<CurrentGame>('/api/v1/game/current', 'CurrentGame')
+    const game = await this.request<CurrentGame>(
+      '/api/v1/game/current',
+      'CurrentGame',
+      undefined,
+      signal,
+    )
     if (epoch !== this.epoch) return null
     await verifyGame(game)
+    signal?.throwIfAborted()
     if (epoch !== this.epoch) return null
     this.currentClock = {
       started: currentReadStarted,
@@ -631,6 +682,8 @@ export class LiveGame {
   }
 
   private stopSocket() {
+    this.connectionRequest?.abort(new Error('Connection replaced or disconnected'))
+    this.connectionRequest = null
     this.clearConnectionTimer()
     this.clearUndoHandoff()
     for (const timer of this.cursorTimers.values()) clearTimeout(timer)
@@ -917,6 +970,7 @@ export class LiveGame {
           recoveryView: null,
           peerRecoveryViews: {},
           connection: 'ready',
+          puzzleUnavailable: false,
           previewPending: false,
           issue: this.uncertainDraft
             ? 'Recovered draft is uncertain; cancel it before editing.'
@@ -1124,7 +1178,13 @@ export class LiveGame {
             this.clearRecoveryView()
             this.clearPeerRecovery()
             this.previewDeadlines.clear()
-            this.publish({ game: null, previews: {}, recoveryView: null, peerRecoveryViews: {} })
+            this.publish({
+              game: null,
+              previews: {},
+              recoveryView: null,
+              peerRecoveryViews: {},
+              puzzleUnavailable: true,
+            })
             if (epoch !== this.epoch) return
           }
         } else {
@@ -1141,17 +1201,11 @@ export class LiveGame {
         this.resync('Game changed; resynchronizing.')
       } else if (type === 'error') {
         const error = checked<{ error: { code: string; message: string } }>('SocketError', message)
-        if (error.error.code === 'PUZZLE_UNAVAILABLE') {
-          this.clearRecoveryView()
-          this.clearPeerRecovery()
-          this.previewDeadlines.clear()
-        }
-        this.publish({
-          issue: `${error.error.code}: ${error.error.message}`,
-          ...(error.error.code === 'PUZZLE_UNAVAILABLE'
-            ? { game: null, previews: {}, recoveryView: null, peerRecoveryViews: {} }
-            : {}),
-        })
+        const issue = `${error.error.code}: ${error.error.message}`
+        const unavailable = error.error.code === 'PUZZLE_UNAVAILABLE'
+        if (unavailable || this.state.connection === 'resyncing') {
+          this.connectionLost(epoch, issue, unavailable)
+        } else this.publish({ issue })
       } else throw new Error('Unsupported stream event')
     } catch (error) {
       if (epoch !== this.epoch) return

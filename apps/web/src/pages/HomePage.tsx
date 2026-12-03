@@ -152,6 +152,20 @@ export function HomePage() {
     undo,
     confirm,
   } = useLiveBoard()
+  useEffect(() => {
+    if (!state.puzzleUnavailable) return
+    panRef.current = null
+    const timer = window.setInterval(() => {
+      const current = client.getState()
+      if (!current.puzzleUnavailable || current.connection !== 'disconnected') return
+      void client.connect().catch(() => {
+        // The adapter publishes the current server state.
+      })
+    }, 10000)
+    return () => {
+      window.clearInterval(timer)
+    }
+  }, [client, panRef, state.puzzleUnavailable])
   const zoomFocus = useRef<string | null>(null)
   const zoomCanvas = (factor: number) => {
     let focusId = selected?.pieceIds[0] ?? zoomFocus.current
@@ -208,6 +222,31 @@ export function HomePage() {
   const committedRemaining = game?.allowance?.remaining ?? null
   const remaining =
     committedRemaining === null || pendingMoves === null ? null : committedRemaining - pendingMoves
+  if (state.puzzleUnavailable) {
+    return (
+      <main className="preparing-screen">
+        <div className="preparing-card" role="status" aria-live="polite">
+          <span className="preparing-mark" aria-hidden="true">
+            {t('symbol.brand')}
+          </span>
+          <p className="preparing-brand">{t('app.name')}</p>
+          <h1>{t('game.preparingTitle')}</h1>
+          <p>{t('game.preparingMessage')}</p>
+          <button
+            type="button"
+            disabled={state.connection !== 'disconnected'}
+            onClick={() => {
+              void client.connect().catch(() => {
+                /* The adapter publishes the current server state. */
+              })
+            }}
+          >
+            {t('game.preparingRetry')}
+          </button>
+        </div>
+      </main>
+    )
+  }
   return (
     <main
       className="app"

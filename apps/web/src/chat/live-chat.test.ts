@@ -73,7 +73,12 @@ describe('live chat', () => {
   it('times out a stalled stream connection and allows another attempt', async () => {
     vi.useFakeTimers()
     try {
-      const fetcher = vi.fn<typeof fetch>().mockImplementationOnce(() => new Promise(() => {}))
+      const fetcher = vi.fn<typeof fetch>().mockImplementationOnce(
+        () =>
+          new Promise(() => {
+            // Model a transport that never settles, even when aborted.
+          }),
+      )
       const chat = new LiveChat({ fetch: fetcher, id: () => messageId })
       let state!: LiveChatState
       chat.subscribe((next) => {

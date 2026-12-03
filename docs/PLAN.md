@@ -62,16 +62,16 @@ tomorrow. Deleting browser storage can create a new identity; do not promise hum
 
 The server computes charges from the canonical board and acknowledged draft history:
 
-| Action | Effect |
-| --- | --- |
-| Look, pan, zoom, chat, invalid drop, no-effect movement | No move charge |
-| Sort a loose piece outside the play surface | Uncharged provisional sort |
-| Bring an eligible piece into the surface, or move/rotate an eligible saved piece or group | One provisional action charge |
-| Adjust that same pending action | No additional charge |
-| Join separately counted actions | Preserve their independent charges; joining does not erase them |
-| Undo | Remove a selected pending action and reconcile surviving components |
-| Cancel | Clear the unadmitted draft and reveal the latest saved board |
-| Confirm | Atomically save the accepted batch, quota, board version, event and command outcome |
+| Action                                                                                    | Effect                                                                              |
+| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Look, pan, zoom, chat, invalid drop, no-effect movement                                   | No move charge                                                                      |
+| Sort a loose piece outside the play surface                                               | Uncharged provisional sort                                                          |
+| Bring an eligible piece into the surface, or move/rotate an eligible saved piece or group | One provisional action charge                                                       |
+| Adjust that same pending action                                                           | No additional charge                                                                |
+| Join separately counted actions                                                           | Preserve their independent charges; joining does not erase them                     |
+| Undo                                                                                      | Remove a selected pending action and reconcile surviving components                 |
+| Cancel                                                                                    | Clear the unadmitted draft and reveal the latest saved board                        |
+| Confirm                                                                                   | Atomically save the accepted batch, quota, board version, event and command outcome |
 
 Moving an existing connected group is one action regardless of its piece count. The precise
 sort promotion/demotion, join, eligibility and no-effect rules are in the shared contract.

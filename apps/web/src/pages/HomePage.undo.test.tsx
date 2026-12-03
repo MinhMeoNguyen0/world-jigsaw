@@ -15,6 +15,7 @@ const mock = vi.hoisted(() => ({
   preview: vi.fn<(action: Action) => void>(),
   undo: vi.fn(),
   begin: vi.fn(),
+  connect: vi.fn(() => Promise.resolve()),
 }))
 
 vi.mock('../chat/ChatPanel.tsx', () => ({ ChatPanel: () => null }))
@@ -53,9 +54,7 @@ vi.mock('../game/live-game.ts', () => ({
         mock.listener = null
       }
     }
-    connect() {
-      return Promise.resolve()
-    }
+    connect = mock.connect
     disconnect = vi.fn()
   },
 }))
@@ -85,6 +84,9 @@ afterEach(async () => {
   mock.preview.mockReset()
   mock.undo.mockReset()
   mock.begin.mockReset()
+  mock.connect.mockReset()
+  mock.connect.mockResolvedValue(undefined)
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -289,4 +291,176 @@ describe('interrupted drag undo', () => {
       expect(mock.undo).toHaveBeenLastCalledWith('action')
     },
   )
+})
+
+describe('unavailable daily puzzle', () => {
+  it('ends an active pan before the next board accepts piece interactions', async () => {
+    const game = {
+      schemaVersion: 1,
+      day: '2026-11-08',
+      serverTime: '2026-11-08T12:00:00Z',
+      endsAt: '2026-11-09T00:00:00Z',
+      definition: fixture.definition,
+      snapshot: fixture.snapshot,
+      allowance: { limit: 5, used: 0, remaining: 5 },
+      ownTurn: null,
+    } as CurrentGame
+    mock.state = {
+      connection: 'ready',
+      game,
+      turnBase: null,
+      previews: {},
+      peerRecoveryViews: {},
+      cursors: {},
+      previewPending: false,
+      puzzleUnavailable: false,
+    } as LiveGameState
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    vi.stubGlobal(
+      'DOMPoint',
+      class {
+        private x: number
+        private y: number
+
+        constructor(x: number, y: number) {
+          this.x = x
+          this.y = y
+        }
+        matrixTransform() {
+          return { x: this.x, y: this.y }
+        }
+      },
+    )
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    await act(async () => {
+      root?.render(createElement(HomePage))
+      await Promise.resolve()
+    })
+    const svg = container.querySelector<SVGSVGElement>('svg.board')
+    if (!svg) throw new Error('Missing initial board')
+    svg.getScreenCTM = () => ({ a: 1, d: 1, inverse: () => ({}) }) as DOMMatrix
+    svg.setPointerCapture = vi.fn()
+    const pointer = (type: string) =>
+      new MouseEvent(type, { bubbles: true, button: 0, clientX: 10, clientY: 20 })
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')?.click()
+      await Promise.resolve()
+    })
+    await act(async () => {
+      svg.dispatchEvent(pointer('pointerdown'))
+      mock.state = {
+        ...mock.state,
+        connection: 'disconnected',
+        game: null,
+        puzzleUnavailable: true,
+      }
+      mock.listener?.(mock.state)
+      await Promise.resolve()
+    })
+    expect(container.textContent).toContain('Preparing new pieces')
+    await act(async () => {
+      mock.state = { ...mock.state, connection: 'ready', game, puzzleUnavailable: false }
+      mock.listener?.(mock.state)
+      await Promise.resolve()
+    })
+    const nextBoard = container.querySelector<SVGSVGElement>('svg.board')
+    if (!nextBoard) throw new Error('Missing recovered board')
+    nextBoard.getScreenCTM = () => ({ a: 1, d: 1, inverse: () => ({}) }) as DOMMatrix
+    const capture = vi.fn()
+    nextBoard.setPointerCapture = capture
+    const piece = nextBoard.querySelector('[data-group-id]')
+    if (!piece) throw new Error('Missing recovered piece')
+    await act(async () => {
+      piece.dispatchEvent(pointer('pointerdown'))
+      nextBoard.dispatchEvent(pointer('pointerup'))
+      piece.dispatchEvent(pointer('pointerdown'))
+      nextBoard.dispatchEvent(pointer('pointerup'))
+      await Promise.resolve()
+    })
+    expect(capture).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows an accessible preparation message and retries while the server reports no puzzle', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    mock.state = {
+      connection: 'disconnected',
+      game: null,
+      turnBase: null,
+      previews: {},
+      recoveryView: null,
+      peerRecoveryViews: {},
+      cursors: {},
+      previewPending: false,
+      previewRejection: null,
+      pendingConfirm: null,
+      pendingShape: null,
+      unresolvedCommand: null,
+      issue: 'PUZZLE_UNAVAILABLE',
+      puzzleUnavailable: true,
+    }
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    await act(async () => {
+      root?.render(createElement(HomePage))
+      await Promise.resolve()
+    })
+    expect(container.querySelector('[role="status"]')?.textContent).toContain(
+      'Preparing new pieces',
+    )
+    expect(container.textContent).toContain("Today's puzzle isn't available yet")
+    mock.connect.mockClear()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10000)
+    })
+    expect(mock.connect).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      container?.querySelector('button')?.click()
+      await Promise.resolve()
+    })
+    expect(mock.connect).toHaveBeenCalledTimes(2)
+    mock.connect.mockClear()
+    mock.connect.mockImplementation(() => {
+      mock.state = { ...mock.state, connection: 'connecting' }
+      mock.listener?.(mock.state)
+      mock.state = { ...mock.state, connection: 'disconnected' }
+      mock.listener?.(mock.state)
+      return Promise.reject(new Error('network failure'))
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30000)
+    })
+    expect(mock.connect).toHaveBeenCalledTimes(3)
+    expect(container.textContent).toContain('Preparing new pieces')
+    const game = {
+      schemaVersion: 1,
+      day: '2026-11-08',
+      serverTime: '2026-11-08T12:00:00Z',
+      endsAt: '2026-11-09T00:00:00Z',
+      definition: fixture.definition,
+      snapshot: fixture.snapshot,
+      allowance: { limit: 5, used: 0, remaining: 5 },
+      ownTurn: null,
+    } as CurrentGame
+    await act(async () => {
+      mock.state = { ...mock.state, game, connection: 'resyncing' }
+      mock.listener?.(mock.state)
+      await Promise.resolve()
+    })
+    expect(container.textContent).toContain('Preparing new pieces')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10000)
+    })
+    expect(mock.connect).toHaveBeenCalledTimes(3)
+    await act(async () => {
+      mock.state = { ...mock.state, connection: 'ready', puzzleUnavailable: false }
+      mock.listener?.(mock.state)
+      await vi.advanceTimersByTimeAsync(10000)
+    })
+    expect(container.textContent).not.toContain('Preparing new pieces')
+    expect(mock.connect).toHaveBeenCalledTimes(3)
+  })
 })

@@ -774,3 +774,45 @@ input:focus-visible,
   right: 24px;
   z-index: 12;
 }
+
+.preparing-screen {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: radial-gradient(ellipse at 50% 40%, #e6ddcc, #c7b9a4);
+}
+.preparing-card {
+  max-width: 420px;
+  padding: 44px 36px;
+  text-align: center;
+  background: #f8f7f1ed;
+  border: 1px solid #d3d2c8;
+  border-radius: 18px;
+  box-shadow: 0 14px 45px #514b4220;
+}
+.preparing-mark {
+  color: #879a87;
+  font-size: 36px;
+}
+.preparing-brand {
+  color: #72766e;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+}
+.preparing-card h1 {
+  font:
+    600 28px 'Playfair Display',
+    serif;
+}
+.preparing-card p {
+  line-height: 1.6;
+}
+.preparing-card button {
+  margin-top: 12px;
+  padding: 10px 18px;
+  color: #fff;
+  background: #647e6c;
+  border: 0;
+  border-radius: 8px;
+}

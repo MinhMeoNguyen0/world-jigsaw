@@ -10,8 +10,8 @@ reproduction instructions. [Watch the two-player local demo](docs/demo/two-playe
 independent browser contexts on one computer show a remote pointer, live chat and drag preview,
 confirmation and a saved position after reload. The original [Player A](docs/demo/player-a.webm) and
 [Player B](docs/demo/player-b.webm) recordings are also available. The silent recordings use disposable
-local data; they do not demonstrate separate devices or a public deployment. The earlier [product plan](docs/PLAN.md)
-is a proposal, not the current wire contract.
+local data; they do not demonstrate separate devices or a public deployment. The [product plan](docs/PLAN.md) records current decisions and remaining work; the shared
+contract remains the wire reference.
 
 ## Repository layout
 
