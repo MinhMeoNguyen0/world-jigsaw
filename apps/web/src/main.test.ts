@@ -658,7 +658,9 @@ describe('presence request lifecycle', () => {
       let pending: Promise<Response>
       if (stage === 'headers') {
         pending = new Promise<Response>((resolve) => {
-          finish = () => resolve(presence(puzzle, 'Obsolete'))
+          finish = () => {
+            resolve(presence(puzzle, 'Obsolete'))
+          }
         })
       } else {
         const body = new ReadableStream<Uint8Array>({
@@ -702,26 +704,35 @@ describe('presence request lifecycle', () => {
     async (outcome) => {
       let finishOld!: () => void
       const old = new Promise<Response>((resolve, reject) => {
-        finishOld = () =>
-          outcome === 'resolve'
-            ? resolve(presence(puzzle, 'Obsolete'))
-            : reject(new Error('Late failure'))
+        finishOld = () => {
+          if (outcome === 'resolve') {
+            resolve(presence(puzzle, 'Obsolete'))
+          } else {
+            reject(new Error('Late failure'))
+          }
+        }
       })
       let finishNew!: () => void
       const newest = new Promise<Response>((resolve) => {
-        finishNew = () => resolve(presence(puzzle, 'Current'))
+        finishNew = () => {
+          resolve(presence(puzzle, 'Current'))
+        }
       })
       const fetcher = vi
         .fn<typeof fetch>()
         .mockReturnValueOnce(old)
-        .mockReturnValueOnce(new Promise<Response>(() => {}))
+        .mockReturnValueOnce(new Promise<Response>(() => undefined))
         .mockReturnValueOnce(newest)
         .mockImplementation(() => Promise.resolve(presence(puzzle, 'Refreshed')))
       await mouseBoard(fetcher)
-      await act(() => changePuzzle(anotherPuzzle))
+      await act(() => {
+        changePuzzle(anotherPuzzle)
+      })
       expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
       expect(fetcher.mock.calls[1]?.[0]).toBe('/api/v1/game/presence?puzzleId=' + anotherPuzzle)
-      await act(() => changePuzzle(puzzle))
+      await act(() => {
+        changePuzzle(puzzle)
+      })
       expect(fetcher.mock.calls[1]?.[1]?.signal?.aborted).toBe(true)
       expect(fetcher).toHaveBeenCalledTimes(3)
       await act(finishOld)
@@ -753,7 +764,9 @@ describe('presence request lifecycle', () => {
     let finish!: () => void
     const fetcher = vi.fn<typeof fetch>().mockReturnValue(
       new Promise<Response>((resolve) => {
-        finish = () => resolve(presence(puzzle, 'Obsolete'))
+        finish = () => {
+          resolve(presence(puzzle, 'Obsolete'))
+        }
       }),
     )
     await mouseBoard(fetcher)

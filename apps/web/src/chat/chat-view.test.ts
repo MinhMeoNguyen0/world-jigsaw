@@ -74,11 +74,15 @@ describe('chat message occurrences', () => {
   it('renders every occurrence in order while retaining existing rows', async () => {
     const h = await harness()
     h.stream.receive([message])
-    await vi.waitFor(() => expect(texts()).toEqual(['hello']))
+    await vi.waitFor(() => {
+      expect(texts()).toEqual(['hello'])
+    })
     const first = rows()[0]
 
     h.stream.receive([message, { ...message, text: 'different', displayName: 'Another player' }])
-    await vi.waitFor(() => expect(count()).toBe('3'))
+    await vi.waitFor(() => {
+      expect(count()).toBe('3')
+    })
 
     expect(texts()).toEqual(['hello', 'hello', 'different'])
     expect(rows().map((row) => row.querySelector('strong')?.textContent)).toEqual([
@@ -97,16 +101,20 @@ describe('chat message occurrences', () => {
       { ...message, messageId: '00000000-0000-4000-8000-000000000003', text: 'survivor' },
       { ...message, text: 'new' },
     ])
-    await vi.waitFor(() => expect(count()).toBe('3'))
+    await vi.waitFor(() => {
+      expect(count()).toBe('3')
+    })
     const [old, survivor, newer] = rows()
 
     const following = Array.from({ length: 98 }, (_, index) => ({
       ...message,
       messageId: `00000000-0000-4000-8000-${String(index + 4).padStart(12, '0')}`,
-      text: `following ${index}`,
+      text: `following ${String(index)}`,
     }))
     h.stream.receive(following)
-    await vi.waitFor(() => expect(count()).toBe('100'))
+    await vi.waitFor(() => {
+      expect(count()).toBe('100')
+    })
 
     expect(texts()).toEqual(['survivor', 'new', ...following.map((value) => value.text)])
     expect(old?.isConnected).toBe(false)
@@ -117,7 +125,9 @@ describe('chat message occurrences', () => {
   it('clears rows on disconnect and displays reused IDs after reconnect', async () => {
     const h = await harness()
     h.stream.receive([message, message])
-    await vi.waitFor(() => expect(count()).toBe('2'))
+    await vi.waitFor(() => {
+      expect(count()).toBe('2')
+    })
     const previous = rows()
 
     h.stream.close()
@@ -135,7 +145,9 @@ describe('chat message occurrences', () => {
       expect(document.getElementById('chat-status')?.textContent).toBe(t('chat.ready'))
     })
     next.receive([{ ...message, text: 'fresh' }])
-    await vi.waitFor(() => expect(texts()).toEqual(['fresh']))
+    await vi.waitFor(() => {
+      expect(texts()).toEqual(['fresh'])
+    })
     expect(count()).toBe('1')
     expect(previous).not.toContain(rows()[0])
   })
