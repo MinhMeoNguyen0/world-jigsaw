@@ -11,8 +11,8 @@ import gzip
 import http.client
 import io
 import json
-import os
 from pathlib import Path
+import socket
 import ssl
 import subprocess
 import tarfile
@@ -24,6 +24,16 @@ import uuid
 ROOT = Path(__file__).resolve().parents[3]
 HOST = "gateway-test.invalid"
 AUTH = "Basic " + base64.b64encode(b"rehearsal:fixture-only").decode()
+
+
+def loopback_https_connection(host, port, context):
+    connection = http.client.HTTPSConnection(host, port, context=context, timeout=5)
+
+    def connect(address, timeout, source_address=None):
+        return socket.create_connection(("127.0.0.1", address[1]), timeout, source_address)
+
+    connection._create_connection = connect
+    return connection
 
 
 def main():
@@ -94,11 +104,10 @@ def main():
             assert details["HostConfig"]["ReadonlyRootfs"]
             port = int(details["NetworkSettings"]["Ports"]["443/tcp"][0]["HostPort"])
             context = ssl.create_default_context(cafile=str(fixture / "cert"))
-            # The test socket connects to loopback; the disposable CA is still verified.
-            context.check_hostname = False
 
-            def request(path="/", method="GET", headers=None, body=None, authenticated=True):
-                connection = http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=5)
+            def request(path="/", method="GET", headers=None, body=None, authenticated=True,
+                        hostname=HOST):
+                connection = loopback_https_connection(hostname, port, context)
                 values = {"Host": HOST}
                 if authenticated:
                     values["Authorization"] = AUTH
@@ -119,6 +128,12 @@ def main():
                         raise
                     time.sleep(0.25)
             assert status == 200, (status, body)
+            try:
+                request(hostname="attacker.invalid")
+            except ssl.SSLError:
+                pass
+            else:
+                raise AssertionError("Gateway accepted an incorrect TLS hostname")
             assert headers["Cache-Control"] == "private, no-store"
             policy = headers["Content-Security-Policy"]
             assert "script-src 'self'" in policy and "'unsafe-inline'" not in policy
