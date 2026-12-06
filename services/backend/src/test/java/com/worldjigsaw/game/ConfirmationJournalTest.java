@@ -364,14 +364,14 @@ class ConfirmationJournalTest {
                 "SELECT board_version FROM game_boards WHERE puzzle_id = ?", Long.class, puzzle))
         .isEqualTo(11);
 
-    // A candidate with a deep overlap is rejected without changing the board or charging quota.
-    UUID collisionCommand = UUID.randomUUID();
-    JsonNode collision =
+    // Stacking pieces is a normal committed move, including persistence and quota charging.
+    UUID stackCommand = UUID.randomUUID();
+    JsonNode stacked =
         journal.confirm(
             subject,
             puzzle,
-            collisionCommand,
-            payload(puzzle, collisionCommand, 1),
+            stackCommand,
+            payload(puzzle, stackCommand, 1),
             (d, latest, remaining) -> {
               ObjectNode proposed = latest.deepCopy();
               ObjectNode group = (ObjectNode) proposed.path("groups").get(0);
@@ -382,16 +382,15 @@ class ConfirmationJournalTest {
               proposed.put("boardVersion", latest.path("boardVersion").longValue() + 1);
               return new ConfirmationJournal.Plan(proposed, 1);
             });
-    assertThat(collision.path("error").path("message").asText())
-        .isEqualTo("Forbidden piece overlap");
+    assertThat(stacked.path("outcome").asText()).isEqualTo("confirmed");
     assertThat(
             jdbc.queryForObject(
                 "SELECT used FROM game_allowances WHERE subject_id = ?", Integer.class, subject))
-        .isEqualTo(2);
+        .isEqualTo(3);
     assertThat(
             jdbc.queryForObject(
                 "SELECT board_version FROM game_boards WHERE puzzle_id = ?", Long.class, puzzle))
-        .isEqualTo(11);
+        .isEqualTo(12);
 
     // Imported arbitrary-angle groups are never rewritten when interaction is refused.
     jdbc.update(

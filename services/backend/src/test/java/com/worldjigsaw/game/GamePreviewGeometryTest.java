@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -22,57 +23,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 class GamePreviewGeometryTest {
   @Test
-  void rejectedUnjoinedMoveKeepsTheLastAcceptedPreviewAndCanBeRetried() throws Exception {
-    var fixture = squareFixture(0, false);
-    UUID firstSubject = UUID.randomUUID(), secondSubject = UUID.randomUUID();
-    var first = fixture.game().begin(firstSubject, fixture.puzzle());
-    var second = fixture.game().begin(secondSubject, fixture.puzzle());
-    fixture
-        .game()
-        .preview(
-            firstSubject,
-            first.turnId(),
-            0,
-            1,
-            squareAction(UUID.randomUUID(), fixture, 0, -200000, 0, false));
-    UUID action = UUID.randomUUID();
-    fixture
-        .game()
-        .preview(
-            secondSubject,
-            second.turnId(),
-            0,
-            1,
-            squareAction(action, fixture, 1, -10000, 0, false));
-    var accepted = fixture.game().subscribe(fixture.puzzle()).previews();
-
-    assertThatThrownBy(() ->
-            fixture
-                .game()
-                .preview(
-                    secondSubject,
-                    second.turnId(),
-                    0,
-                    2,
-                    squareAction(action, fixture, 1, -100000, 0, false)))
-        .isInstanceOf(DraftRules.RuleError.class)
-        .hasMessageContaining("overlap");
-    assertThat(fixture.game().subscribe(fixture.puzzle()).previews()).isEqualTo(accepted);
-    assertThat(
-            fixture
-                .game()
-                .preview(
-                    secondSubject,
-                    second.turnId(),
-                    0,
-                    2,
-                    squareAction(action, fixture, 1, -5000, 0, false))
-                .previews())
-        .hasSize(1);
-  }
-
-  @Test
-  void previewCannotOccupyAnotherPlayersSavedPosition() throws Exception {
+  void playersCanStackPreviewsOnSavedAndLivePositionsAtEveryQuarterTurn() throws Exception {
     for (int rotation : new int[] {0, 90000, 180000, 270000}) {
       var fixture = squareFixture(rotation, false);
       UUID firstSubject = UUID.randomUUID(), secondSubject = UUID.randomUUID();
@@ -87,34 +38,30 @@ class GamePreviewGeometryTest {
               1,
               squareAction(UUID.randomUUID(), fixture, 0, -200000, rotation, false));
       UUID action = UUID.randomUUID();
-      assertThatThrownBy(() ->
-              fixture
-                  .game()
-                  .preview(
-                      secondSubject,
-                      second.turnId(),
-                      0,
-                      1,
-                      squareAction(action, fixture, 1, -100000, rotation, false)))
-          .isInstanceOf(DraftRules.RuleError.class)
-          .hasMessageContaining("overlap");
-      assertThat(fixture.game().subscribe(fixture.puzzle()).previews()).hasSize(1);
-      assertThat(
-              fixture
-                  .game()
-                  .preview(
-                      secondSubject,
-                      second.turnId(),
-                      0,
-                      1,
-                      squareAction(action, fixture, 1, -10000, rotation, false))
-                  .previews())
-          .hasSize(1);
+      // Piece 1 occupies piece 0's saved position, then its live preview position.
+      for (int sequence = 1; sequence <= 2; sequence++) {
+        int translation = sequence == 1 ? -100000 : -300000;
+        var result =
+            fixture
+                .game()
+                .preview(
+                    secondSubject,
+                    second.turnId(),
+                    0,
+                    sequence,
+                    squareAction(action, fixture, 1, translation, rotation, false));
+        assertThat(result.previews()).hasSize(1);
+        assertThat(result.previews().getFirst().action().intendedTransform().translation())
+            .isEqualTo(
+                new PreviewGeneration.Point(
+                    axisX(rotation) * translation, axisY(rotation) * translation));
+        assertThat(fixture.game().subscribe(fixture.puzzle()).previews()).hasSize(2);
+      }
     }
   }
 
   @Test
-  void snappedJoinCannotOccupyAnotherPlayersSavedPosition() throws Exception {
+  void snappedJoinCanStackOnAnotherPlayersSavedPosition() throws Exception {
     for (int rotation : new int[] {0, 90000, 180000, 270000}) {
       var fixture = squareFixture(rotation, true);
       UUID firstSubject = UUID.randomUUID(), secondSubject = UUID.randomUUID();
@@ -128,41 +75,31 @@ class GamePreviewGeometryTest {
               0,
               1,
               squareAction(UUID.randomUUID(), fixture, 0, -200000, rotation, false));
-      UUID action = UUID.randomUUID();
-      assertThatThrownBy(() ->
-              fixture
-                  .game()
-                  .preview(
-                      secondSubject,
-                      second.turnId(),
-                      0,
-                      1,
-                      squareAction(action, fixture, 2, -5000, rotation, true)))
-          .isInstanceOf(DraftRules.RuleError.class);
-      assertThat(fixture.game().subscribe(fixture.puzzle()).previews()).hasSize(1);
-      assertThat(
-              fixture
-                  .game()
-                  .preview(
-                      secondSubject,
-                      second.turnId(),
-                      0,
-                      1,
-                      squareAction(action, fixture, 2, -5000, rotation, false))
-                  .previews())
-          .hasSize(1);
+      var joined =
+          fixture
+              .game()
+              .preview(
+                  secondSubject,
+                  second.turnId(),
+                  0,
+                  1,
+                  squareAction(UUID.randomUUID(), fixture, 2, -5000, rotation, true));
+      assertThat(joined.previews()).hasSize(1);
+      assertThat(joined.previews().getFirst().action().affectedPieceIds())
+          .containsExactlyInAnyOrder(fixture.pieces()[1], fixture.pieces()[2]);
+      assertThat(fixture.game().subscribe(fixture.puzzle()).previews()).hasSize(2);
     }
   }
 
   @Test
-  void joinedUndoPreservesSurvivorAndRejectsAnOverlappingRestoration() throws Exception {
-    for (boolean overlap : new boolean[] {false, true}) {
+  void joinedUndoPreservesSurvivorWhenRestoredPiecesStack() throws Exception {
+    for (boolean stacked : new boolean[] {false, true}) {
       var fixture = squareFixture(0, false);
       UUID subject = UUID.randomUUID();
       var turn = fixture.game().begin(subject, fixture.puzzle());
       UUID a = UUID.randomUUID(), b = UUID.randomUUID();
       int sequence = 0;
-      if (overlap)
+      if (stacked)
         fixture
             .game()
             .preview(
@@ -189,7 +126,7 @@ class GamePreviewGeometryTest {
               .findFirst()
               .orElseThrow()
               .targetId();
-      int distance = overlap ? 100000 : -100000;
+      int distance = stacked ? 100000 : -100000;
       var moved =
           new PreviewGeneration.Action(
               a,
@@ -212,28 +149,130 @@ class GamePreviewGeometryTest {
               .put("generation", 0)
               .put("draftRevision", sequence)
               .put("actionId", b.toString());
-      if (overlap) {
-        assertThatThrownBy(() -> fixture.game().undo(subject, undo))
-            .isInstanceOf(DraftRules.RuleError.class)
-            .hasMessageContaining("overlap");
-        assertThat(fixture.game().subscribe(fixture.puzzle()).previews()).hasSize(3);
-      } else {
-        JsonNode result = fixture.game().undo(subject, undo);
-        assertThat(
-                result
-                    .path("actions")
-                    .get(0)
-                    .path("intendedTransform")
-                    .path("translation")
-                    .path("x")
-                    .intValue())
-            .isEqualTo(distance);
-        assertThat(fixture.game().subscribe(fixture.puzzle()).previews()).hasSize(1);
-      }
+      JsonNode result = fixture.game().undo(subject, undo);
+      JsonNode survivor = null;
+      for (JsonNode remaining : result.path("actions"))
+        if (remaining.path("actionId").asText().equals(a.toString())) survivor = remaining;
+      assertThat(survivor).isNotNull();
+      assertThat(survivor.path("intendedTransform").path("translation").path("x").intValue())
+          .isEqualTo(distance);
+      assertThat(fixture.game().subscribe(fixture.puzzle()).previews()).hasSize(stacked ? 2 : 1);
     }
   }
 
-  private record SquareFixture(GameCoordinator game, UUID puzzle, UUID[] pieces, UUID[] groups) {}
+  @Test
+  void stackedPreviewAndUndoStillValidateCurrentQuotaAndRevisions() throws Exception {
+    for (boolean staleRevision : new boolean[] {false, true}) {
+      var fixture = squareFixture(0, false);
+      UUID subject = UUID.randomUUID(), a = UUID.randomUUID(), b = UUID.randomUUID();
+      var turn = fixture.game().begin(subject, fixture.puzzle());
+      fixture
+          .game()
+          .preview(subject, turn.turnId(), 0, 1, squareAction(a, fixture, 0, -200000, 0, false));
+      fixture
+          .game()
+          .preview(subject, turn.turnId(), 0, 2, squareAction(b, fixture, 1, -300000, 0, false));
+      var accepted = fixture.game().subscribe(fixture.puzzle()).previews();
+      Object previousSnapshot = fixture.current().get("snapshot");
+      if (staleRevision) {
+        ObjectMapper mapper = new ObjectMapper();
+        ObjectNode latest = mapper.valueToTree(previousSnapshot);
+        ((ObjectNode) latest.path("groups").get(0)).put("revision", 1);
+        fixture.current().put("snapshot", mapper.convertValue(latest, Map.class));
+      } else {
+        fixture.current().put("allowance", Map.of("remaining", 0));
+      }
+      String code = staleRevision ? "STALE_REVISION" : "QUOTA_EXCEEDED";
+      assertThatThrownBy(() ->
+              fixture
+                  .game()
+                  .preview(
+                      subject, turn.turnId(), 0, 3, squareAction(a, fixture, 0, -100000, 0, false)))
+          .isInstanceOfSatisfying(
+              DraftRules.RuleError.class, error -> assertThat(error.code).isEqualTo(code));
+      assertThat(fixture.game().subscribe(fixture.puzzle()).previews()).isEqualTo(accepted);
+      ObjectNode undo =
+          new ObjectMapper()
+              .createObjectNode()
+              .put("schemaVersion", 1)
+              .put("puzzleId", fixture.puzzle().toString())
+              .put("turnId", turn.turnId().toString())
+              .put("requestId", UUID.randomUUID().toString())
+              .put("turnRevision", 0)
+              .put("generation", 0)
+              .put("draftRevision", 2)
+              .put("actionId", b.toString());
+      assertThatThrownBy(() -> fixture.game().undo(subject, undo))
+          .isInstanceOfSatisfying(
+              DraftRules.RuleError.class, error -> assertThat(error.code).isEqualTo(code));
+      assertThat(fixture.game().subscribe(fixture.puzzle()).previews()).isEqualTo(accepted);
+      fixture.current().put("snapshot", previousSnapshot);
+      fixture.current().put("allowance", Map.of("remaining", 5));
+      JsonNode undone = fixture.game().undo(subject, undo);
+      assertThat(undone.path("generation").longValue()).isEqualTo(1);
+      assertThat(fixture.game().subscribe(fixture.puzzle()).previews()).hasSize(1);
+    }
+  }
+
+  @Test
+  void stackingStillRequiresOwnershipAndWorkspaceValidity() throws Exception {
+    var fixture = squareFixture(0, false);
+    UUID firstSubject = UUID.randomUUID(), secondSubject = UUID.randomUUID();
+    var first = fixture.game().begin(firstSubject, fixture.puzzle());
+    var second = fixture.game().begin(secondSubject, fixture.puzzle());
+    fixture
+        .game()
+        .preview(
+            firstSubject,
+            first.turnId(),
+            0,
+            1,
+            squareAction(UUID.randomUUID(), fixture, 0, -200000, 0, false));
+    var accepted = fixture.game().subscribe(fixture.puzzle()).previews();
+    UUID action = UUID.randomUUID();
+    assertThatThrownBy(() ->
+            fixture
+                .game()
+                .preview(
+                    secondSubject,
+                    second.turnId(),
+                    0,
+                    1,
+                    squareAction(action, fixture, 0, -100000, 0, false)))
+        .isInstanceOf(TurnLeaseRegistry.LeaseError.class)
+        .hasMessageContaining("busy");
+    assertThatThrownBy(() ->
+            fixture
+                .game()
+                .preview(
+                    secondSubject,
+                    second.turnId(),
+                    0,
+                    1,
+                    squareAction(action, fixture, 1, 1000000000, 0, false)))
+        .isInstanceOf(DraftRules.RuleError.class)
+        .hasMessageContaining("workspace");
+    assertThat(fixture.game().subscribe(fixture.puzzle()).previews()).isEqualTo(accepted);
+    assertThat(
+            fixture
+                .game()
+                .preview(
+                    secondSubject,
+                    second.turnId(),
+                    0,
+                    1,
+                    squareAction(action, fixture, 1, -300000, 0, false))
+                .previews())
+        .hasSize(1);
+    assertThat(fixture.game().subscribe(fixture.puzzle()).previews()).hasSize(2);
+  }
+
+  private record SquareFixture(
+      GameCoordinator game,
+      UUID puzzle,
+      UUID[] pieces,
+      UUID[] groups,
+      Map<String, Object> current) {}
 
   private SquareFixture squareFixture(int rotation, boolean snap) throws Exception {
     ObjectMapper mapper = new ObjectMapper();
@@ -263,17 +302,14 @@ class GamePreviewGeometryTest {
       group.put("finalPosition", false);
     }
     GameBoards boards = mock(GameBoards.class);
-    when(boards.currentFor(org.mockito.ArgumentMatchers.nullable(UUID.class)))
-        .thenReturn(
+    Map<String, Object> current =
+        new HashMap<>(
             Map.of(
-                "definition",
-                mapper.convertValue(definition, Map.class),
-                "snapshot",
-                mapper.convertValue(snapshot, Map.class),
-                "allowance",
-                Map.of("remaining", 5),
-                "endsAt",
-                "2026-11-08T00:00:00Z"));
+                "definition", mapper.convertValue(definition, Map.class),
+                "snapshot", mapper.convertValue(snapshot, Map.class),
+                "allowance", Map.of("remaining", 5),
+                "endsAt", "2026-11-08T00:00:00Z"));
+    when(boards.currentFor(org.mockito.ArgumentMatchers.nullable(UUID.class))).thenReturn(current);
     GameIdentityLedger identities = mock(GameIdentityLedger.class);
     when(identities.reserveTurn(any(), any())).thenAnswer(call -> UUID.randomUUID());
     when(identities.reserveGroup(any())).thenAnswer(call -> UUID.randomUUID());
@@ -291,7 +327,7 @@ class GamePreviewGeometryTest {
             clock,
             mock(GameWriterGuard.class));
     return new SquareFixture(
-        game, UUID.fromString(snapshot.path("puzzleId").asText()), pieceIds, groupIds);
+        game, UUID.fromString(snapshot.path("puzzleId").asText()), pieceIds, groupIds, current);
   }
 
   private PreviewGeneration.Action squareAction(
@@ -323,7 +359,7 @@ class GamePreviewGeometryTest {
   }
 
   @Test
-  void exhaustedJoinSearchIsRetryableAndLeavesTheDraftUnchanged() throws Exception {
+  void connectedGridCanSnapWhileStackingOnAnUnselectedPiece() throws Exception {
     ObjectMapper mapper = new ObjectMapper();
     JsonNode board =
         mapper.readTree(Path.of("../../packages/generator/fixtures/sample-80.json").toFile());
@@ -396,23 +432,14 @@ class GamePreviewGeometryTest {
                 .map(id -> new PreviewGeneration.BaseRevision(id, 0))
                 .toList(),
             new PreviewGeneration.Transform(new PreviewGeneration.Point(0, 0), 0));
-    assertThatThrownBy(() -> game.preview(subject, turn.turnId(), 0, 1, action))
-        .isInstanceOfSatisfying(
-            DraftRules.RuleError.class,
-            error -> {
-              assertThat(error.code).isEqualTo("INTERNAL_ERROR");
-              assertThat(error.getMessage()).contains("retry with fewer groups");
-            });
-    assertThat(game.subscribe(puzzle).previews()).isEmpty();
-    var ordinary =
-        new PreviewGeneration.Action(
-            UUID.randomUUID(),
-            "piece",
-            pieceIds[0],
-            List.of(pieceIds[0]),
-            List.of(new PreviewGeneration.BaseRevision(groupIds[0], 0)),
-            new PreviewGeneration.Transform(new PreviewGeneration.Point(0, 0), 0));
-    assertThat(game.preview(subject, turn.turnId(), 0, 1, ordinary).previews()).hasSize(1);
+    when(identities.reserveGroup(any())).thenAnswer(call -> UUID.randomUUID());
+    var joined = game.preview(subject, turn.turnId(), 0, 1, action);
+    assertThat(joined.previews()).hasSize(1);
+    assertThat(joined.previews().getFirst().action().affectedPieceIds())
+        .containsExactlyInAnyOrder(pieceIds);
+    assertThat(joined.previews().getFirst().action().intendedTransform().translation())
+        .isEqualTo(new PreviewGeneration.Point(-5000, 0));
+    assertThat(game.subscribe(puzzle).previews()).hasSize(1);
   }
 
   @Test
@@ -718,7 +745,7 @@ class GamePreviewGeometryTest {
   }
 
   @Test
-  void invalidReleaseCannotBecomeValidBySnapping() throws Exception {
+  void stackedReleaseCanSnapToMatchingNeighbors() throws Exception {
     ObjectMapper mapper = new ObjectMapper();
     JsonNode board =
         mapper.readTree(Path.of("../../packages/generator/fixtures/sample-80.json").toFile());
@@ -774,7 +801,7 @@ class GamePreviewGeometryTest {
         List.of(
             new PreviewGeneration.BaseRevision(groupIds[0], 0),
             new PreviewGeneration.BaseRevision(groupIds[1], 0));
-    var invalid =
+    var stacked =
         new PreviewGeneration.Action(
             action,
             "piece",
@@ -782,18 +809,6 @@ class GamePreviewGeometryTest {
             List.of(pieces[0], pieces[1]),
             revisions,
             new PreviewGeneration.Transform(new PreviewGeneration.Point(-5000, 0), 0));
-    assertThatThrownBy(() -> game.preview(subject, turn.turnId(), 0, 1, invalid))
-        .isInstanceOf(DraftRules.RuleError.class)
-        .hasMessageContaining("overlap");
-    assertThat(game.subscribe(puzzle).previews()).isEmpty();
-    var valid =
-        new PreviewGeneration.Action(
-            action,
-            "piece",
-            pieces[0],
-            List.of(pieces[0], pieces[1]),
-            revisions,
-            new PreviewGeneration.Transform(new PreviewGeneration.Point(0, 0), 0));
-    assertThat(game.preview(subject, turn.turnId(), 0, 1, valid).previews()).hasSize(1);
+    assertThat(game.preview(subject, turn.turnId(), 0, 1, stacked).previews()).hasSize(1);
   }
 }

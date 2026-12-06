@@ -1,82 +1,60 @@
 /// <reference lib="dom" />
 import { expect, test } from '@playwright/test'
+import type { Turn } from '@world-jigsaw/contracts'
 import fixture from '../../../packages/generator/fixtures/hoi-an-compact-60.json' with { type: 'json' }
 
 test.use({ hasTouch: true })
-
 const allowance = { limit: 5, used: 0, remaining: 5 }
+const viewports = [
+  [1365, 768],
+  [390, 844],
+  [320, 568],
+  [768, 1024],
+  [800, 961],
+  [1920, 720],
+  [1440, 900],
+  [700, 500],
+  [375, 700],
+  [320, 300],
+  [350, 320],
+  [374, 320],
+  [375, 320],
+  [376, 320],
+  [399, 320],
+  [400, 320],
+  [460, 320],
+  [461, 320],
+  [700, 320],
+  [400, 399],
+  [400, 400],
+  [400, 401],
+  [700, 400],
+  [700, 401],
+] as const
 
-function pictureWidth(image: Element) {
-  const matrix = (image as SVGGraphicsElement).getScreenCTM()
-  if (!matrix) throw new Error('Missing artwork transform')
-  return Number(image.getAttribute('width')) * matrix.a
-}
-
-function inspectPieces(groups: Element[], definition: typeof fixture.definition) {
-  const board = document.querySelector('svg.board')?.getBoundingClientRect()
-  if (!board) throw new Error('Missing board viewport')
-  return groups.map((group) => {
-    const id = (group as SVGGElement).dataset.pieceIds
-    const piece = definition.pieces.find((item) => item.pieceId === id)
-    const path = group.querySelector(':scope > path')
-    const matrix = (group as SVGGElement).getScreenCTM()
-    if (id == null || piece == null || path == null || matrix == null) {
-      throw new Error('Expected a piece, path, and screen transform for each group')
-    }
-    const rect = path.getBoundingClientRect()
-    const point = new DOMPoint(
-      piece.solvedPosition.x + piece.referencePoint.x,
-      piece.solvedPosition.y + piece.referencePoint.y,
-    ).matrixTransform(matrix)
-    return {
-      id,
-      x: point.x,
-      y: point.y,
-      visible:
-        rect.width > 0 &&
-        rect.height > 0 &&
-        rect.left >= board.left &&
-        rect.top >= board.top &&
-        rect.right <= board.right &&
-        rect.bottom <= board.bottom,
-      selectable: document.elementFromPoint(point.x, point.y)?.closest('[data-group-id]') === group,
-    }
-  })
-}
-
-for (const viewport of [
-  { width: 1365, height: 768 },
-  { width: 390, height: 844 },
-  { width: 320, height: 568 },
-  { width: 768, height: 1024 },
-  { width: 800, height: 961 },
-  { width: 1920, height: 720 },
-  { width: 1440, height: 900 },
-  { width: 700, height: 500 },
-  { width: 375, height: 700 },
-  { width: 320, height: 300 },
-  { width: 350, height: 320 },
-  { width: 374, height: 320 },
-  { width: 375, height: 320 },
-  { width: 376, height: 320 },
-  { width: 399, height: 320 },
-  { width: 400, height: 320 },
-  { width: 460, height: 320 },
-  { width: 461, height: 320 },
-  { width: 700, height: 320 },
-  { width: 400, height: 399 },
-  { width: 400, height: 400 },
-  { width: 400, height: 401 },
-  { width: 700, height: 400 },
-  { width: 700, height: 401 },
-]) {
-  test(`compact board is visible and selectable at ${String(viewport.width)}x${String(viewport.height)}`, async ({
+for (const [width, height] of viewports) {
+  test(`Canvas pieces and controls work at ${String(width)}x${String(height)}`, async ({
     page,
   }) => {
-    await page.setViewportSize(viewport)
+    const errors: Error[] = []
+    const turnRequests: string[] = []
+    let ownTurn: Turn | null = null
+    let invalidate: () => void = () => {
+      throw new Error('Game stream has not connected')
+    }
+    page.on('pageerror', (error) => errors.push(error))
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/game/turns')
+        turnRequests.push(request.url())
+    })
+    await page.setViewportSize({ width, height })
     await page.route('**/api/v1/session', (route) =>
       route.fulfill({
-        json: { schemaVersion: 1, displayName: 'Player', expiresAt: '2030-01-02T00:00:00Z' },
+        json: {
+          schemaVersion: 1,
+          displayName: 'Player',
+          expiresAt: '2030-01-02T00:00:00Z',
+        },
       }),
     )
     await page.route('**/api/v1/game/current', (route) =>
@@ -88,11 +66,30 @@ for (const viewport of [
           endsAt: '2030-01-02T00:00:00Z',
           ...fixture,
           allowance,
-          ownTurn: null,
+          ownTurn,
+        },
+      }),
+    )
+    await page.route('**/api/v1/game/presence?*', (route) =>
+      route.fulfill({
+        json: {
+          schemaVersion: 1,
+          puzzleId: fixture.snapshot.puzzleId,
+          players: [],
         },
       }),
     )
     await page.routeWebSocket('**/api/v1/game/stream', (socket) => {
+      invalidate = () => {
+        socket.send(
+          JSON.stringify({
+            schemaVersion: 1,
+            type: 'resyncRequired',
+            puzzleId: fixture.snapshot.puzzleId,
+            reason: 'gap',
+          }),
+        )
+      }
       socket.onMessage((message) => {
         if ((JSON.parse(String(message)) as { type?: unknown }).type !== 'subscribe.v2') return
         socket.send(
@@ -103,94 +100,115 @@ for (const viewport of [
             watermark: fixture.snapshot.boardVersion,
             previews: [],
             allowance,
-            ownTurn: null,
+            ownTurn,
             actions: [],
             nextSequence: 0,
-            draftRevision: null,
+            draftRevision: ownTurn ? 0 : null,
           }),
         )
       })
     })
     await page.goto('/')
     await expect(page.locator('[data-connection=ready]')).toBeVisible()
-    const picture = page.locator('[data-picture-overlay]')
-    const openingWidth = await picture.evaluate(pictureWidth)
-    const svg = page.locator('svg.board')
-    const groups = page.locator('[data-group-id]')
-    const wholeSelectable = async () =>
-      (await groups.evaluateAll(inspectPieces, fixture.definition)).filter(
-        (piece) => piece.visible && piece.selectable,
-      ).length
-    await expect.poll(wholeSelectable).toBeGreaterThanOrEqual(6)
-    const viewportBox = await svg.boundingBox()
-    expect(viewportBox?.width).toBe(viewport.width)
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width)
-    await expect(page.getByRole('button', { name: 'Move controls' })).toHaveCount(0)
-    if (viewport.width === 390 || viewport.width === 1365) {
-      if (!viewportBox) throw new Error('Missing board viewport')
-      const startX = viewportBox.x + viewportBox.width / 2
-      const startY = viewportBox.y + viewportBox.height / 2
-      const openingView = await svg.getAttribute('viewBox')
-      if (!openingView) throw new Error('Missing opening viewBox')
-      await page.mouse.move(startX, startY)
-      await page.mouse.down()
-      await page.mouse.move(startX + 40, startY + 40)
-      await page.mouse.up()
-      await expect(svg).not.toHaveAttribute('viewBox', openingView)
-      const pannedView = await svg.getAttribute('viewBox')
-      if (!pannedView) throw new Error('Missing panned viewBox')
-      await page.setViewportSize({ width: viewport.width, height: viewport.height - 24 })
-      await expect(svg).toHaveAttribute('viewBox', pannedView)
-      // Pan to the tray edge, then rotate. The newly visible long axis re-centers,
-      // while the user keeps the same magnification and can still fit every piece.
-      await page.mouse.move(startX, startY)
-      await page.mouse.down()
-      await page.mouse.move(startX + viewport.width, startY + viewport.height)
-      await page.mouse.up()
-      await page.setViewportSize(
-        viewport.width === 390 ? { width: 1365, height: 768 } : { width: 390, height: 844 },
+    await page.evaluate(async () => {
+      await document.fonts.ready
+      // ResizeObserver and the retained renderer draw on the following frames.
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            resolve()
+          })
+        })
+      })
+    })
+    const canvas = page.locator('canvas.board')
+    const box = await canvas.boundingBox()
+    expect(box?.width).toBe(width)
+    expect(box?.height).toBeGreaterThan(100)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+    // Verify Canvas pixels at independently calculated reference points, without renderer internals.
+    const pieces = await canvas.evaluate((node, data) => {
+      const board = node as HTMLCanvasElement
+      const rect = board.getBoundingClientRect()
+      const workspace = data.definition.workspace
+      const scale = Math.min(
+        rect.width / (workspace.max.x - workspace.min.x),
+        rect.height / (workspace.max.y - workspace.min.y),
       )
-      await expect(svg).toHaveAttribute('viewBox', openingView)
-      await expect(page.getByRole('button', { name: 'Zoom out' })).toBeEnabled()
-      await page.setViewportSize(viewport)
-    }
-    if (viewport.width === 800) {
-      const piece = (await groups.evaluateAll(inspectPieces, fixture.definition)).find(
-        (item) => item.visible && item.selectable,
-      )
-      if (!piece) throw new Error('Missing opening piece')
-      await page.touchscreen.tap(piece.x, piece.y)
-      await expect(page.getByRole('button', { name: 'Rotate selected piece' })).toBeEnabled()
-    }
-    if (viewport.width === 768) {
-      const openingView = await svg.getAttribute('viewBox')
-      if (!openingView) throw new Error('Missing opening viewBox')
-      await page.setViewportSize({ width: 1440, height: 900 })
-      await expect(svg).not.toHaveAttribute('viewBox', openingView)
-      await page.setViewportSize(viewport)
-      await expect.poll(wholeSelectable).toBeGreaterThanOrEqual(6)
-      await page.getByRole('button', { name: 'Zoom in' }).click()
-      const chosenView = await svg.getAttribute('viewBox')
-      await page.setViewportSize({ width: 1440, height: 900 })
-      if (!chosenView) throw new Error('Missing chosen viewBox')
-      await expect(svg).toHaveAttribute('viewBox', chosenView)
-      await page.setViewportSize(viewport)
-    }
-    await page.getByRole('button', { name: 'Fit whole canvas' }).click()
-    const zoom = openingWidth / (await picture.evaluate(pictureWidth))
-    expect(zoom).toBeGreaterThan(1)
-    if (
-      [1440, 390, 1365].includes(viewport.width) ||
-      (viewport.width === 320 && viewport.height === 568)
-    )
-      expect(zoom).toBeCloseTo(1.8, 4)
-    await expect(page.getByRole('button', { name: 'Zoom out' })).toBeDisabled()
-    const pieces = await groups.evaluateAll(inspectPieces, fixture.definition)
+      const cx = (workspace.min.x + workspace.max.x) / 2,
+        cy = (workspace.min.y + workspace.max.y) / 2
+      const context = board.getContext('2d')
+      if (!context) throw new Error('Missing Canvas context')
+      return data.snapshot.groups.map((group) => {
+        const piece = data.definition.pieces.find((p) => p.pieceId === group.pieceIds[0])
+        if (!piece) throw new Error('Missing piece')
+        const a = (group.transform.rotation * Math.PI) / 180000
+        const px = piece.solvedPosition.x + piece.referencePoint.x,
+          py = piece.solvedPosition.y + piece.referencePoint.y
+        const wx = px * Math.cos(a) - py * Math.sin(a) + group.transform.translation.x
+        const wy = px * Math.sin(a) + py * Math.cos(a) + group.transform.translation.y
+        const x = rect.width / 2 + (wx - cx) * scale,
+          y = rect.height / 2 + (wy - cy) * scale
+        const pixel = context.getImageData(
+          Math.floor((x * board.width) / rect.width),
+          Math.floor((y * board.height) / rect.height),
+          1,
+          1,
+        ).data
+        return {
+          x: rect.left + x,
+          y: rect.top + y,
+          visible: x > 0 && y > 0 && x < rect.width && y < rect.height,
+          painted: pixel[3] === 255,
+        }
+      })
+    }, fixture)
     expect(pieces).toHaveLength(60)
-    expect(new Set(pieces.map((piece) => piece.id))).toEqual(
-      new Set(fixture.definition.pieces.map((piece) => piece.pieceId)),
-    )
-    expect(pieces.every((piece) => piece.visible && piece.selectable)).toBe(true)
+    expect(pieces.every((piece) => piece.visible && piece.painted)).toBe(true)
+    const first = pieces[0]
+    if (!first) throw new Error('Missing first piece')
+    await page.mouse.click(first.x, first.y)
+    await expect(canvas).toHaveAttribute('data-holding', 'true')
+    await expect(page.locator('#hold-hint')).toContainText('Click to drop')
+    await expect(page.locator('#hold-hint')).toBeVisible()
+    await expect.poll(() => canvas.boundingBox()).toEqual(box)
+    await page.mouse.click(first.x, first.y)
+    await expect(canvas).toHaveAttribute('data-holding', 'false')
+    await expect(page.locator('#hold-hint')).toBeHidden()
+    await expect.poll(() => canvas.boundingBox()).toEqual(box)
+    expect(turnRequests).toEqual([])
+    await page.touchscreen.tap(first.x, first.y)
+    await expect(page.getByRole('button', { name: 'Rotate selected piece' })).toBeEnabled()
+    await page.getByRole('button', { name: 'Zoom in' }).click()
+    await expect(page.getByRole('button', { name: 'Zoom out' })).toBeEnabled()
+    await page.getByRole('button', { name: 'Fit whole canvas' }).click()
+    await expect(page.getByRole('button', { name: 'Zoom out' })).toBeDisabled()
+    // A sibling opening/closing our turn changes the count rows through the real
+    // recovery path. It must not change the camera's CSS surface at any viewport.
+    const retainedCanvas = await canvas.elementHandle()
+    for (const open of [true, false, true, false]) {
+      ownTurn = open
+        ? {
+            schemaVersion: 1,
+            puzzleId: fixture.snapshot.puzzleId,
+            turnId: 'a62ae43d-9e3c-4ba2-9fb2-d980cf28b511',
+            turnRevision: 0,
+            generation: 0,
+            expiresAt: '2030-01-01T12:00:30Z',
+            boardVersion: fixture.snapshot.boardVersion,
+          }
+        : null
+      invalidate()
+      if (open) await expect(page.locator('#saved-count')).toBeVisible()
+      else await expect(page.locator('#saved-count')).toBeHidden()
+      await expect(page.locator('#app')).toHaveAttribute('data-connection', 'ready')
+      await expect.poll(() => canvas.boundingBox()).toEqual(box)
+      expect(
+        await retainedCanvas.evaluate(
+          (node) => node.isConnected && node === document.querySelector('canvas#board'),
+        ),
+      ).toBe(true)
+    }
     const controls = await page.locator('.board-controls button').evaluateAll((buttons) =>
       buttons.map((button) => {
         const rect = button.getBoundingClientRect()
@@ -198,27 +216,18 @@ for (const viewport of [
           rect.left + rect.width / 2,
           rect.top + rect.height / 2,
         )
-        return {
-          label: button.getAttribute('aria-label'),
-          usable:
-            rect.left >= 0 &&
-            rect.top >= 0 &&
-            rect.right <= innerWidth &&
-            rect.bottom <= innerHeight &&
-            (target === button || button.contains(target)),
-        }
+        return (
+          rect.left >= 0 &&
+          rect.top >= 0 &&
+          rect.right <= innerWidth &&
+          rect.bottom <= innerHeight &&
+          (target === button || button.contains(target))
+        )
       }),
     )
     expect(controls).toHaveLength(7)
-    expect(controls.filter((control) => !control.usable)).toEqual([])
-    if (
-      (viewport.width === 375 && viewport.height === 320) ||
-      (viewport.width === 1440 && viewport.height === 900)
-    ) {
-      await page.getByRole('button', { name: 'Zoom in' }).click()
-      await expect(page.getByRole('button', { name: 'Zoom out' })).toBeEnabled()
-      await page.getByRole('button', { name: 'Fit whole canvas' }).click()
-      await expect(page.getByRole('button', { name: 'Zoom out' })).toBeDisabled()
-    }
+    expect(controls.every(Boolean)).toBe(true)
+    expect(turnRequests).toEqual([])
+    expect(errors).toEqual([])
   })
 }

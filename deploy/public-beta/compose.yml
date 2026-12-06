@@ -21,6 +21,14 @@ services:
     ports:
       - '${WJ_BIND_IPV4:?set the approved host IPv4}:443:443'
     secrets: [cert, key, invites, internal_ca]
+    read_only: true
+    # Only generated config, PID and bounded request buffers are writable.
+    tmpfs:
+      - /etc/nginx/conf.d:rw,noexec,nosuid,nodev,size=1m,mode=0755
+      - /var/cache/nginx:rw,noexec,nosuid,nodev,size=8m,mode=0755
+      - /var/run:rw,noexec,nosuid,nodev,size=1m,mode=0755
+    pids_limit: 64
+    ulimits: { core: 0 }
     cpus: 0.50
     mem_limit: 64m
     memswap_limit: 64m
@@ -55,6 +63,11 @@ services:
       SPRING_FLYWAY_PASSWORD: ${WJ_MIGRATION_PASSWORD:?supply fresh migration credential}
       JAVA_TOOL_OPTIONS: '-XX:ActiveProcessorCount=1 -XX:MaxRAMPercentage=50'
     secrets: [internal_ca, game_cert, game_key]
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777']
+    pids_limit: 256
+    ulimits: { core: 0 }
     volumes: [writer-lock:/work]
     cpus: 1.0
     mem_limit: 512m
@@ -95,6 +108,11 @@ services:
         -Djavax.net.ssl.trustStore=/run/secrets/internal_trust_store
         -Djavax.net.ssl.trustStoreType=PKCS12
     secrets: [internal_ca, internal_trust_store, chat_key_store]
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777']
+    pids_limit: 128
+    ulimits: { core: 0 }
     cpus: 0.5
     mem_limit: 192m
     memswap_limit: 192m

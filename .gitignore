@@ -30,3 +30,25 @@ pnpm-debug.log*
 .idea/
 .DS_Store
 Thumbs.db
+
+# Deployment credentials and local recovery data belong outside this checkout.
+**/.cloudflared/
+**/.wrangler/
+**/secrets/
+**/credentials/
+*credentials*.json
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.age
+*.dump
+*.backup
+operator.env
+token.txt
+token.json
+token-*.json
+htpasswd
+.htpasswd

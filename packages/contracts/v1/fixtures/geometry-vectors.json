@@ -122,12 +122,6 @@
       }
     }
   },
-  "collision": {
-    "status": "latest provisional frontend approximation supersedes earlier 8; not an authoritative penetration rule",
-    "frontendSamplesPerCubic": 16,
-    "frontendAllowedOverlapWorldUnits": 18,
-    "frontendReferencePieceWidthWorldUnits": 100
-  },
   "connectedProgress": {
     "connectedGroupSizes": [12, 3],
     "loosePieceCount": 45,

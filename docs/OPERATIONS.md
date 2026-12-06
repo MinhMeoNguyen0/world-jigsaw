@@ -1,14 +1,14 @@
 # Operations
 
-Use [Development](DEVELOPMENT.md) for a fresh coding session. This guide is for operating an
-installation. Preserve its data, project name, credentials, TLS files, images and writer lock.
-Stop/start preserves volumes; `down -v` destroys them. A local volume is not an independent backup.
+For a coding session, use [Development](DEVELOPMENT.md). Preserve an installation's project name,
+databases, credentials, TLS, images and writer lock. Stop/start preserves volumes; `down -v` deletes
+them. A local volume is not an independent backup. Keep one writer on one host and admission closed
+during maintenance; a source update does not authorize restarting or exposing an installation.
 
 ## Full-stack development containers
 
-This separate Compose project runs web, game, chat and two databases. Check for existing containers
-and volumes first; reuse is automatic. Use a distinct `COMPOSE_PROJECT_NAME` for a separate installation
-and ensure port 8088 is free.
+This separate Compose project publishes only **http://127.0.0.1:8088**. Check existing resources;
+use a distinct `COMPOSE_PROJECT_NAME` and free port for another installation.
 
 ```sh
 docker compose -f deploy/local/compose.yml ps -a
@@ -16,9 +16,8 @@ docker compose -f deploy/local/compose.yml up --build -d
 docker compose -f deploy/local/compose.yml ps
 ```
 
-Open **http://127.0.0.1:8088** on the Docker host. Only that loopback port is published.
-A new database has no puzzle. After the databases are healthy, stop the regular writer and import the
-bundled original-landscape board once, using the same project and writer lock:
+A fresh database has no puzzle. Once healthy, stop the regular writer and import the bundled board
+using the same project/lock:
 
 ```sh
 docker compose -f deploy/local/compose.yml stop game
@@ -27,54 +26,39 @@ docker compose -f deploy/local/compose.yml run --rm --no-deps \
   --game-import-day="$(date -u +%F)" --game-import-file=/opt/board.json
 ```
 
-The one-off process keeps serving after import. In another terminal, check
-`curl -fsS http://127.0.0.1:8088/api/v1/game/current`: its puzzle ID must match `review-60.json`.
-On success, Ctrl+C the one-off process, wait for it to exit, then run:
-
-```sh
-docker compose -f deploy/local/compose.yml up -d game chat
-```
-
-An existing date or puzzle ID refuses import. This fixed fixture cannot serve another day in the
-same database; [generate a distinct board](DEVELOPMENT.md#daily-boards). Use `logs game chat` for
-errors and `stop` for shutdown with the same Compose file.
-
-Game and chat share web's network namespace: recreate all three if web is recreated. Keep one game
-writer and its writer-lock volume. Never scale it or share its database across hosts. The loopback
-setup is not a public gateway. `/api/v1/chat/config` checks chat settings; health alone does not prove play.
+The importer keeps serving. In another terminal, run
+`curl -fsS http://127.0.0.1:8088/api/v1/game/current` and match its puzzle ID to `review-60.json`.
+Then Ctrl+C the importer, wait for exit and run `docker compose -f deploy/local/compose.yml up -d game chat`.
+Existing dates/IDs refuse import; use [distinct daily boards](DEVELOPMENT.md#daily-boards) afterward.
+Use the same Compose file with `logs game chat` or `stop`. Game/chat share web's network namespace:
+recreate all three when web is recreated. Preserve the writer-lock volume; do not scale the writer.
+This loopback stack is not a public gateway; health and `/api/v1/chat/config` do not prove gameplay.
 
 ## Existing local HTTPS game
 
-[`deploy/local-game/compose.yml`](../deploy/local-game/compose.yml) is an overlay for an existing
-TLS installation, not a fresh stack. It serves `https://jigsaw.localhost/` without Basic login and
-publishes only `127.0.0.1:443`. Keep the existing certificate trust, databases, schedule and runtime images.
+[`deploy/local-game/compose.yml`](../deploy/local-game/compose.yml) overlays an **existing** TLS
+installation at `https://jigsaw.localhost/`, without Basic login, bound to `127.0.0.1:443`.
+Retain its certificate trust, databases, schedule and runtime images.
 
-1. Stage a versioned web build containing `index.html`, `assets/` and unchanged `original-landscape.svg`.
-   Precompress JS/CSS with `gzip -9c`, keeping originals; record file hashes.
-2. Render `python3 deploy/local-game/gateway-template` to an operator-owned file. Set
-   `WJ_LOCAL_GAME_WEB` and `WJ_LOCAL_GAME_TEMPLATE` to the absolute staged paths.
-3. Inspect the combined configuration with this overlay **last** in the installation's existing
-   Compose inputs. The base may still require `WJ_INVITES`, although this overlay does not mount it.
-4. During approved maintenance, stop writers, record saved-state inventory and recreate gateway,
-   game and chat together. Verify state again before readmission.
+1. Stage a versioned web build with `index.html`, `assets/` and unchanged `original-landscape.svg`.
+   Keep originals, precompress JS/CSS with `gzip -9c` and record hashes.
+2. Render `python3 deploy/local-game/gateway-template` to an operator-owned file; set absolute
+   `WJ_LOCAL_GAME_WEB` and `WJ_LOCAL_GAME_TEMPLATE` paths.
+3. Inspect existing Compose inputs with this overlay **last**. The base can still require `WJ_INVITES`.
+4. During maintenance, stop writers, inventory saved state and recreate gateway/game/chat together.
+   Verify unchanged state, trusted TLS, no Basic challenge, secure cookies, current board, Undo/Confirm,
+   allowance after reload, WSS and SSE. Wrong Host, internal identity and management routes stay closed.
 
-Check trusted TLS, no Basic challenge, Secure/HttpOnly/SameSite cookies, current board, Confirm/Undo,
-saved allowance on reload, WSS and SSE. Wrong Host, internal identity and management routes stay closed.
-Rollback removes the last overlay and restores the prior frontend/configuration with the same storage
-and images. Keep both versions until verified. Do not initialize a new cluster to update the frontend.
-
-## Packaged deployment and recovery
-
-The [standalone packet guide](../deploy/public-beta/README.md) travels with exported releases and owns
-operator settings, internal TLS, staged days, encrypted backup and isolated restore. Public exposure
-still needs the [release prerequisites](PLAN.md#before-public-release). A source update does not restart
-an installed game. Keep external admission closed during maintenance and verification.
+Rollback removes the overlay and restores the prior web/config with the same storage/images. Keep
+both versions until verified; frontend updates must not initialize a new cluster.
+The [packet guide](../deploy/public-beta/README.md) owns packaged settings, TLS, daily imports and
+backup/restore commands. Public exposure also requires [release readiness](#before-public-release).
 
 ## Windows staging connector
 
-[`deploy/windows-tunnel`](../deploy/windows-tunnel) contains the WSL2/Docker Desktop connector.
-The staging configuration is deny-only (`http_status:404`); a healthy connection does not publish the game.
-Copy the reviewed directory into a durable, operator-owned Linux directory (0700) and run there:
+[`deploy/windows-tunnel`](../deploy/windows-tunnel) is the WSL2/Docker Desktop connector. Default
+staging is deny-only (`http_status:404`); connection health does not publish the game. Copy reviewed
+files into an operator-owned Linux directory (0700), use Docker context `default` and run there:
 
 ```sh
 ./build "$PWD"
@@ -84,50 +68,42 @@ Copy the reviewed directory into a durable, operator-owned Linux directory (0700
 ./connector status
 ```
 
-Use Docker context `default`. Before updates, verify the pinned packages/images, vendor security
-advisories and allowed edge addresses. Retain `image.id` and the matching build for rollback.
-The broker uses DPAPI CurrentUser ciphertext at `%LOCALAPPDATA%\WorldJigsaw\Tunnel\staging-token.dpapi`.
-Restrict that directory, ciphertext and matching `unlock.ps1` to the chosen user and SYSTEM. The broker
-checks the helper bytes and pipes the secret into container tmpfs: never run the helper by itself,
-trace it, log headers, or place the token in arguments/environment/plaintext files. Docker administrators
-and the same Windows user are trusted; disk/pagefile/backup encryption is separate.
+Before updates, check pinned packages/images, vendor advisories and allowed edge addresses; retain
+`image.id` and matching scripts/build for rollback. DPAPI CurrentUser ciphertext lives at
+`%LOCALAPPDATA%\WorldJigsaw\Tunnel\staging-token.dpapi`. Restrict its directory, ciphertext and
+matching `unlock.ps1` to the chosen user/SYSTEM. The broker checks helper bytes and pipes the token to
+container tmpfs: never invoke the helper alone, trace it, log headers or put tokens in arguments,
+environment or plaintext files. Docker admins/the same Windows user are trusted; disk/pagefile/backup
+encryption is separate. The user service restores tmpfs credentials, but does not start WSL/Docker/game.
+Check `systemctl --user status wj-windows-tunnel-broker.service`; test sign-in, sleep/wake and cold boot.
 
-The user service restores credentials when tmpfs returns; it does not start WSL, Docker or the game.
-Check its status with `systemctl --user status wj-windows-tunnel-broker.service`. Test Windows sign-in,
-sleep/wake and cold boot on the target machine before claiming unattended availability.
-
-The optional approved `worldjigsaw.com` origin uses verified HTTPS over `/run/wj-origin/gateway.sock`,
-with no TCP origin port. Use a separate apex certificate (the localhost certificate is insufficient),
-invite roster and protected installation. Its packet requires `WJ_BETA_INSTANCE=windows-tunnel`,
+An approved `worldjigsaw.com` origin uses verified HTTPS at `/run/wj-origin/gateway.sock`, no TCP origin
+port, a separate apex certificate, invite roster and protected installation. Set `WJ_BETA_INSTANCE=windows-tunnel`,
 `WJ_BIND_IPV4=127.0.0.1`, `WJ_PUBLIC_HOST=worldjigsaw.com` and `WJ_TUNNEL_ORIGIN_CA`.
-Create `wj-windows-invite-socket`; only the gateway writes it. In the connector copy, place the approved
-public trust PEM at `trust/origin.pem`, its independently verified SHA-256 at `trust/origin.sha256`, and
-allow UID 65532 to read the PEM. After mount approval, use `./connector --origin up` and
-`./install-broker --origin`. Default staging mounts no application files.
+Create `wj-windows-invite-socket` with only gateway writing. In the connector copy, install public trust
+PEM `trust/origin.pem` (readable by UID 65532) and independently verified `trust/origin.sha256`.
+After mount approval, run `./connector --origin up` and `./install-broker --origin`.
+Default staging mounts no app files; `target.example.yml` is an offline example, not account policy.
 
-`target.example.yml` is an offline example, not remote account policy. Before public admission, the
-account owner verifies effective routes/DNS, final 404, no alternate/private routes, cache bypass and
-authentic visitor-IP forwarding. Keep canonical Host/Origin, upstream TLS and database `verify-full`.
-Verify invite challenge, cookies, artwork, WSS/SSE, current UTC board and restore readiness.
-
-To close access, restore the remote 404-only rule and remove public associations; stop the game gateway
-to end established streams. Then stop this connector without removing game data:
+The account owner verifies effective routes/DNS, final 404, no alternate/private routes, cache bypass,
+authentic visitor-IP forwarding, canonical Host/Origin, upstream TLS and DB `verify-full`. Before
+admission, check invites, cookies, artwork, WSS/SSE, current UTC board and restore readiness.
+To close access, restore remote 404-only routing, remove public associations and stop the game gateway
+(to end streams), then stop the connector without removing game data:
 
 ```sh
 systemctl --user disable --now wj-windows-tunnel-broker.service
 ./connector down
 ```
 
-For rollback, restore the previous durable scripts and retained image ID. Preserve encrypted credentials,
-socket volume and backups; credential rotation/revocation belongs to the account owner.
+Rollback restores retained scripts/image ID. Preserve encrypted credentials, socket volume and
+backups; account owners handle credential rotation/revocation.
 
 ## Revise an issued cut
 
-This maintenance path changes an open grid-9 edition to Offset ribbon without resetting its saved
-moves. Do not use it for ordinary board creation. Use matching generator/backend revisions and retain
-the issued definitions, forward manifest and rollback manifest for each database.
-
-Export this query with a read-only `psql -XqAt -v ON_ERROR_STOP=1` connection to `issued.json`:
+For an open grid-9 edition only, this changes the cut to Offset ribbon while preserving moves.
+Use matching generator/backend revisions and retain issued definitions plus forward/rollback manifests.
+Export to `issued.json` through a read-only `psql -XqAt -v ON_ERROR_STOP=1` connection:
 
 ```sql
 SELECT COALESCE(jsonb_agg(definition ORDER BY closes_at), '[]'::jsonb)
@@ -144,16 +120,56 @@ node packages/generator/src/ribbon-revisions.ts --rollback < issued.json > origi
 services/backend/gradlew -p services/backend bootJar
 ```
 
-Finish pending turns, close admission and stop the regular writer. Use its database credentials,
-runtime role and exact writer-lock directory for the temporary writer:
+Finish pending turns, close admission and stop the regular writer. With its database credentials,
+runtime role and exact writer-lock directory, run the temporary writer:
 
 ```sh
 java -jar /path/to/maintenance.jar --spring.flyway.enabled=false \
   --worldjigsaw.ribbon-revisions=/absolute/path/ribbon.json
 ```
 
-It validates source checksum, stable fields, connectivity and current placements atomically; closed
-boards are skipped. It appends definition/board versions without replacing memberships, moves or quota.
-Restart the regular writer and verify the active checksum before reopening. Clients reconnect/reload.
-Rollback uses `original-cut.json` through the same drained procedure; incompatible later placements
-reject rollback atomically, so keep the compatible cut if rejected.
+It atomically checks source checksum, stable fields, connectivity and placements, skips closed boards
+and appends definition/board versions without replacing memberships, moves or quota. Restart the
+regular writer, verify active checksum and reconnect/reload clients before admission. Rollback uses
+`original-cut.json` through the same drained procedure; incompatible later placements reject atomically.
+
+## Before public release
+
+The intended first beta is one server, unannounced; the packet is tooling, not launch approval.
+Resolve **C7** below, **C9** [identity/moderation](ARCHITECTURE.md#product-decisions-and-remaining-work), and
+**C8**: artwork curation, rights/attribution, license categories, disputed places and takedown/reserve
+behavior. Online availability is not reuse permission. Never silently replace an issued board or
+use substitution to grant new allowance.
+
+Provide approved future UTC boards and an unavailable-day policy; publish terms, privacy,
+copyright/abuse contacts and accessibility information. Establish moderation/report handling and
+implement/test [privacy](#privacy-requirements). Review origin, trusted TLS/renewal, access boundaries,
+abuse limits, capacity, monitoring, independent backup custody and rollback; complete external security review.
+Test the exact configuration on two devices using disposable data: WSS/SSE, five pending actions/sixth
+refusal, Undo, Confirm/reload/unknown replies, recovery, midnight and restart. Enable routing only after
+explicit approval. Monitor saves/rejections, commit latency, board age/future days, rollover, writer
+ownership, connections/resyncs/slow consumers, chat and host resources.
+
+## Privacy requirements
+
+These are approved requirements, **not implemented retention/deletion capabilities**:
+
+- Anonymize attribution 30 days after an identity's **first move on that puzzle**, or immediately on
+  **Delete my data**, across source events, contributions, projections, caches, queued output and archives.
+  Later moves on that puzzle may expire sooner than 30 days.
+- Use a fresh random placeholder per identity/puzzle, “A traveler” and a generic avatar. Preserve
+  anonymous totals/replay and distinct players' command IDs; no links to profiles or reserved names.
+- Serialize cleanup with projection. Reads and delayed broadcasts suppress expired attribution even
+  before cleanup completes; rebuild/replay must never restore names.
+- Delete personal sessions, keys, risk data, sanctions and relevant chat content; unlink reserved names
+  and reporter references. Deleted-message reports keep only permitted category/timestamps, atomically
+  clearing content link, reporter and resolution. Extended moderation loses author attribution at
+  30 days; necessary identity tombstones have no profile/activity links.
+- **Anonymize all restored names and linked activity before public exposure**, even if under 30 days,
+  across every projection/cache/queue. Verify anonymous rebuild/replay; do not keep a long-lived
+  deletion ledger to recover named activity. The packet launcher does not implement this policy.
+
+Test concurrent projection, delayed cleanup, two identities sharing a command ID, anonymous replay
+and restore after deletion. **C7 remains open:** operator legal identity/jurisdiction, minimum age,
+policy wording and other retention. Seven-day logs, a 400-day cookie, idle-identity cleanup and
+moderation periods were proposals, not approved defaults. Current local receipts remain indefinitely.

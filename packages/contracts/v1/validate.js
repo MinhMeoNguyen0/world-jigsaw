@@ -33,7 +33,9 @@ export function validate(type, value) {
     !validate('Allowance', value.allowance).valid
   )
     errors.push('invalid allowance')
-  if (['Confirm', 'ConfirmV2', 'PreviewAcceptedV2', 'SubscribedV2'].includes(type)) {
+  if (
+    ['Confirm', 'ConfirmV2', 'PreviewAcceptedV2', 'SubscribedV2', 'DraftUpdated'].includes(type)
+  ) {
     const ids = new Set(value.actions.map((action) => uuid(action.actionId)))
     if (ids.size !== value.actions.length) errors.push('duplicate action ID')
   }
