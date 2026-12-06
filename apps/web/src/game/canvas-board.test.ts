@@ -154,7 +154,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function harness() {
+function harness(cache = false) {
   let now = 0,
     nextFrame = 0
   let rect = { left: 20, top: 30, width: 1000, height: 800, right: 1020, bottom: 830 }
@@ -201,6 +201,31 @@ function harness() {
     isPointInStroke: (path: TestPath, x: number, y: number) =>
       path.contains(x, y, context.lineWidth / 2),
   }
+  const backingContexts: (typeof context)[] = []
+  const backings: { width: number; height: number }[] = []
+  if (cache)
+    vi.stubGlobal(
+      'OffscreenCanvas',
+      class {
+        width: number
+        height: number
+        constructor(width: number, height: number) {
+          this.width = width
+          this.height = height
+          backings.push(this)
+        }
+        getContext() {
+          const target = Object.fromEntries(
+            Object.entries(context).map(([key, value]) => [
+              key,
+              typeof value === 'function' ? vi.fn() : value,
+            ]),
+          ) as unknown as typeof context
+          backingContexts.push(target)
+          return target
+        }
+      },
+    )
   const canvas = {
     width: 300,
     height: 150,
@@ -245,6 +270,8 @@ function harness() {
     frames,
     images,
     imageError,
+    backingContexts,
+    backings,
     setTime(value: number) {
       now = value
     },
@@ -286,8 +313,137 @@ describe('display transform math', () => {
 })
 
 describe('CanvasBoard', () => {
+  it('does not schedule a frame for unchanged visual state, including repeated cursor presence', () => {
+    const h = harness(),
+      state = scene()
+    const cursor = {
+      cursorId: 'peer',
+      puzzleId: 'puzzle',
+      displayName: 'Peer',
+      position: { x: 10, y: 20 },
+      schemaVersion: 1 as const,
+      type: 'cursor.presence' as const,
+    }
+    h.board.setScene({ ...state, cursors: { peer: cursor } })
+    h.frame(100)
+    expect(h.frames.size).toBe(0)
+    h.context.clearRect.mockClear()
+    for (let i = 0; i < 20; i++) {
+      h.board.setScene({ ...state, previews: [], ownActions: [], cursors: { peer: { ...cursor } } })
+      h.frame(200 + i)
+    }
+    expect(h.context.clearRect).not.toHaveBeenCalled()
+    h.board.setScene({ ...state, cursors: { peer: { ...cursor, displayName: 'Renamed' } } })
+    h.frame(230)
+    expect(h.context.clearRect).toHaveBeenCalledOnce()
+    h.board.setScene(state)
+    h.frame(240)
+    expect(h.context.clearRect).toHaveBeenCalledTimes(2)
+  })
+
+  it('reuses the stationary picture while a local ghost moves and releases it on destroy', () => {
+    const h = harness(true),
+      state = scene()
+    const held = (x: number) => ({ ...state, ghost: { ids: ['a'], transform: pose(x) } })
+    h.board.setScene(held(100))
+    h.images[0]?.ready()
+    h.frame(0)
+    const target = h.backingContexts[0]
+    expect(target?.fill).toHaveBeenCalledTimes(2) // table and stationary b
+    expect(h.context.fill).toHaveBeenCalledOnce() // moving a
+    for (let x = 110; x <= 200; x += 10) {
+      h.board.setScene(held(x))
+      h.frame(x)
+    }
+    expect(target?.fill).toHaveBeenCalledTimes(2)
+    expect(h.context.fill).toHaveBeenCalledTimes(11)
+    expect(h.context.translate.mock.calls.at(-1)).toEqual([200, 0])
+    expect(h.backings).toHaveLength(1)
+    expect(h.backings[0]).toMatchObject({ width: 2000, height: 1600 })
+    h.board.destroy()
+    expect(h.backings[0]).toMatchObject({ width: 1, height: 1 })
+  })
+
+  it('keeps layers above an interpolating peer live, then caches the settled pose in order', () => {
+    const h = harness(true),
+      state = scene()
+    const upper: Action = {
+      ...action(pose(20)),
+      actionId: 'upper',
+      targetId: 'b',
+      affectedPieceIds: ['b'],
+    }
+    h.board.setScene(state)
+    h.frame(0)
+    h.board.setScene({ ...state, previews: [action(pose(100)), upper], ownActions: [upper] })
+    h.frame(45)
+    expect(h.context.translate.mock.calls.slice(-2)).toEqual([
+      [50, 0],
+      [20, 0],
+    ])
+    h.context.translate.mockClear()
+    h.frame(90)
+    expect(h.context.translate).not.toHaveBeenCalled()
+    expect(h.backingContexts[0]?.translate.mock.calls.slice(-2)).toEqual([
+      [100, 0],
+      [20, 0],
+    ])
+    expect(h.frames.size).toBe(0)
+    const screen = h.board.worldToScreen({ x: 150, y: 50 })
+    expect(h.board.hitTest(screen.x, screen.y)?.groupId).toBe('b')
+  })
+
+  it('refreshes cached pixels for camera, selection, image, overlay and recovery changes', () => {
+    const h = harness(true),
+      state = scene()
+    h.board.setScene(state)
+    h.frame(0)
+    const target = h.backingContexts[0]
+    const before = () => target?.clearRect.mock.calls.length ?? 0
+    const redraw = (update: () => void) => {
+      const count = before()
+      update()
+      h.frame(100)
+      expect(before()).toBe(count + 1)
+    }
+    redraw(() => h.images[0]?.ready())
+    redraw(() => {
+      h.board.setScene({ ...state, overlay: true })
+    })
+    redraw(() => {
+      h.board.setScene({
+        ...state,
+        overlay: true,
+        selected: state.game?.snapshot.groups[0] ?? null,
+      })
+    })
+    redraw(() => {
+      h.board.zoomBy(2)
+    })
+    redraw(() => {
+      h.board.panBy(20, 30)
+    })
+    redraw(() => {
+      h.resize(600, 400)
+    })
+    expect(h.backings[0]).toMatchObject({ width: 1200, height: 800 })
+    h.board.setScene({ ...state, game: null })
+    h.frame(110)
+    expect(h.board.hitTest(100, 100)).toBeNull()
+    redraw(() => {
+      h.board.setScene({ ...state, game: structuredClone(state.game) })
+    })
+    const changed = game()
+    changed.definition.image = '/other.png'
+    redraw(() => {
+      h.board.setScene(scene(changed))
+    })
+    redraw(() => h.images[1]?.ready())
+  })
+
   it('keeps local motion immediate across retained scenes and restores picking after drop', () => {
-    const h = harness(), state = scene()
+    const h = harness(),
+      state = scene()
     h.board.setScene({ ...state, ghost: { ids: ['a'], transform: pose(100) } })
     h.frame(0)
     for (let x = 110; x <= 200; x += 10) {

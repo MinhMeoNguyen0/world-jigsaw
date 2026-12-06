@@ -113,12 +113,20 @@ export class CanvasBoard {
   private center: Point = { x: 0, y: 0 }
   private frame: number | null = null
   private disposed = false
+  private backing: OffscreenCanvas | null = null
+  private backingContext: OffscreenCanvasRenderingContext2D | null = null
+  private backingDirty = true
+  private backingEnd = -1
 
   constructor(canvas: HTMLCanvasElement, onImageError?: (error: string | null) => void) {
     this.canvas = canvas
     const context = canvas.getContext('2d')
     if (!context) throw new Error('Canvas 2D context unavailable')
     this.context = context
+    if (typeof OffscreenCanvas === 'function') {
+      this.backing = new OffscreenCanvas(1, 1)
+      this.backingContext = this.backing.getContext('2d')
+    }
     this.onImageError = onImageError
     this.reducedMotion =
       typeof window.matchMedia === 'function'
@@ -144,10 +152,12 @@ export class CanvasBoard {
     const previousGame = this.retainedGame
     const previousScene = this.scene
     this.scene = scene
+    const overlayChanged = previousScene?.overlay !== scene.overlay
+    if (overlayChanged) this.backingDirty = true
     // A connection handoff may briefly have no game. Retain the picture, but hitTest
     // remains disabled until a new authoritative scene arrives.
     if (!scene.game) {
-      this.invalidate()
+      if (overlayChanged) this.invalidate()
       return
     }
     const game = scene.game
@@ -190,6 +200,7 @@ export class CanvasBoard {
       }
       this.fit()
     }
+    const previousImageSource = this.imageSource
     this.loadImage(definition.image)
     const now = performance.now()
     // Immutable game/draft branches survive cursor and local ghost movement. Only
@@ -202,7 +213,9 @@ export class CanvasBoard {
       !sameItems(previousScene.ownActions, scene.ownActions) ||
       !sameItems(previousScene.ghost?.ids ?? [], scene.ghost?.ids ?? []) ||
       idKey(previousScene.selected?.groupId ?? '') !== idKey(scene.selected?.groupId ?? '')
+    let pictureChanged = layersChanged || overlayChanged || previousImageSource !== this.imageSource
     if (layersChanged) {
+      this.backingDirty = true
       const own = new Map(scene.ownActions.map((action) => [idKey(action.actionId), action]))
       const previews = [
         ...scene.previews.filter((action) => !own.has(idKey(action.actionId))),
@@ -214,7 +227,9 @@ export class CanvasBoard {
         for (const id of action.affectedPieceIds) owners.set(idKey(id), idKey(action.actionId))
       const layers: Layer[] = []
       for (const group of game.snapshot.groups) {
-        const ids = group.pieceIds.filter((id) => !owners.has(idKey(id)) && !ghostIds.has(idKey(id)))
+        const ids = group.pieceIds.filter(
+          (id) => !owners.has(idKey(id)) && !ghostIds.has(idKey(id)),
+        )
         if (!ids.length) continue
         layers.push({
           geometry: this.geometry(ids),
@@ -281,19 +296,26 @@ export class CanvasBoard {
       this.layers = layers
     } else if (scene.ghost?.ids.length) {
       const ghost = this.layers.at(-1)
-      if (ghost?.ghost) ghost.transform = scene.ghost.transform
+      if (ghost?.ghost && !sameTransform(ghost.transform, scene.ghost.transform)) {
+        ghost.transform = scene.ghost.transform
+        pictureChanged = true
+      }
     }
     const cursors = new Map<string, Cursor>()
     for (const cursor of Object.values(scene.cursors)) {
       if (!cursor.position || idKey(cursor.puzzleId) !== idKey(game.snapshot.puzzleId)) continue
       const previous = this.cursors.get(cursor.cursorId)
-      cursors.set(cursor.cursorId, {
-        name: cursor.displayName,
-        motion: this.retarget(previous?.motion, { translation: cursor.position, rotation: 0 }, now),
-      })
+      const motion = this.retarget(
+        previous?.motion,
+        { translation: cursor.position, rotation: 0 },
+        now,
+      )
+      if (previous?.name !== cursor.displayName || previous.motion !== motion) pictureChanged = true
+      cursors.set(cursor.cursorId, { name: cursor.displayName, motion })
     }
+    if (cursors.size !== this.cursors.size) pictureChanged = true
     this.cursors = cursors
-    this.invalidate()
+    if (pictureChanged) this.invalidate()
   }
 
   screenToWorld(clientX: number, clientY: number): Point {
@@ -361,6 +383,7 @@ export class CanvasBoard {
         y: (workspace.min.y + workspace.max.y) / 2,
       }
     this.measureScale()
+    this.backingDirty = true
     this.invalidate()
   }
 
@@ -376,6 +399,7 @@ export class CanvasBoard {
       y: anchor.y - (anchor.y - this.center.y) * ratio,
     }
     this.clampCamera()
+    this.backingDirty = true
     this.invalidate()
   }
 
@@ -386,6 +410,7 @@ export class CanvasBoard {
       y: this.center.y - screenDy / this.scale,
     }
     this.clampCamera()
+    this.backingDirty = true
     this.invalidate()
   }
 
@@ -402,6 +427,9 @@ export class CanvasBoard {
       this.image.onerror = null
     }
     this.image = null
+    if (this.backing) this.backing.width = this.backing.height = 1
+    this.backing = null
+    this.backingContext = null
     this.layers = []
     this.pieces.clear()
     this.groups.clear()
@@ -423,6 +451,7 @@ export class CanvasBoard {
     if (this.canvas.height !== height) this.canvas.height = height
     this.measureScale()
     this.clampCamera()
+    this.backingDirty = true
     this.invalidate()
   }
 
@@ -487,6 +516,7 @@ export class CanvasBoard {
     }
     this.imageSource = source
     this.imageReady = false
+    this.backingDirty = true
     const epoch = ++this.imageEpoch
     if (this.image) {
       this.image.onload = null
@@ -501,12 +531,14 @@ export class CanvasBoard {
       if (this.disposed || epoch !== this.imageEpoch) return
       this.imageReady = image.naturalWidth > 0 && image.naturalHeight > 0
       this.reportImageError(this.imageReady ? null : t('game.imageUnavailable'))
+      this.backingDirty = true
       this.invalidate()
     }
     image.onerror = () => {
       if (this.disposed || epoch !== this.imageEpoch) return
       this.imageReady = false
       this.reportImageError(t('game.imageUnavailable'))
+      this.backingDirty = true
       this.invalidate()
     }
     image.src = source
@@ -519,7 +551,7 @@ export class CanvasBoard {
   }
 
   private sample(motion: Motion, now: number): Transform {
-    return this.reducedMotion?.matches
+    return this.reducedMotion?.matches || now - motion.started >= ANIMATION_MS
       ? motion.to
       : interpolateTransform(motion.from, motion.to, (now - motion.started) / ANIMATION_MS)
   }
@@ -547,7 +579,7 @@ export class CanvasBoard {
     if (!this.disposed && this.frame === null) this.frame = requestAnimationFrame(this.draw)
   }
 
-  private drawArtwork(): void {
+  private drawArtwork(context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D): void {
     if (!this.imageReady || !this.image || !this.retainedGame) return
     const bounds = this.retainedGame.definition.imageBounds
     const width = bounds.max.x - bounds.min.x,
@@ -557,28 +589,23 @@ export class CanvasBoard {
     const scale = Math.max(width / this.image.naturalWidth, height / this.image.naturalHeight)
     const drawWidth = this.image.naturalWidth * scale,
       drawHeight = this.image.naturalHeight * scale
-    this.context.save()
-    this.context.beginPath()
-    this.context.rect(bounds.min.x, bounds.min.y, width, height)
-    this.context.clip()
-    this.context.drawImage(
+    context.save()
+    context.beginPath()
+    context.rect(bounds.min.x, bounds.min.y, width, height)
+    context.clip()
+    context.drawImage(
       this.image,
       bounds.min.x + (width - drawWidth) / 2,
       bounds.min.y + (height - drawHeight) / 2,
       drawWidth,
       drawHeight,
     )
-    this.context.restore()
+    context.restore()
   }
 
-  private readonly draw = (now: number): void => {
-    this.frame = null
-    if (this.disposed) return
-    const context = this.context,
-      game = this.retainedGame
-    context.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
-    context.clearRect(0, 0, this.width, this.height)
-    if (!game) return
+  private worldTransform(
+    context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  ): void {
     context.setTransform(
       this.dpr * this.scale,
       0,
@@ -587,6 +614,11 @@ export class CanvasBoard {
       this.dpr * (this.width / 2 - this.center.x * this.scale),
       this.dpr * (this.height / 2 - this.center.y * this.scale),
     )
+  }
+
+  private drawTable(context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D): void {
+    const game = this.retainedGame
+    if (!game) return
     const play = game.definition.playSurface
     context.beginPath()
     context.roundRect(
@@ -604,10 +636,56 @@ export class CanvasBoard {
     if (this.scene?.overlay) {
       context.save()
       context.globalAlpha = 0.22
-      this.drawArtwork()
+      this.drawArtwork(context)
       context.restore()
     }
-    for (const layer of this.layers) this.drawLayer(layer, now)
+  }
+
+  private readonly draw = (now: number): void => {
+    this.frame = null
+    if (this.disposed) return
+    const context = this.context
+    context.setTransform(1, 0, 0, 1, 0, 0)
+    context.clearRect(0, 0, this.canvas.width, this.canvas.height)
+    if (!this.retainedGame) return
+    // Only cache the stationary prefix: a moving lower layer must still remain
+    // below every later layer. One viewport-sized raster is reused, never one per frame.
+    const firstMoving = this.layers.findIndex(
+      (layer) =>
+        layer.ghost ||
+        (layer.motion && !this.reducedMotion?.matches && now - layer.motion.started < ANIMATION_MS),
+    )
+    const end = firstMoving < 0 ? this.layers.length : firstMoving
+    let start = 0
+    if (this.backing && this.backingContext) {
+      const backing = this.backing,
+        target = this.backingContext
+      if (backing.width !== this.canvas.width || backing.height !== this.canvas.height) {
+        backing.width = this.canvas.width
+        backing.height = this.canvas.height
+        this.backingDirty = true
+      }
+      if (this.backingDirty || end !== this.backingEnd) {
+        target.setTransform(1, 0, 0, 1, 0, 0)
+        target.clearRect(0, 0, backing.width, backing.height)
+        this.worldTransform(target)
+        this.drawTable(target)
+        for (let index = 0; index < end; index++) {
+          const layer = this.layers[index]
+          if (layer) this.drawLayer(layer, now, target)
+        }
+        this.backingDirty = false
+        this.backingEnd = end
+      }
+      context.drawImage(backing, 0, 0)
+      start = end
+    }
+    this.worldTransform(context)
+    if (!this.backingContext) this.drawTable(context)
+    for (let index = start; index < this.layers.length; index++) {
+      const layer = this.layers[index]
+      if (layer) this.drawLayer(layer, now, context)
+    }
     for (const cursor of this.cursors.values()) this.drawCursor(cursor, now)
     const active =
       !this.reducedMotion?.matches &&
@@ -616,9 +694,12 @@ export class CanvasBoard {
     if (active) this.invalidate()
   }
 
-  private drawLayer(layer: Layer, now: number): void {
-    const context = this.context,
-      pose = this.pose(layer, now)
+  private drawLayer(
+    layer: Layer,
+    now: number,
+    context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  ): void {
+    const pose = this.pose(layer, now)
     const bounds = layer.geometry.bounds
     const corners = [
       bounds.min,
@@ -647,7 +728,7 @@ export class CanvasBoard {
     context.shadowColor = 'transparent'
     context.save()
     context.clip(layer.geometry.path)
-    this.drawArtwork()
+    this.drawArtwork(context)
     context.restore()
     context.lineJoin = 'round'
     context.lineWidth = (layer.selected ? 1.8 : 0.8) / this.scale
