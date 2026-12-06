@@ -27,6 +27,7 @@ class GameWireValidatorTest {
             .put("schemaVersion", 1)
             .put("type", "subscribe.v2")
             .put("puzzleId", id)
+            .putNull("afterBoardVersion")
             .put("includeDraftUpdates", true);
     assertThat(wire.parseStream(subscribe.toString())).isEqualTo(subscribe);
     ObjectNode cursor =

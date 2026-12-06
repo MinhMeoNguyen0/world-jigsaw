@@ -10,6 +10,7 @@ import {
   expectRetained,
   fixture,
   fitCanvas,
+  frames,
   joinPrecision,
   pixels,
   previewIds,
@@ -35,6 +36,7 @@ test(`carried Canvas piece respects the turn-base neighbor: ${scenario}`, async 
   const origin = testOrigin(testInfo)
   const peerContext = await browser.newContext({
     viewport: page.viewportSize(),
+    reducedMotion: 'reduce',
     recordVideo: { dir: testInfo.outputPath('peer-video') },
   })
   const peer = await peerContext.newPage()
@@ -94,6 +96,17 @@ test(`carried Canvas piece respects the turn-base neighbor: ${scenario}`, async 
       { hold: true, wait: false },
     )
     await expectPainted(page, [referencePoint(moving, heldPoint.transform)], background)
+    // Wait for the final remote pose before picking its neighbor; an in-flight
+    // preview can cross the click point and correctly block selection there.
+    await expect
+      .poll(
+        () =>
+          peerWire.actions().find((action) => action.affectedPieceIds.includes(moving))
+            ?.intendedTransform,
+        { timeout: 20000 },
+      )
+      .toEqual(heldPoint.transform)
+    await frames(peer)
     events.push({
       at: Date.now(),
       marker: 'owner carrying with button released before peer move',
