@@ -136,6 +136,7 @@ class DraftRules {
     if (remaining < 0 || remaining > 5) throw fail("INVALID_ACTION", "Invalid allowance");
     validator.validate(definition, snapshot);
     checkConnected(definition, snapshot);
+    LocalGeometry.validateContours(definition);
     Draft d = new Draft(definition.deepCopy(), snapshot.deepCopy(), remaining);
     for (JsonNode group : d.base.path("groups")) {
       d.groups.add(

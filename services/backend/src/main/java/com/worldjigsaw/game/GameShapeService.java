@@ -109,10 +109,6 @@ class GameShapeService {
       try {
         validator.validate(definition, snapshot);
         rules.begin(definition, snapshot, 5);
-        if (LocalGeometry.hasForbiddenOverlap(definition, snapshot))
-          throw new HttpFailure("INVALID_ACTION", "Shape would overlap existing pieces");
-      } catch (HttpFailure ex) {
-        throw ex;
       } catch (RuntimeException ex) {
         throw new HttpFailure("INVALID_ACTION", "Shape is incompatible with this board");
       }

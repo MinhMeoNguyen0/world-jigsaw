@@ -2,25 +2,19 @@ package com.worldjigsaw.game;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.Geometry;
 import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.PrecisionModel;
-import org.locationtech.jts.operation.buffer.BufferOp;
-import org.locationtech.jts.operation.buffer.BufferParameters;
 import org.locationtech.jts.operation.valid.IsValidOp;
 
 /** Provisional local-v1 geometry. This is not a transport or a complete rules engine. */
 final class LocalGeometry {
   private static final int SUBDIVISIONS = 32;
   private static final GeometryFactory FACTORY = new GeometryFactory(new PrecisionModel(1));
-  private static final BufferParameters BUFFER = new BufferParameters(8);
   private static final long COORDINATE_LIMIT = 1_000_000_000L;
 
   private record Point(long x, long y) {}
@@ -63,9 +57,16 @@ final class LocalGeometry {
     }
   }
 
-  private record Shape(Geometry polygon, double scale) {}
-
   private LocalGeometry() {}
+
+  /** Validate each stored contour independently; piece positions do not constrain other pieces. */
+  static void validateContours(JsonNode definition) {
+    for (JsonNode piece : definition.path("pieces")) {
+      var envelope = polygon(piece, new Transform(0, 0, 0)).getEnvelopeInternal();
+      if (Math.min(envelope.getWidth(), envelope.getHeight()) < 1000)
+        throw new IllegalArgumentException("unsupported piece size");
+    }
+  }
 
   static double snapToleranceUpperBound(JsonNode definition, Set<UUID> selected) {
     double maxScale = 0;
@@ -75,58 +76,6 @@ final class LocalGeometry {
       maxScale = Math.max(maxScale, Math.min(envelope.getWidth(), envelope.getHeight()));
     }
     return Math.floor(maxScale / 20.0);
-  }
-
-  /**
-   * Tests the complete proposed board, including collisions between simultaneous changes. The
-   * caller must separately validate board membership, workspace, revisions and the game rules.
-   */
-  static boolean hasForbiddenOverlap(JsonNode definition, JsonNode snapshot) {
-    Map<UUID, JsonNode> pieces = new HashMap<>();
-    for (JsonNode piece : definition.path("pieces")) {
-      if (pieces.put(BoardValidator.id(piece, "pieceId"), piece) != null) {
-        throw new IllegalArgumentException("duplicate piece");
-      }
-    }
-    Set<UUID> seen = new HashSet<>();
-    List<Shape> shapes = new ArrayList<>();
-    int groupCount = 0;
-    for (JsonNode group : snapshot.path("groups")) {
-      Transform transform = Transform.read(group.path("transform"));
-      int before = shapes.size();
-      for (JsonNode pieceId : group.path("pieceIds")) {
-        UUID id = UUID.fromString(pieceId.textValue());
-        JsonNode piece = pieces.get(id);
-        if (piece == null || !seen.add(id))
-          throw new IllegalArgumentException("invalid membership");
-        Geometry polygon = polygon(piece, transform);
-        var envelope = polygon.getEnvelopeInternal();
-        double scale = Math.min(envelope.getWidth(), envelope.getHeight());
-        if (scale < 1000) throw new IllegalArgumentException("unsupported piece size");
-        shapes.add(new Shape(polygon, scale));
-      }
-      if (shapes.size() == before) throw new IllegalArgumentException("empty group");
-      groupCount++;
-    }
-    if (seen.size() != pieces.size() || groupCount == 0) {
-      throw new IllegalArgumentException("incomplete board");
-    }
-    for (int i = 0; i < shapes.size(); i++) {
-      for (int j = i + 1; j < shapes.size(); j++) {
-        Shape a = shapes.get(i), b = shapes.get(j);
-        if (!a.polygon.getEnvelopeInternal().intersects(b.polygon.getEnvelopeInternal())) continue;
-        // Check intrusion into either piece's core so thin protrusions cannot disappear.
-        double inset = Math.floor(Math.min(a.scale, b.scale) * 19.0 / 100.0);
-        Geometry innerA = BufferOp.bufferOp(a.polygon, -inset, BUFFER);
-        Geometry innerB = BufferOp.bufferOp(b.polygon, -inset, BUFFER);
-        if (innerA.isEmpty() || innerB.isEmpty()) {
-          throw new IllegalArgumentException("unsupported thin contour");
-        }
-        if (innerA.relate(b.polygon, "T********") || innerB.relate(a.polygon, "T********"))
-          return true;
-      }
-    }
-    return false;
   }
 
   /** Snap only matching neighbors with equal quarter-turn orientation and within 5% of scale. */

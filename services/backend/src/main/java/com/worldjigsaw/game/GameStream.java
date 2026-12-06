@@ -1,6 +1,5 @@
 package com.worldjigsaw.game;
 
-import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -39,8 +38,7 @@ import org.springframework.web.socket.server.HandshakeInterceptor;
 /** Authenticated game WebSocket. Each peer has a bounded, isolated outgoing queue. */
 @Component
 class GameStream extends TextWebSocketHandler {
-  private final ObjectMapper mapper =
-      new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
+  private final ObjectMapper mapper = new ObjectMapper();
   private final GameCoordinator game;
   private final GameWireValidator wire;
   private final Clock clock;
@@ -156,34 +154,14 @@ class GameStream extends TextWebSocketHandler {
       session.close(CloseStatus.POLICY_VIOLATION);
       return;
     }
-    JsonNode envelope;
-    try {
-      envelope = mapper.readTree(message.getPayload());
-    } catch (IOException ex) {
-      peer.sendError("INVALID_REQUEST", "Invalid message", false);
-      return;
-    }
-    String type = envelope == null ? "" : envelope.path("type").asText();
-    String schema =
-        switch (type) {
-          case "subscribe" -> "Subscribe";
-          case "subscribe.v2" -> "SubscribeV2";
-          case "cursor.update" -> "CursorUpdate";
-          case "preview.submit" -> "PreviewSubmit";
-          case "heartbeat" -> "Heartbeat";
-          default -> null;
-        };
-    if (schema == null) {
-      peer.sendError("INVALID_REQUEST", "Unsupported message", false);
-      return;
-    }
     JsonNode payload;
     try {
-      payload = wire.parse(schema, message.getPayload());
+      payload = wire.parseStream(message.getPayload());
     } catch (IllegalArgumentException ex) {
       peer.sendError("INVALID_REQUEST", "Invalid message", false);
       return;
     }
+    String type = payload.path("type").asText();
     UUID puzzle = BoardValidator.id(payload, "puzzleId");
     if ("subscribe".equals(type) || "subscribe.v2".equals(type)) {
       try {
@@ -198,7 +176,8 @@ class GameStream extends TextWebSocketHandler {
             cursor,
             peer,
             "subscribe.v2".equals(type),
-            payload.path("includeTurnBase").asBoolean(false));
+            payload.path("includeTurnBase").asBoolean(false),
+            payload.path("includeDraftUpdates").asBoolean(false));
       } catch (RuntimeException ex) {
         peer.sendError(code(ex), message(ex), retryable(ex));
       }
@@ -299,12 +278,17 @@ class GameStream extends TextWebSocketHandler {
             .put("cursorId", source.id.toString())
             .put("displayName", source.displayName);
     event.set("position", position);
+    String encoded = null;
+    Instant now = clock.instant();
     for (Peer target : peers.values()) {
       if (target != source
           && target.cursorEnabled
           && puzzle.equals(target.puzzle)
-          && clock.instant().isBefore(target.expiresAt)
-          && target.queue.size() < 32) target.offer(event);
+          && now.isBefore(target.expiresAt)
+          && target.queue.size() < 32) {
+        if (encoded == null) encoded = event.toString();
+        target.offer(event, encoded);
+      }
     }
   }
 
@@ -343,6 +327,11 @@ class GameStream extends TextWebSocketHandler {
 
     @Override
     public boolean offer(JsonNode value) {
+      return offer(value, null);
+    }
+
+    @Override
+    public boolean offer(JsonNode value, String encoded) {
       if (stopped.get() || overloaded.get()) return false;
       String type = value.path("type").asText();
       if ("subscribed".equals(type) || "subscribed.v2".equals(type)) {
@@ -354,7 +343,7 @@ class GameStream extends TextWebSocketHandler {
         clearCursor(this);
         puzzle = null;
       }
-      return queue.offer(value.toString());
+      return queue.offer(encoded == null ? value.toString() : encoded);
     }
 
     void offerOrSlow(JsonNode value) {

@@ -9,7 +9,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -42,10 +41,16 @@ class GameCoordinator {
   interface Sink {
     boolean offer(JsonNode message);
 
+    /** A broadcast is encoded once; in-process consumers can keep using the structured value. */
+    default boolean offer(JsonNode message, String encoded) {
+      return offer(message);
+    }
+
     void slow();
   }
 
-  private record Subscriber(UUID subject, UUID puzzle, Sink sink, boolean v2) {}
+  private record Subscriber(
+      UUID subject, UUID puzzle, Sink sink, boolean v2, boolean draftUpdates) {}
 
   private record PendingReceipt(UUID request, String kind, JsonNode payload, Runnable apply) {}
 
@@ -229,6 +234,7 @@ class GameCoordinator {
             readAction(payload.path("action")),
             streamId);
     turn.lastSubmissionId = submissionId;
+    publishPreviews(turn, streamId, changed);
     Subscriber sender = subscribers.get(streamId);
     if (sender != null && sender.v2() && sender.subject().equals(subject)) {
       ObjectNode receipt =
@@ -273,7 +279,9 @@ class GameCoordinator {
       long generation,
       long clientSequence,
       PreviewGeneration.Action request) {
-    return preview(subject, turnId, generation, clientSequence, request, null);
+    Changed changed = preview(subject, turnId, generation, clientSequence, request, null);
+    publishPreviews(turn(subject, turnId, generation), null, changed);
+    return changed;
   }
 
   private Changed preview(
@@ -345,8 +353,7 @@ class GameCoordinator {
       DraftRules.Draft candidate =
           rules.move(turn.draft, moving, request.actionId().toString(), transform);
       JsonNode current = current(subject, turn.puzzle);
-      if (hasForbiddenOverlap(turn, candidate, current))
-        throw error("INVALID_ACTION", "Forbidden piece overlap");
+      validateDraft(candidate, current);
       List<String> targets =
           new ArrayList<>(
               selected.stream()
@@ -361,7 +368,6 @@ class GameCoordinator {
                   candidate,
                   moving,
                   targets,
-                  turn,
                   current,
                   new HashSet<>(),
                   LocalGeometry.snapToleranceUpperBound(turn.definition, actualPieces));
@@ -372,9 +378,7 @@ class GameCoordinator {
         candidate = rules.attach(candidate, currentGroup, target, merged);
         currentGroup = merged;
       }
-      // Without attachments, candidate and current are unchanged since the first check.
-      if (!order.isEmpty() && hasForbiddenOverlap(turn, candidate, current))
-        throw error("INVALID_ACTION", "Forbidden piece overlap");
+      if (!order.isEmpty()) validateDraft(candidate, current);
       List<PreviewGeneration.Action> frames = serverActions(candidate);
       List<PreviewGeneration.Preview> published =
           leases.publishBatch(subject, turnId, generation, frames);
@@ -383,8 +387,7 @@ class GameCoordinator {
       turn.lastClientSequence = clientSequence;
       turn.lastSubmissionId = null;
       turn.draftRevision++;
-      invalidateIdentity(subject, turn.puzzle, streamId);
-      for (var frame : published) emit(previewJson(frame));
+      invalidateIdentity(subject, turn.puzzle, streamId, true);
       return new Changed(published, rules.pendingCount(candidate));
     } catch (RuntimeException ex) {
       if (!added.isEmpty()) {
@@ -403,7 +406,6 @@ class GameCoordinator {
       DraftRules.Draft draft,
       String moving,
       List<String> remaining,
-      Turn turn,
       JsonNode current,
       Set<DraftRules.JoinState> visited,
       double maxTolerance) {
@@ -413,7 +415,7 @@ class GameCoordinator {
       throw error("INTERNAL_ERROR", "Join search limit reached; retry with fewer groups");
     if (remaining.isEmpty()) {
       try {
-        if (hasForbiddenOverlap(turn, draft, current)) return null;
+        validateDraft(draft, current);
         return new ArrayList<>();
       } catch (DraftRules.RuleError invalid) {
         return null;
@@ -431,8 +433,7 @@ class GameCoordinator {
       }
       List<String> rest = new ArrayList<>(remaining);
       rest.remove(target);
-      List<String> order =
-          attachmentOrder(next, merged, rest, turn, current, visited, maxTolerance);
+      List<String> order = attachmentOrder(next, merged, rest, current, visited, maxTolerance);
       if (order != null) {
         order.addFirst(target);
         return order;
@@ -441,14 +442,11 @@ class GameCoordinator {
     return null;
   }
 
-  private boolean hasForbiddenOverlap(Turn turn, DraftRules.Draft draft, JsonNode current) {
-    JsonNode snapshot = current.path("snapshot");
-    JsonNode canonical =
-        rules
-            .confirm(draft, snapshot, current.path("allowance").path("remaining").intValue())
-            .snapshot();
-    return LocalGeometry.hasForbiddenOverlap(turn.definition, canonical)
-        || LocalGeometry.hasForbiddenOverlap(turn.definition, combined(snapshot, turn, draft));
+  private void validateDraft(DraftRules.Draft draft, JsonNode current) {
+    // Keep revision, membership, workspace and quota checks for the proposed canonical result.
+    // Different groups and different players' previews may occupy the same coordinates.
+    rules.confirm(
+        draft, current.path("snapshot"), current.path("allowance").path("remaining").intValue());
   }
 
   private boolean remainingTransformsConnected(
@@ -521,6 +519,18 @@ class GameCoordinator {
       Sink sink,
       boolean v2,
       boolean includeTurnBase) {
+    subscribe(streamId, subject, puzzle, cursor, sink, v2, includeTurnBase, false);
+  }
+
+  synchronized void subscribe(
+      UUID streamId,
+      UUID subject,
+      UUID puzzle,
+      Long cursor,
+      Sink sink,
+      boolean v2,
+      boolean includeTurnBase,
+      boolean includeDraftUpdates) {
     drainLeaseClears();
     JsonNode current = v2 ? mapper.valueToTree(current(subject)) : current(subject, puzzle);
     if (!puzzle.toString().equalsIgnoreCase(current.path("snapshot").path("puzzleId").asText()))
@@ -577,7 +587,7 @@ class GameCoordinator {
       sink.slow();
       return;
     }
-    subscribers.put(streamId, new Subscriber(subject, puzzle, sink, v2));
+    subscribers.put(streamId, new Subscriber(subject, puzzle, sink, v2, v2 && includeDraftUpdates));
     if (seenSubjects.size() < 10000) seenSubjects.add(subject);
   }
 
@@ -786,10 +796,6 @@ class GameCoordinator {
               (definition, latest, remaining) -> {
                 try {
                   DraftRules.Confirmation proposal = rules.confirm(turn.draft, latest, remaining);
-                  if (LocalGeometry.hasForbiddenOverlap(
-                      definition, combined(latest, turn, turn.draft)))
-                    throw new ConfirmationJournal.Rejected(
-                        "INVALID_ACTION", "Forbidden piece overlap");
                   if (proposal.snapshot().path("boardVersion").longValue()
                       > latest.path("boardVersion").longValue())
                     changedVersion[0] = proposal.snapshot().path("boardVersion").longValue();
@@ -1061,8 +1067,7 @@ class GameCoordinator {
     DraftRules.Draft updated = rules.undo(turn.draft, actionId.toString());
     List<PreviewGeneration.Action> survivors = serverActions(updated);
     leases.validateUndoAt(subject, turnId, generation, survivors, acceptedAt);
-    if (hasForbiddenOverlap(turn, updated, current(subject, puzzle)))
-      throw error("INVALID_ACTION", "Undo would cause forbidden piece overlap");
+    validateDraft(updated, current(subject, puzzle));
     if (turn.revision == 9_007_199_254_740_991L
         || turn.draftRevision == 9_007_199_254_740_991L
         || generation == 9_007_199_254_740_991L)
@@ -1140,29 +1145,6 @@ class GameCoordinator {
     Events result = new Events(List.copyOf(events), resyncRequired);
     events.clear();
     resyncRequired = false;
-    return result;
-  }
-
-  private JsonNode combined(JsonNode snapshot, Turn changed, DraftRules.Draft replacement) {
-    Map<String, JsonNode> groups = new LinkedHashMap<>();
-    for (JsonNode g : snapshot.path("groups"))
-      groups.put(g.path("groupId").asText().toLowerCase(java.util.Locale.ROOT), g.deepCopy());
-    for (Turn turn : turns.values())
-      if (turn.puzzle.equals(changed.puzzle)) {
-        DraftRules.Draft draft = turn == changed ? replacement : turn.draft;
-        for (DraftRules.GroupView group : rules.groups(draft))
-          if (!group.actions().isEmpty()) {
-            for (String source : group.sources())
-              if (groups.remove(source) == null)
-                throw error("STALE_REVISION", "Preview source changed");
-            groups.put(
-                group.group().path("groupId").asText().toLowerCase(java.util.Locale.ROOT),
-                group.group().deepCopy());
-          }
-      }
-    ObjectNode result = snapshot.deepCopy();
-    ArrayNode values = result.putArray("groups");
-    groups.values().forEach(values::add);
     return result;
   }
 
@@ -1258,11 +1240,17 @@ class GameCoordinator {
   }
 
   private void invalidateIdentity(UUID subject, UUID puzzle, UUID exceptStream) {
+    invalidateIdentity(subject, puzzle, exceptStream, false);
+  }
+
+  private void invalidateIdentity(
+      UUID subject, UUID puzzle, UUID exceptStream, boolean preserveDraftUpdates) {
     var iterator = subscribers.entrySet().iterator();
     while (iterator.hasNext()) {
       var entry = iterator.next();
       Subscriber subscriber = entry.getValue();
       if (subscriber.v2()
+          && !(preserveDraftUpdates && subscriber.draftUpdates())
           && subscriber.subject().equals(subject)
           && subscriber.puzzle().equals(puzzle)
           && !entry.getKey().equals(exceptStream)) {
@@ -1277,6 +1265,45 @@ class GameCoordinator {
         iterator.remove();
       }
     }
+  }
+
+  /** Fence sibling edit proof before previews; only the submitting socket receives an ACK. */
+  private void publishPreviews(Turn turn, UUID exceptStream, Changed changed) {
+    ObjectNode event = null;
+    String encoded = null;
+    var iterator = subscribers.entrySet().iterator();
+    while (iterator.hasNext()) {
+      var entry = iterator.next();
+      Subscriber subscriber = entry.getValue();
+      if (!subscriber.draftUpdates()
+          || !subscriber.subject().equals(turn.subject)
+          || !subscriber.puzzle().equals(turn.puzzle)
+          || entry.getKey().equals(exceptStream)) continue;
+      if (event == null) {
+        event =
+            mapper
+                .createObjectNode()
+                .put("schemaVersion", 1)
+                .put("type", "draft.updated")
+                .put("puzzleId", turn.puzzle.toString())
+                .put("turnId", turn.id.toString())
+                .put("generation", turn.generation)
+                .put("turnRevision", turn.revision)
+                .put("draftRevision", turn.draftRevision)
+                .put("nextSequence", Math.min(turn.lastClientSequence + 1, 9_007_199_254_740_991L));
+        ArrayNode actions = event.putArray("actions");
+        for (var frame : changed.previews())
+          actions.add(previewJson(frame).path("action").deepCopy());
+        if (turn.lastSubmissionId != null)
+          event.put("lastSubmissionId", turn.lastSubmissionId.toString());
+        encoded = event.toString();
+      }
+      if (!subscriber.sink().offer(event, encoded)) {
+        subscriber.sink().slow();
+        iterator.remove();
+      }
+    }
+    for (var frame : changed.previews()) emit(previewJson(frame));
   }
 
   private void forceResyncAll(String reason) {
@@ -1302,11 +1329,13 @@ class GameCoordinator {
         event.path("puzzleId").isTextual()
             ? UUID.fromString(event.path("puzzleId").textValue())
             : null;
+    String encoded = null;
     var iterator = subscribers.entrySet().iterator();
     while (iterator.hasNext()) {
       Subscriber subscriber = iterator.next().getValue();
       if (lifecycle || subscriber.puzzle().equals(eventPuzzle)) {
-        if (!subscriber.sink().offer(event)) {
+        if (encoded == null) encoded = event.toString();
+        if (!subscriber.sink().offer(event, encoded)) {
           subscriber.sink().slow();
           iterator.remove();
         }

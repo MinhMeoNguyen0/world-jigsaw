@@ -155,6 +155,7 @@ class ConfirmationJournal {
     }
     JsonNode next = plan.snapshot;
     validator.validate(definition, next);
+    LocalGeometry.validateContours(definition);
     if (!puzzle.equals(BoardValidator.id(next, "puzzleId"))
         || next.path("definitionVersion").longValue() != definitionVersion) {
       throw new IllegalStateException("plan changed board identity");
@@ -164,11 +165,6 @@ class ConfirmationJournal {
     if ((changed && (version == MAX_SAFE || nextVersion != version + 1))
         || (!changed && (nextVersion != version || plan.charged != 0))) {
       throw new IllegalStateException("invalid board version or no-op charge");
-    }
-    if (LocalGeometry.hasForbiddenOverlap(definition, next)) {
-      JsonNode result = rejection(puzzle, command, "INVALID_ACTION", "Forbidden piece overlap");
-      saveResult(subject, puzzle, command, canonical, result);
-      return result;
     }
     if (changed) {
       saveSnapshot(puzzle, current, next);

@@ -1,6 +1,7 @@
 package com.worldjigsaw.game;
 
 import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.networknt.schema.Schema;
@@ -31,7 +32,9 @@ class GameWireValidator {
   private static final Set<String> UNIQUE_UUID_ARRAYS =
       Set.of("pieceIds", "affectedPieceIds", "removedGroupIds");
   private final ObjectMapper mapper =
-      new ObjectMapper().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
+      new ObjectMapper()
+          .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+          .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
   private final Map<String, Schema> schemas = new HashMap<>();
 
   GameWireValidator() throws IOException {
@@ -42,19 +45,40 @@ class GameWireValidator {
   }
 
   JsonNode parse(String type, String raw) {
-    if (!schemas.containsKey(type) || raw == null || raw.length() > 65536)
-      throw new IllegalArgumentException("Invalid request");
+    return validate(type, read(raw));
+  }
+
+  /** Select and validate the stream schema from the same strictly parsed document. */
+  JsonNode parseStream(String raw) {
+    JsonNode value = read(raw);
+    String type =
+        switch (value.path("type").asText()) {
+          case "subscribe" -> "Subscribe";
+          case "subscribe.v2" -> "SubscribeV2";
+          case "cursor.update" -> "CursorUpdate";
+          case "preview.submit" -> "PreviewSubmit";
+          case "heartbeat" -> "Heartbeat";
+          default -> throw new IllegalArgumentException("Invalid request");
+        };
+    return validate(type, value);
+  }
+
+  private JsonNode read(String raw) {
+    if (raw == null || raw.length() > 65536) throw new IllegalArgumentException("Invalid request");
     try {
       JsonNode value = mapper.readTree(raw);
-      if (value == null
-          || !ContractSchemas.matches(schemas.get(type), value)
-          || !uniqueIdentifiers(value)) {
-        throw new IllegalArgumentException("Invalid request");
-      }
+      if (value == null) throw new IllegalArgumentException("Invalid request");
       return value;
     } catch (IOException ex) {
       throw new IllegalArgumentException("Invalid request", ex);
     }
+  }
+
+  private JsonNode validate(String type, JsonNode value) {
+    Schema schema = schemas.get(type);
+    if (schema == null || !ContractSchemas.matches(schema, value) || !uniqueIdentifiers(value))
+      throw new IllegalArgumentException("Invalid request");
+    return value;
   }
 
   private static boolean uniqueIdentifiers(JsonNode value) {

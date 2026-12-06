@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { validateBoard, isInsideSurface } from '@world-jigsaw/contracts'
 import type { ContourSegment, Point } from '../../contracts/v1/index.js'
@@ -18,7 +19,7 @@ const options = {
   layout: 'tray' as const,
 }
 const fixture = (name: string) =>
-  readFileSync(new URL(`../fixtures/${name}.json`, import.meta.url), 'utf8')
+  readFileSync(new URL(`../fixtures/${name}.json`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 const globalPoint = (p: Point, origin: Point) => ({ x: p.x + origin.x, y: p.y + origin.y })
 const globalPath = (start: Point, segments: ContourSegment[], origin: Point) => ({
   start: globalPoint(start, origin),
@@ -199,7 +200,7 @@ test('canonical JSON and SHA-256 match a worked example', () => {
   )
 })
 test('CLI produces fixture and rejects invalid inputs', () => {
-  const cli = new URL('../src/cli.ts', import.meta.url).pathname
+  const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
   const args = [
     '--seed',
     'review-60',
@@ -444,7 +445,7 @@ for (const layout of ['compact', 'offset-ribbon'] as const)
     checkScatter(layout))
 
 test('the default CLI reproduces the grid-10 authority fixture', () => {
-  const cli = new URL('../src/cli.ts', import.meta.url).pathname
+  const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
   const args = [
     '--seed',
     'offset-fit',
@@ -473,7 +474,7 @@ test('issued grid-9 revision uses the fresh B cut with the saved identity and a 
   const opts = { ...options, columns: 3, rows: 2 }
   const { definition: issued, snapshot } = generate({ ...opts, layout: 'compact' })
   const { definition: fresh } = generate({ ...opts, layout: 'offset-ribbon' })
-  const cli = new URL('../src/ribbon-revisions.ts', import.meta.url).pathname
+  const cli = fileURLToPath(new URL('../src/ribbon-revisions.ts', import.meta.url))
   const prepare = (...args: string[]) => {
     const input = JSON.stringify([issued])
     const [revision] = JSON.parse(

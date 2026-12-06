@@ -1,0 +1,17 @@
+{
+  "config": {
+    "ingress": [
+      {
+        "hostname": "worldjigsaw.com",
+        "service": "unix+tls:/run/wj-origin/gateway.sock",
+        "originRequest": {
+          "originServerName": "worldjigsaw.com",
+          "caPool": "/run/wj-trust/origin.pem",
+          "noTLSVerify": false
+        }
+      },
+      { "service": "http_status:404" }
+    ],
+    "warp-routing": { "enabled": false }
+  }
+}

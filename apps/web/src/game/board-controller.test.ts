@@ -1,10 +1,8 @@
-import { createElement, type PointerEvent } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fixture from '../../../../packages/contracts/v1/fixtures/board-and-batch.json'
 import multiplayerFixture from '../../../../packages/generator/fixtures/surround-60.json'
 import type { Action, CurrentGame, Group } from '@world-jigsaw/contracts'
-import { useLiveBoard } from './use-live-board'
+import { createBoardController } from './board-controller'
 import type { LiveGameState } from './live-game'
 import * as moveAvailability from './move-availability'
 import * as join from './join'
@@ -12,21 +10,17 @@ import * as join from './join'
 const mock = vi.hoisted(() => ({
   state: {},
   actions: [] as Action[] | null,
+  acknowledged: null as Action[] | null,
   recoveredId: null as string | null,
   sendCursor: vi.fn(),
   recover: vi.fn(),
-  preview: vi.fn<(action: Action, resyncOnCollision?: boolean) => void>(),
+  preview: vi.fn<(action: Action) => void>(),
   undo: vi.fn(),
+  cancel: vi.fn<() => Promise<void>>(),
   begin: vi.fn<() => Promise<CurrentGame['ownTurn']>>(),
   abandon: vi.fn(),
-  effects: [] as (() => undefined | (() => void))[],
+  start: null as (() => () => void) | null,
   listener: null as ((state: LiveGameState) => void) | null,
-}))
-vi.mock('react', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('react')>()),
-  useEffect: (effect: () => undefined | (() => void)) => {
-    mock.effects.push(effect)
-  },
 }))
 vi.mock('./live-game.ts', () => ({
   LiveGame: class {
@@ -35,6 +29,9 @@ vi.mock('./live-game.ts', () => ({
     }
     provenDraft() {
       return mock.actions
+    }
+    acknowledgedDraft() {
+      return mock.acknowledged ?? mock.actions
     }
     provenDraftRevision() {
       return 0
@@ -53,6 +50,7 @@ vi.mock('./live-game.ts', () => ({
     abandonInterruptedPreview = mock.abandon
     preview = mock.preview
     undo = mock.undo
+    cancel = mock.cancel
     subscribe(listener: (state: LiveGameState) => void) {
       mock.listener = listener
       listener(mock.state as LiveGameState)
@@ -64,6 +62,7 @@ vi.mock('./live-game.ts', () => ({
       return Promise.resolve()
     }
     disconnect = vi.fn()
+    heartbeat = vi.fn()
     begin() {
       return mock.begin()
     }
@@ -113,34 +112,33 @@ function setup(override?: Partial<CurrentGame>, stateOverride?: Partial<LiveGame
     location: { origin: 'http://127.0.0.1:5173' },
     setTimeout,
     clearTimeout,
+    setInterval,
+    clearInterval,
   })
+  vi.stubGlobal('sessionStorage', { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() })
   vi.stubGlobal(
-    'DOMPoint',
-    class {
-      private x: number
-      private y: number
-      constructor(x: number, y: number) {
-        this.x = x
-        this.y = y
-      }
-      matrixTransform() {
-        return { x: this.x, y: this.y }
-      }
-    },
+    'fetch',
+    vi.fn(
+      () =>
+        new Promise<Response>(() => {
+          /* Summary stays pending in gesture tests. */
+        }),
+    ),
   )
-  let result: ReturnType<typeof useLiveBoard> | undefined
-  function Capture() {
-    result = useLiveBoard()
-    return null
+  const screenToWorld = vi.fn<(x: number, y: number) => { x: number; y: number } | null>(
+    (x, y) => ({ x, y }),
+  )
+  const board = createBoardController({
+    screenToWorld,
+  })
+  controllers.push(board)
+  mock.start = () => {
+    board.start()
+    return () => {
+      board.destroy()
+    }
   }
-  renderToStaticMarkup(createElement(Capture))
-  if (!result) throw new Error('Hook did not render')
-  const board = result
-  const matrix = { inverse: () => ({}) }
-  const getScreenCTM = vi.fn(() => matrix as unknown as DOMMatrix)
-  const setPointerCapture = vi.fn()
-  board.board.current = { getScreenCTM, setPointerCapture } as unknown as SVGSVGElement
-  return { board, getScreenCTM, matrix, group: game.snapshot.groups[0] }
+  return { board, screenToWorld, group: game.snapshot.groups[0] }
 }
 
 const pointer = (x: number, y: number) =>
@@ -150,20 +148,30 @@ const pointer = (x: number, y: number) =>
     clientX: x,
     clientY: y,
     preventDefault: vi.fn(),
-  }) as unknown as PointerEvent<SVGSVGElement>
+  }) as unknown as PointerEvent
+
+const controllers: ReturnType<typeof createBoardController>[] = []
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
 
 afterEach(() => {
+  for (const controller of controllers.splice(0)) controller.destroy()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   mock.actions = []
+  mock.acknowledged = null
   mock.recoveredId = null
   mock.preview.mockReset()
   mock.sendCursor.mockClear()
   mock.recover.mockClear()
   mock.undo.mockReset()
+  mock.cancel.mockReset()
   mock.begin.mockReset()
   mock.abandon.mockReset()
-  mock.effects = []
+  mock.start = null
   mock.listener = null
 })
 
@@ -195,14 +203,61 @@ describe('three-piece group interaction', () => {
         },
       },
     )
-    expect(board.previews).toEqual([action])
-    expect(joined.pieceIds.every((id) => board.previewed.has(id.toLowerCase()))).toBe(true)
+    expect(board.getView().previews).toEqual([action])
     expect(
-      joined.pieceIds.every((id) => board.previewOwners.get(id.toLowerCase()) === action.actionId),
+      joined.pieceIds.every((id) =>
+        board
+          .getView()
+          .previews.some((preview) =>
+            preview.affectedPieceIds.some((pieceId) => pieceId.toLowerCase() === id.toLowerCase()),
+          ),
+      ),
+    ).toBe(true)
+    expect(
+      joined.pieceIds.every((id) =>
+        board
+          .getView()
+          .previews.some(
+            (preview) =>
+              preview.actionId === action.actionId &&
+              preview.affectedPieceIds.some(
+                (pieceId) => pieceId.toLowerCase() === id.toLowerCase(),
+              ),
+          ),
+      ),
     ).toBe(true)
     board.down(pointer(10, 20), joined)
-    expect(board.pending.current).toBeNull()
+    expect(board.getView().pending).toBeNull()
     expect(mock.preview).not.toHaveBeenCalled()
+  })
+
+  it('releases a held local ghost when a sibling takes over the shared draft', async () => {
+    vi.spyOn(moveAvailability, 'canMoveGroup').mockReturnValue(true)
+    const { board, group } = setup({ ownTurn: turn })
+    const cleanup = mock.start?.()
+    board.down(pointer(10, 20), group)
+    board.move(pointer(30, 50))
+    await Promise.resolve()
+    expect(board.getView().ghost).not.toBeNull()
+    const sent = mock.preview.mock.calls.length
+    mock.actions = null
+    mock.state = {
+      ...mock.state,
+      connection: 'ready',
+      previewPending: false,
+      issue: 'This draft is being edited in another tab.',
+    }
+    mock.listener?.(mock.state as LiveGameState)
+    expect(board.getView().pending).toBeNull()
+    expect(board.getView().ghost).toBeNull()
+    expect(board.getView().dragging).toBe(false)
+    board.move(pointer(100, 120))
+    board.up(pointer(100, 120))
+    await vi.advanceTimersByTimeAsync(100)
+    expect(mock.preview).toHaveBeenCalledTimes(sent)
+    expect(mock.undo).not.toHaveBeenCalled()
+    expect(mock.recover).not.toHaveBeenCalled()
+    cleanup?.()
   })
 
   it('renders peer, own recovery, and current previews together as overlays', () => {
@@ -228,11 +283,62 @@ describe('three-piece group interaction', () => {
         },
       },
     )
-    expect(board.previews).toEqual([current, action, peer])
+    expect(board.getView().previews).toEqual([current, action, peer])
     board.down(pointer(10, 20), joined)
-    expect(board.pending.current).toBeNull()
+    expect(board.getView().pending).toBeNull()
     expect(mock.preview).not.toHaveBeenCalled()
   })
+
+  it.each(['missing', 'stale'] as const)(
+    'keeps acknowledged poses visible through proof gaps with a %s echo',
+    (echo) => {
+      const acknowledged = { ...action, actionId: 'a0000000-0000-4000-8000-000000000301' }
+      const stale = {
+        ...acknowledged,
+        actionId: acknowledged.actionId.toUpperCase(),
+        intendedTransform: {
+          ...action.intendedTransform,
+          translation: { x: 450, y: 550 },
+        },
+      }
+      const peer = { ...action, actionId: 'peer' }
+      mock.actions = [acknowledged]
+      mock.acknowledged = [acknowledged]
+      const { board, group } = setup(
+        { ownTurn: turn },
+        {
+          previews: {
+            current: {
+              puzzleId: turn.puzzleId,
+              turnId: turn.turnId,
+              generation: 1,
+              sequence: 0,
+              closed: false,
+              actions: echo === 'stale' ? { peer, [stale.actionId]: stale } : { peer },
+            },
+          },
+        },
+      )
+      const cleanup = mock.start?.()
+      expect(board.getView().previews).toEqual([peer, acknowledged])
+
+      mock.actions = null
+      mock.state = { ...mock.state, previewPending: true }
+      mock.listener?.(mock.state as LiveGameState)
+      expect(board.getView().previews).toEqual([peer, acknowledged])
+      expect(board.getView().actions).toEqual([])
+      expect(board.getView().proven).toBeNull()
+      expect(board.canMove(group)).toBe(false)
+      board.down(pointer(10, 20), group)
+      expect(board.getView().pending).toBeNull()
+
+      mock.acknowledged = null
+      mock.state = { ...mock.state, issue: 'This draft is being edited in another tab.' }
+      mock.listener?.(mock.state as LiveGameState)
+      expect(board.getView().previews).toEqual(echo === 'stale' ? [peer, stale] : [peer])
+      cleanup?.()
+    },
+  )
 
   it.each(['held', 'released'] as const)(
     'resumes an existing joined drag %s during a peer resync',
@@ -245,7 +351,7 @@ describe('three-piece group interaction', () => {
         removeItem: vi.fn(),
         setItem: vi.fn(),
       })
-      const cleanup = mock.effects[3]?.()
+      const cleanup = mock.start?.()
       board.down(pointer(10, 20), joined)
       board.move(pointer(30, 50))
       await Promise.resolve()
@@ -297,7 +403,7 @@ describe('three-piece group interaction', () => {
         removeItem: vi.fn(),
         setItem: vi.fn(),
       })
-      const cleanup = mock.effects[3]?.()
+      const cleanup = mock.start?.()
       const old = mock.state as LiveGameState
       const emit = (next: LiveGameState) => {
         mock.state = next
@@ -345,8 +451,8 @@ describe('three-piece group interaction', () => {
         expect(firstPreview()).toEqual(sent)
       } else expect(mock.preview).not.toHaveBeenCalled()
       if (lifecycle === 'released' && outcome === 'accepted')
-        expect(board.pending.current).toBeNull()
-      else expect(board.pending.current?.active).toBe(lifecycle === 'held')
+        expect(board.getView().pending).toBeNull()
+      else expect(board.getView().pending?.active).toBe(lifecycle === 'held')
       cleanup?.()
     },
   )
@@ -360,7 +466,7 @@ describe('three-piece group interaction', () => {
     mock.actions = [action]
     const { board } = setup({ ownTurn: turn })
     vi.stubGlobal('sessionStorage', { getItem: () => null, removeItem: vi.fn(), setItem: vi.fn() })
-    const cleanup = mock.effects[3]?.()
+    const cleanup = mock.start?.()
     const old = mock.state as LiveGameState
     const emit = (next: LiveGameState) => {
       mock.state = next
@@ -384,7 +490,7 @@ describe('three-piece group interaction', () => {
     emit(old)
     await Promise.resolve()
     expect(mock.preview).not.toHaveBeenCalled()
-    expect(board.pending.current).toBeNull()
+    expect(board.getView().pending).toBeNull()
     cleanup?.()
   })
 
@@ -410,7 +516,7 @@ describe('three-piece group interaction', () => {
         removeItem: vi.fn(),
         setItem: vi.fn(),
       })
-      const cleanup = mock.effects[3]?.()
+      const cleanup = mock.start?.()
       const old = mock.state as LiveGameState
       const emit = (next: LiveGameState) => {
         mock.state = next
@@ -502,7 +608,7 @@ describe('three-piece group interaction', () => {
         removeItem: vi.fn(),
         setItem: vi.fn(),
       })
-      const cleanup = mock.effects[3]?.()
+      const cleanup = mock.start?.()
       const old = mock.state as LiveGameState
       mock.preview.mockImplementation(() => {
         mock.state = { ...(mock.state as LiveGameState), previewPending: true }
@@ -557,7 +663,7 @@ describe('three-piece group interaction', () => {
         removeItem: vi.fn(),
         setItem: vi.fn(),
       })
-      const cleanup = mock.effects[3]?.()
+      const cleanup = mock.start?.()
       const old = mock.state as LiveGameState
       const emit = (next: LiveGameState) => {
         mock.state = next
@@ -636,7 +742,7 @@ describe('three-piece group interaction', () => {
         removeItem: vi.fn(),
         setItem: vi.fn(),
       })
-      const cleanup = mock.effects[3]?.()
+      const cleanup = mock.start?.()
       const old = mock.state as LiveGameState
       mock.state = { ...old, connection: 'resyncing' }
       mock.listener?.(mock.state as LiveGameState)
@@ -719,7 +825,7 @@ describe('three-piece group interaction', () => {
       removeItem: vi.fn(),
       setItem: vi.fn(),
     })
-    const cleanup = mock.effects[3]?.()
+    const cleanup = mock.start?.()
     board.down(pointer(10, 20), joined)
     board.move(pointer(30, 50))
     await Promise.resolve()
@@ -765,7 +871,7 @@ describe('three-piece group interaction', () => {
               },
     )
     await Promise.resolve()
-    expect(board.pending.current).toBeNull()
+    expect(board.getView().pending).toBeNull()
     expect(mock.abandon).toHaveBeenCalledOnce()
     expect(mock.preview).not.toHaveBeenCalled()
     cleanup?.()
@@ -782,12 +888,12 @@ describe('three-piece group interaction', () => {
         removeItem: vi.fn(),
         setItem: vi.fn(),
       })
-      const subscribeEffect = mock.effects[3]
+      const subscribeEffect = mock.start
       if (!subscribeEffect) throw new Error('Missing subscription effect')
       const cleanup = subscribeEffect()
       board.down(pointer(10, 20), joined)
       board.move(pointer(30, 50))
-      expect(board.pending.current).not.toBeNull()
+      expect(board.getView().pending).not.toBeNull()
       const old = mock.state as LiveGameState
       const view = { turn: turn, actions: [action] }
       const emit = (next: LiveGameState) => {
@@ -795,7 +901,7 @@ describe('three-piece group interaction', () => {
         mock.listener?.(next)
       }
       emit({ ...old, connection: 'disconnected', recoveryView: view })
-      expect(board.pending.current).toBeNull()
+      expect(board.getView().pending).toBeNull()
       mock.preview.mockClear()
       board.move(pointer(50, 70))
       board.up()
@@ -812,8 +918,8 @@ describe('three-piece group interaction', () => {
         })
       emit(old)
       board.down(pointer(10, 20), joined)
-      expect(board.pending.current).not.toBeNull()
-      cleanup?.()
+      expect(board.getView().pending).not.toBeNull()
+      cleanup()
     },
   )
 
@@ -825,17 +931,17 @@ describe('three-piece group interaction', () => {
       mock.actions = mode === 'draft' ? [action] : []
       const snapshot = mode === 'confirmed' ? fixture.mergedSnapshot : fixture.snapshot
       const { board } = setup({ snapshot: snapshot as CurrentGame['snapshot'], ownTurn: turn })
-      // HomePage passes the entire component to down regardless of which piece was hit.
+      // Canvas hit testing passes the entire component regardless of which piece was hit.
       const group = { ...joined, finalPosition: false }
       board.down(pointer(10, 20), group)
-      expect(board.pending.current?.action.affectedPieceIds).toEqual(joined.pieceIds)
+      expect(board.getView().pending?.action.affectedPieceIds).toEqual(joined.pieceIds)
       board.up()
-      expect(board.pending.current).toBeNull()
+      expect(board.getView().pending).toBeNull()
       expect(mock.preview).not.toHaveBeenCalled()
 
       board.down(pointer(10, 20), group)
       board.move(pointer(30, 50))
-      expect(board.pending.current?.action.affectedPieceIds).toEqual(joined.pieceIds)
+      expect(board.getView().pending?.action.affectedPieceIds).toEqual(joined.pieceIds)
       expect(mock.preview).toHaveBeenCalled()
       expect(firstPreview().affectedPieceIds).toEqual(joined.pieceIds)
       expect(firstPreview().intendedTransform.translation).toEqual({ x: 20, y: 30 })
@@ -857,7 +963,7 @@ describe('three-piece group interaction', () => {
         removeItem: vi.fn(),
         setItem: vi.fn(),
       })
-      const cleanup = mock.effects[3]?.()
+      const cleanup = mock.start?.()
       let resolveBegin!: (value: CurrentGame['ownTurn']) => void
       mock.begin.mockReturnValue(
         new Promise((resolve) => {
@@ -874,10 +980,10 @@ describe('three-piece group interaction', () => {
         mock.listener?.(next)
       }
       emit({ ...old, connection: 'resyncing' })
-      expect(board.pending.current).not.toBeNull()
+      expect(board.getView().pending).not.toBeNull()
       if (kind === 'drag') {
         board.move(pointer(100, 100))
-        expect(board.pending.current?.desired.translation).toEqual({
+        expect(board.getView().pending?.desired.translation).toEqual({
           x: group.transform.translation.x + 90,
           y: group.transform.translation.y + 80,
         })
@@ -908,11 +1014,11 @@ describe('three-piece group interaction', () => {
 
     board.down(pointer(10, 20), group)
     board.move(pointer(30, 50))
-    expect(board.pending.current?.active).toBe(true)
+    expect(board.getView().pending?.active).toBe(true)
     availability.mockReturnValue(false)
     board.rotate(group)
 
-    expect(board.pending.current?.desired.rotation).toBe(
+    expect(board.getView().pending?.desired.rotation).toBe(
       (group.transform.rotation + 90000) % 360000,
     )
   })
@@ -921,7 +1027,7 @@ describe('three-piece group interaction', () => {
     vi.spyOn(moveAvailability, 'canMoveGroup').mockReturnValue(true)
     const { board, group } = setup()
     vi.stubGlobal('sessionStorage', { getItem: () => null, removeItem: vi.fn(), setItem: vi.fn() })
-    const cleanup = mock.effects[3]?.()
+    const cleanup = mock.start?.()
     let resolveBegin!: (value: CurrentGame['ownTurn']) => void
     mock.begin.mockReturnValue(
       new Promise((resolve) => {
@@ -942,11 +1048,162 @@ describe('three-piece group interaction', () => {
     expect(mock.preview).not.toHaveBeenCalled()
     emit({ ...old, connection: 'ready', game: { ...requireGame(old), ownTurn: turn } })
     await Promise.resolve()
-    expect(board.pending.current?.active).toBe(true)
+    expect(board.getView().pending?.active).toBe(true)
     expect(firstPreview().intendedTransform.translation).toEqual({
       x: group.transform.translation.x + 90,
       y: group.transform.translation.y + 80,
     })
+    cleanup?.()
+  })
+
+  it.each(['held', 'dropped'] as const)(
+    'keeps a %s first placement visible and responsive during the initial turn handoff',
+    async (placement) => {
+      const { board, group } = setup()
+      const cleanup = mock.start?.()
+      let resolveBegin!: (value: CurrentGame['ownTurn']) => void
+      mock.begin.mockReturnValue(
+        new Promise((resolve) => {
+          resolveBegin = resolve
+        }),
+      )
+      const old = mock.state as LiveGameState
+      const emit = (next: LiveGameState) => {
+        mock.state = next
+        mock.listener?.(next)
+      }
+      board.down(pointer(10, 20), group)
+      board.move(pointer(30, 50))
+      if (placement === 'dropped') board.up(pointer(30, 50))
+      const initialGhost = board.getView().ghost
+      expect(initialGhost).not.toBeNull()
+      const acquiring = {
+        ...old,
+        connection: 'resyncing',
+        issue: 'Turn opened; synchronizing the latest board.',
+      } satisfies LiveGameState
+      emit(acquiring)
+      expect(board.getView().ghost).toEqual(initialGhost)
+      resolveBegin(turn)
+      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(100)
+      expect(board.getView().ghost).toEqual(initialGhost)
+
+      const observed: unknown[] = []
+      const unsubscribe = board.subscribe(() => observed.push(board.getView().ghost))
+      board.move(pointer(100, 110))
+      const latest = {
+        ids: group.pieceIds,
+        transform: {
+          ...group.transform,
+          translation: {
+            x: group.transform.translation.x + 90,
+            y: group.transform.translation.y + 90,
+          },
+        },
+      }
+      expect(board.getView().ghost).toEqual(placement === 'held' ? latest : initialGhost)
+      if (placement === 'held') {
+        expect(observed).toContainEqual(latest)
+        board.up(pointer(120, 140))
+      }
+      const released = board.getView().ghost
+      expect(released).not.toBeNull()
+      expect(mock.preview).not.toHaveBeenCalled()
+      expect(board.getView().actions).toEqual([])
+      expect(board.getView().remaining).toBe(5)
+      emit({
+        ...acquiring,
+        connection: 'ready',
+        issue: null,
+        game: { ...requireGame(old), ownTurn: turn },
+      })
+      await Promise.resolve()
+      expect(board.getView().ghost).toEqual(released)
+      expect(mock.preview).toHaveBeenCalledOnce()
+      expect(firstPreview().intendedTransform).toEqual(released?.transform)
+      unsubscribe()
+      cleanup?.()
+    },
+  )
+
+  it.each(['unrelated resync', 'revised source', 'different turn', 'recovery view'] as const)(
+    'hides the opening local placement after a %s',
+    async (change) => {
+      const { board, group } = setup()
+      const cleanup = mock.start?.()
+      mock.begin.mockResolvedValue(turn)
+      const old = mock.state as LiveGameState
+      const emit = (next: LiveGameState) => {
+        mock.state = next
+        mock.listener?.(next)
+      }
+      board.down(pointer(10, 20), group)
+      board.move(pointer(30, 50))
+      const acquiring = {
+        ...old,
+        connection: 'resyncing',
+        issue: 'Turn opened; synchronizing the latest board.',
+      } satisfies LiveGameState
+      emit(acquiring)
+      await Promise.resolve()
+      expect(board.getView().ghost).not.toBeNull()
+
+      const game = requireGame(old)
+      if (change === 'unrelated resync')
+        emit({ ...acquiring, issue: 'Board events require resynchronization.' })
+      else if (change === 'revised source') {
+        const snapshot = structuredClone(game.snapshot)
+        snapshot.groups[0].revision += 1
+        emit({
+          ...acquiring,
+          game: { ...game, snapshot },
+        })
+      } else if (change === 'different turn')
+        emit({
+          ...acquiring,
+          game: { ...game, ownTurn: { ...turn, generation: turn.generation + 1 } },
+        })
+      else emit({ ...acquiring, recoveryView: { turn, actions: [action] } })
+      expect(board.getView().ghost).toBeNull()
+      board.move(pointer(100, 110))
+      board.up(pointer(120, 140))
+      expect(board.getView().ghost).toBeNull()
+      expect(mock.preview).not.toHaveBeenCalled()
+      cleanup?.()
+    },
+  )
+
+  it('hides a later resync after the initial turn has been acquired', async () => {
+    const { board, group } = setup()
+    const cleanup = mock.start?.()
+    mock.begin.mockResolvedValue(turn)
+    const old = mock.state as LiveGameState
+    const emit = (next: LiveGameState) => {
+      mock.state = next
+      mock.listener?.(next)
+    }
+    board.down(pointer(10, 20), group)
+    board.move(pointer(30, 50))
+    const acquiring = {
+      ...old,
+      connection: 'resyncing',
+      issue: 'Turn opened; synchronizing the latest board.',
+    } satisfies LiveGameState
+    emit(acquiring)
+    await Promise.resolve()
+    const game = { ...requireGame(old), ownTurn: turn }
+    emit({ ...old, game })
+    await Promise.resolve()
+    expect(board.getView().ghost).not.toBeNull()
+    expect(mock.preview).toHaveBeenCalledOnce()
+
+    emit({ ...acquiring, game })
+    expect(board.getView().ghost).toBeNull()
+    board.move(pointer(100, 110))
+    board.up(pointer(120, 140))
+    expect(board.getView().ghost).toBeNull()
+    expect(mock.preview).toHaveBeenCalledOnce()
     cleanup?.()
   })
 
@@ -965,7 +1222,7 @@ describe('three-piece group interaction', () => {
         removeItem: vi.fn(),
         setItem: vi.fn(),
       })
-      const cleanup = mock.effects[3]?.()
+      const cleanup = mock.start?.()
       let resolveBegin!: (value: CurrentGame['ownTurn']) => void
       mock.begin.mockReturnValue(
         new Promise((resolve) => {
@@ -984,12 +1241,12 @@ describe('three-piece group interaction', () => {
       emit({ ...old, connection: 'resyncing' })
       if (kind === 'drag') board.up(pointer(100, 110))
       emit({ ...old, connection: 'ready' })
-      expect(board.pending.current).not.toBeNull()
+      expect(board.getView().pending).not.toBeNull()
       expect(mock.preview).not.toHaveBeenCalled()
       emit({ ...old, connection: 'resyncing' })
       resolveBegin(turn)
       await Promise.resolve()
-      expect(board.pending.current).not.toBeNull()
+      expect(board.getView().pending).not.toBeNull()
       expect(mock.preview).not.toHaveBeenCalled()
       emit({
         ...old,
@@ -1006,9 +1263,9 @@ describe('three-piece group interaction', () => {
           })
       } else {
         expect(mock.preview).not.toHaveBeenCalled()
-        expect(board.pending.current).toBeNull()
+        expect(board.getView().pending).toBeNull()
         board.down(pointer(10, 20), group)
-        expect(board.pending.current).not.toBeNull()
+        expect(board.getView().pending).not.toBeNull()
       }
       cleanup?.()
     },
@@ -1024,7 +1281,7 @@ describe('three-piece group interaction', () => {
         removeItem: vi.fn(),
         setItem: vi.fn(),
       })
-      const cleanup = mock.effects[3]?.()
+      const cleanup = mock.start?.()
       let resolveBegin!: (value: CurrentGame['ownTurn']) => void
       mock.begin.mockReturnValue(
         new Promise((resolve) => {
@@ -1045,10 +1302,10 @@ describe('three-piece group interaction', () => {
       await Promise.resolve()
       emit({ ...old, connection: 'ready' })
       await Promise.resolve()
-      expect(board.pending.current).toBeNull()
+      expect(board.getView().pending).toBeNull()
       expect(mock.preview).not.toHaveBeenCalled()
       board.down(pointer(10, 20), group)
-      expect(board.pending.current).not.toBeNull()
+      expect(board.getView().pending).not.toBeNull()
       cleanup?.()
     },
   )
@@ -1064,7 +1321,7 @@ describe('three-piece group interaction', () => {
         removeItem: vi.fn(),
         setItem: vi.fn(),
       })
-      const cleanup = mock.effects[3]?.()
+      const cleanup = mock.start?.()
       const old = mock.state as LiveGameState
       const emit = (next: LiveGameState) => {
         mock.state = next
@@ -1094,7 +1351,7 @@ describe('three-piece group interaction', () => {
     vi.spyOn(moveAvailability, 'canMoveGroup').mockReturnValue(true)
     const { board, group } = setup()
     vi.stubGlobal('sessionStorage', { getItem: () => null, removeItem: vi.fn(), setItem: vi.fn() })
-    const cleanup = mock.effects[3]?.()
+    const cleanup = mock.start?.()
     let rejectBegin!: (reason: Error) => void
     mock.begin.mockReturnValue(
       new Promise((_, reject) => {
@@ -1111,7 +1368,7 @@ describe('three-piece group interaction', () => {
     rejectBegin(new Error('begin rejected'))
     await Promise.resolve()
     await Promise.resolve()
-    expect(board.pending.current).toBeNull()
+    expect(board.getView().pending).toBeNull()
     expect(mock.preview).not.toHaveBeenCalled()
     cleanup?.()
   })
@@ -1126,7 +1383,7 @@ describe('three-piece group interaction', () => {
         removeItem: vi.fn(),
         setItem: vi.fn(),
       })
-      const cleanup = mock.effects[3]?.()
+      const cleanup = mock.start?.()
       let resolveBegin!: (value: CurrentGame['ownTurn']) => void
       mock.begin.mockReturnValue(
         new Promise((resolve) => {
@@ -1152,9 +1409,9 @@ describe('three-piece group interaction', () => {
         resolveBegin(turn)
         await Promise.resolve()
       }
-      expect(board.pending.current).toBeNull()
+      expect(board.getView().pending).toBeNull()
       board.down(pointer(10, 20), group)
-      expect(board.pending.current).not.toBeNull()
+      expect(board.getView().pending).not.toBeNull()
       cleanup?.()
     },
   )
@@ -1169,7 +1426,7 @@ describe('three-piece group interaction', () => {
         removeItem: vi.fn(),
         setItem: vi.fn(),
       })
-      const cleanup = mock.effects[3]?.()
+      const cleanup = mock.start?.()
       const old = mock.state as LiveGameState
       const emit = (next: LiveGameState) => {
         mock.state = next
@@ -1213,7 +1470,7 @@ describe('three-piece group interaction', () => {
       removeItem: vi.fn(),
       setItem: vi.fn(),
     })
-    const cleanup = mock.effects[3]?.()
+    const cleanup = mock.start?.()
     const old = mock.state as LiveGameState
     const emit = (next: LiveGameState) => {
       mock.state = next
@@ -1235,7 +1492,7 @@ describe('three-piece group interaction', () => {
     await Promise.resolve()
     if (timing === 'held') board.move(pointer(100, 110))
     await Promise.resolve()
-    expect(board.pending.current).toBeNull()
+    expect(board.getView().pending).toBeNull()
     expect(mock.begin).not.toHaveBeenCalled()
     expect(mock.preview).not.toHaveBeenCalled()
     cleanup?.()
@@ -1245,7 +1502,7 @@ describe('three-piece group interaction', () => {
     vi.spyOn(moveAvailability, 'canMoveGroup').mockReturnValue(true)
     const { board, group } = setup()
     vi.stubGlobal('sessionStorage', { getItem: () => null, removeItem: vi.fn(), setItem: vi.fn() })
-    const cleanup = mock.effects[3]?.()
+    const cleanup = mock.start?.()
     let resolveBegin!: (value: CurrentGame['ownTurn']) => void
     mock.begin.mockReturnValue(
       new Promise((resolve) => {
@@ -1267,7 +1524,7 @@ describe('three-piece group interaction', () => {
     groups[0] = { ...group, revision: group.revision + 1 }
     emit({ ...old, game: { ...game, ownTurn: turn, snapshot: { ...game.snapshot, groups } } })
     await Promise.resolve()
-    expect(board.pending.current).toBeNull()
+    expect(board.getView().pending).toBeNull()
     expect(mock.preview).not.toHaveBeenCalled()
     cleanup?.()
   })
@@ -1283,7 +1540,7 @@ describe('three-piece group interaction', () => {
         removeItem: vi.fn(),
         setItem: vi.fn(),
       })
-      const cleanup = mock.effects[3]?.()
+      const cleanup = mock.start?.()
       mock.undo.mockResolvedValue({})
       board.down(pointer(10, 20), joined)
       board.move(pointer(30, 50))
@@ -1297,66 +1554,321 @@ describe('three-piece group interaction', () => {
         mock.listener?.(next)
       }
       emit({ ...old, connection: 'disconnected', previewPending: false })
-      expect(board.pending.current?.interrupted).toBe(true)
+      expect(board.getView().pending?.interrupted).toBe(true)
       expect(mock.abandon).not.toHaveBeenCalled()
       mock.actions = [submitted]
       mock.preview.mockClear()
       emit({ ...old, connection: 'ready', previewPending: false })
       expect(mock.abandon).not.toHaveBeenCalled()
       await Promise.resolve()
-      if (outcome === 'restore') expect(mock.preview).toHaveBeenCalledWith(action, true)
+      if (outcome === 'restore') expect(mock.preview).toHaveBeenCalledWith(action)
       else expect(mock.undo).toHaveBeenCalledWith(submitted.actionId)
       cleanup?.()
     },
   )
 })
 
+describe('drag preview pacing', () => {
+  function pacedDrag() {
+    vi.spyOn(moveAvailability, 'canMoveGroup').mockReturnValue(true)
+    const turn = {
+      schemaVersion: 1,
+      puzzleId: fixture.snapshot.puzzleId,
+      turnId: fixture.confirm.turnId,
+      turnRevision: fixture.confirm.turnRevision,
+      generation: fixture.confirm.generation,
+      boardVersion: fixture.snapshot.boardVersion,
+      expiresAt: '2026-11-09T00:00:00Z',
+    } as const
+    const result = setup({ ownTurn: turn })
+    vi.stubGlobal('sessionStorage', { getItem: () => null, removeItem: vi.fn(), setItem: vi.fn() })
+    const cleanup = mock.start?.()
+    mock.preview.mockImplementation(() => {
+      mock.state = { ...(mock.state as LiveGameState), previewPending: true }
+    })
+    const emit = (patch: Partial<LiveGameState>) => {
+      mock.state = { ...(mock.state as LiveGameState), ...patch }
+      mock.listener?.(mock.state as LiveGameState)
+    }
+    const acknowledge = async () => {
+      mock.actions = [structuredClone(lastPreview())]
+      emit({ previewPending: false })
+      await Promise.resolve()
+    }
+    result.board.down(pointer(10, 20), result.group)
+    result.board.move(pointer(30, 50))
+    expect(mock.preview).toHaveBeenCalledOnce()
+    return { ...result, cleanup, acknowledge, emit }
+  }
+
+  it('keeps local movement current and sends only the latest sample every 50 ms', async () => {
+    const { board, group, acknowledge, cleanup } = pacedDrag()
+    await acknowledge()
+    await vi.advanceTimersByTimeAsync(10)
+    board.move(pointer(40, 60))
+    board.move(pointer(60, 90))
+    const latest = {
+      x: group.transform.translation.x + 50,
+      y: group.transform.translation.y + 70,
+    }
+    expect(board.getView().pending?.desired.translation).toEqual(latest)
+    expect(mock.preview).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(39)
+    expect(mock.preview).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(mock.preview).toHaveBeenCalledTimes(2)
+    expect(lastPreview().intendedTransform.translation).toEqual(latest)
+    cleanup?.()
+  })
+
+  it.each(['waiting for acknowledgment', 'waiting for timer'] as const)(
+    'flushes the release position immediately after %s without an overlapping submission',
+    async (waiting) => {
+      const { board, group, acknowledge, cleanup } = pacedDrag()
+      if (waiting === 'waiting for timer') await acknowledge()
+      await vi.advanceTimersByTimeAsync(10)
+      board.move(pointer(40, 60))
+      expect(mock.preview).toHaveBeenCalledOnce()
+      board.up(pointer(80, 100))
+      if (waiting === 'waiting for acknowledgment') {
+        expect(mock.preview).toHaveBeenCalledOnce()
+        await acknowledge()
+      }
+      expect(mock.preview).toHaveBeenCalledTimes(2)
+      expect(lastPreview().intendedTransform.translation).toEqual({
+        x: group.transform.translation.x + 70,
+        y: group.transform.translation.y + 80,
+      })
+      await acknowledge()
+      expect(board.getView().pending).toBeNull()
+      await vi.advanceTimersByTimeAsync(100)
+      expect(mock.preview).toHaveBeenCalledTimes(2)
+      cleanup?.()
+    },
+  )
+
+  it('flushes a held rotation without waiting for the drag timer', async () => {
+    const { board, group, acknowledge, cleanup } = pacedDrag()
+    await acknowledge()
+    await vi.advanceTimersByTimeAsync(10)
+    board.move(pointer(40, 60))
+    board.rotate(group)
+    expect(mock.preview).toHaveBeenCalledTimes(2)
+    expect(lastPreview().intendedTransform.rotation).toBe(
+      (group.transform.rotation + 90000) % 360000,
+    )
+    await vi.advanceTimersByTimeAsync(100)
+    expect(mock.preview).toHaveBeenCalledTimes(2)
+    cleanup?.()
+  })
+
+  it('sends the latest held position as soon as a slow acknowledgment arrives', async () => {
+    const { board, group, acknowledge, cleanup } = pacedDrag()
+    await vi.advanceTimersByTimeAsync(10)
+    board.move(pointer(40, 60))
+    await vi.advanceTimersByTimeAsync(90)
+    board.move(pointer(80, 100))
+    expect(mock.preview).toHaveBeenCalledOnce()
+    await acknowledge()
+    expect(mock.preview).toHaveBeenCalledTimes(2)
+    expect(lastPreview().intendedTransform.translation).toEqual({
+      x: group.transform.translation.x + 70,
+      y: group.transform.translation.y + 80,
+    })
+    await acknowledge()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(mock.preview).toHaveBeenCalledTimes(2)
+    cleanup?.()
+  })
+
+  it('flushes a held rotation on acknowledgment without overlapping the pending preview', async () => {
+    const { board, group, acknowledge, cleanup } = pacedDrag()
+    await vi.advanceTimersByTimeAsync(10)
+    board.move(pointer(40, 60))
+    board.rotate(group)
+    expect(mock.preview).toHaveBeenCalledOnce()
+    await acknowledge()
+    expect(mock.preview).toHaveBeenCalledTimes(2)
+    expect(lastPreview().intendedTransform.rotation).toBe(
+      (group.transform.rotation + 90000) % 360000,
+    )
+    await acknowledge()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(mock.preview).toHaveBeenCalledTimes(2)
+    cleanup?.()
+  })
+
+  it('undoes an interrupted drag without publishing its queued position', async () => {
+    const { board, acknowledge, cleanup } = pacedDrag()
+    await acknowledge()
+    mock.undo.mockResolvedValue(undefined)
+    await vi.advanceTimersByTimeAsync(10)
+    board.move(pointer(40, 60))
+    board.abort()
+    expect(mock.undo).toHaveBeenCalledWith(firstPreview().actionId)
+    await Promise.resolve()
+    expect(board.getView().pending).toBeNull()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(mock.preview).toHaveBeenCalledOnce()
+    cleanup?.()
+  })
+
+  it.each(['acknowledgment', 'timer'] as const)(
+    'stops a held move waiting for its %s before a delayed Cancel completes',
+    async (waiting) => {
+      const { board, acknowledge, cleanup } = pacedDrag()
+      if (waiting === 'timer') await acknowledge()
+      mock.cancel.mockImplementation(
+        () => new Promise<void>((resolve) => window.setTimeout(resolve, 200)),
+      )
+      await vi.advanceTimersByTimeAsync(10)
+      board.move(pointer(40, 60))
+      board.cancel()
+
+      expect(mock.cancel).toHaveBeenCalledOnce()
+      expect(board.getView()).toMatchObject({
+        pending: null,
+        ghost: null,
+        dragging: false,
+        selected: null,
+      })
+      if (waiting === 'acknowledgment') await acknowledge()
+      board.move(pointer(80, 100))
+      board.up(pointer(100, 120))
+      board.abort()
+      await vi.advanceTimersByTimeAsync(100)
+      expect(mock.preview).toHaveBeenCalledOnce()
+      expect(mock.undo).not.toHaveBeenCalled()
+      expect(mock.recover).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(100)
+      expect(board.getView().pending).toBeNull()
+      expect(board.getView().error).toBeNull()
+      expect(mock.preview).toHaveBeenCalledOnce()
+      cleanup?.()
+    },
+  )
+
+  it('keeps a canceled hold stopped after a lost response and permits Cancel retry', async () => {
+    const { board, acknowledge, cleanup } = pacedDrag()
+    await acknowledge()
+    mock.cancel.mockImplementationOnce(
+      () =>
+        new Promise<void>((_, reject) =>
+          window.setTimeout(() => {
+            reject(new Error('Cancel response lost'))
+          }, 200),
+        ),
+    )
+    await vi.advanceTimersByTimeAsync(10)
+    board.move(pointer(40, 60))
+    board.cancel()
+    await vi.advanceTimersByTimeAsync(200)
+
+    expect(board.getView().error).toContain('Cancel response lost')
+    expect(board.getView().pending).toBeNull()
+    board.move(pointer(80, 100))
+    board.up(pointer(100, 120))
+    board.abort()
+    expect(mock.preview).toHaveBeenCalledOnce()
+    expect(mock.undo).not.toHaveBeenCalled()
+    expect(mock.recover).not.toHaveBeenCalled()
+
+    mock.cancel.mockResolvedValueOnce(undefined)
+    board.cancel()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mock.cancel).toHaveBeenCalledTimes(2)
+    expect(board.getView().error).toBeNull()
+    expect(board.getView().pending).toBeNull()
+    cleanup?.()
+  })
+
+  it.each(['disconnect', 'unmount'] as const)('cancels a queued sample on %s', async (reason) => {
+    const { board, acknowledge, cleanup, emit } = pacedDrag()
+    await acknowledge()
+    await vi.advanceTimersByTimeAsync(10)
+    board.move(pointer(40, 60))
+    if (reason === 'disconnect') {
+      emit({ connection: 'disconnected' })
+      expect(board.getView().pending).toBeNull()
+    } else cleanup?.()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(mock.preview).toHaveBeenCalledOnce()
+    if (reason === 'disconnect') cleanup?.()
+  })
+
+  it('holds a queued sample during resync and publishes the latest position after handoff', async () => {
+    const { board, group, acknowledge, cleanup, emit } = pacedDrag()
+    await acknowledge()
+    await vi.advanceTimersByTimeAsync(10)
+    board.move(pointer(40, 60))
+    emit({ connection: 'resyncing' })
+    board.move(pointer(80, 100))
+    await vi.advanceTimersByTimeAsync(60)
+    expect(mock.preview).toHaveBeenCalledOnce()
+    emit({ connection: 'ready' })
+    await Promise.resolve()
+    expect(mock.preview).toHaveBeenCalledTimes(2)
+    expect(lastPreview().intendedTransform.translation).toEqual({
+      x: group.transform.translation.x + 70,
+      y: group.transform.translation.y + 80,
+    })
+    cleanup?.()
+  })
+})
+
 describe('board pointer movement', () => {
-  it('uses one coordinate conversion for cursor and drag and retains cancel recovery', () => {
-    const { board, getScreenCTM, group } = setup()
+  it('does not open a turn for pickup and drop at an unchanged position', async () => {
+    const { board, group } = setup()
     board.down(pointer(10, 20), group)
-    getScreenCTM.mockClear()
+    expect(board.getView().activeGroup).toEqual(group)
+    board.up(pointer(10, 20))
+    await vi.advanceTimersByTimeAsync(100)
+
+    expect(board.getView()).toMatchObject({
+      pending: null,
+      ghost: null,
+      dragging: false,
+      selected: group,
+      remaining: 5,
+    })
+    expect(mock.begin).not.toHaveBeenCalled()
+    expect(mock.preview).not.toHaveBeenCalled()
+    expect(mock.undo).not.toHaveBeenCalled()
+    expect(mock.cancel).not.toHaveBeenCalled()
+
+    board.down(pointer(10, 20), group)
     board.move(pointer(30, 50))
-    expect(getScreenCTM).toHaveBeenCalledTimes(1)
+    expect(mock.begin).toHaveBeenCalledOnce()
+    expect(board.getView().ghost).not.toBeNull()
+  })
+
+  it('uses one world conversion for cursor and immediate local drag', () => {
+    const { board, screenToWorld, group } = setup()
+    board.down(pointer(10, 20), group)
+    screenToWorld.mockClear()
+    board.move(pointer(30, 50))
+    expect(screenToWorld).toHaveBeenCalledTimes(1)
     expect(mock.sendCursor).toHaveBeenCalledWith({ x: 30, y: 50 })
-    expect(board.pending.current?.desired.translation).toEqual({
+    expect(board.getView().ghost?.transform.translation).toEqual({
       x: group.transform.translation.x + 20,
       y: group.transform.translation.y + 30,
     })
     board.abort()
-    expect(board.pending.current?.interrupted).toBe(true)
+    expect(board.getView().pending?.interrupted).toBe(true)
     expect(mock.recover).toHaveBeenCalledOnce()
   })
-
-  it('retries a missing cursor matrix for an active drag and keeps panning separate', () => {
-    const { board, getScreenCTM, matrix, group } = setup()
+  it('does not move a piece when the camera cannot map the point or movement is below threshold', () => {
+    const { board, screenToWorld, group } = setup()
     board.down(pointer(10, 20), group)
-    getScreenCTM.mockReset()
-    getScreenCTM
-      .mockReturnValueOnce(null as unknown as DOMMatrix)
-      .mockReturnValue(matrix as unknown as DOMMatrix)
+    screenToWorld.mockReturnValue(null)
     board.move(pointer(30, 50))
-    expect(getScreenCTM).toHaveBeenCalledTimes(2)
+    expect(board.getView().pending?.moved).toBe(false)
     expect(mock.sendCursor).not.toHaveBeenCalled()
-    expect(board.pending.current?.desired.translation.x).toBe(group.transform.translation.x + 20)
-    board.pan.current = { x: 30, y: 50, originX: 0, originY: 0, scaleX: 1, scaleY: 1 }
-    getScreenCTM.mockClear()
-    board.move(pointer(40, 60))
-    expect(getScreenCTM).toHaveBeenCalledTimes(1)
-    expect(board.pending.current?.desired.translation.x).toBe(group.transform.translation.x + 20)
-  })
-
-  it('keeps a drag unmoved when the matrix is unavailable or movement stays below the threshold', () => {
-    const { board, getScreenCTM, matrix, group } = setup()
-    board.down(pointer(10, 20), group)
-    getScreenCTM.mockReturnValue(null as unknown as DOMMatrix)
-    board.move(pointer(30, 50))
-    expect(board.pending.current?.moved).toBe(false)
-    expect(mock.sendCursor).not.toHaveBeenCalled()
-    getScreenCTM.mockReturnValue(matrix as unknown as DOMMatrix)
+    screenToWorld.mockImplementation((x, y) => ({ x, y }))
     board.move(pointer(12, 22))
-    expect(board.pending.current?.moved).toBe(false)
+    expect(board.getView().pending?.moved).toBe(false)
     board.up()
-    expect(board.pending.current).toBeNull()
+    expect(board.getView().pending).toBeNull()
   })
 })
