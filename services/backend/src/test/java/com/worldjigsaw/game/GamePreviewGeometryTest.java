@@ -22,6 +22,17 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 class GamePreviewGeometryTest {
+  private static GameBoards mockBoards() {
+    GameBoards boards = mock(GameBoards.class);
+    when(boards.currentStateFor(org.mockito.ArgumentMatchers.nullable(UUID.class)))
+        .thenAnswer(invocation -> {
+          var state = new java.util.LinkedHashMap<>(boards.currentFor(invocation.getArgument(0)));
+          state.remove("definition");
+          return state;
+        });
+    return boards;
+  }
+
   @Test
   void playersCanStackPreviewsOnSavedAndLivePositionsAtEveryQuarterTurn() throws Exception {
     for (int rotation : new int[] {0, 90000, 180000, 270000}) {
@@ -301,7 +312,7 @@ class GamePreviewGeometryTest {
       transform.put("rotation", rotation);
       group.put("finalPosition", false);
     }
-    GameBoards boards = mock(GameBoards.class);
+    GameBoards boards = mockBoards();
     Map<String, Object> current =
         new HashMap<>(
             Map.of(
@@ -395,7 +406,7 @@ class GamePreviewGeometryTest {
       if (i % 4 != 3) link(pieces, i, 1, i + 1, 3);
       if (i < 8) link(pieces, i, 2, i + 4, 0);
     }
-    GameBoards boards = mock(GameBoards.class);
+    GameBoards boards = mockBoards();
     when(boards.currentFor(org.mockito.ArgumentMatchers.nullable(UUID.class)))
         .thenReturn(
             Map.of(
@@ -501,7 +512,7 @@ class GamePreviewGeometryTest {
       unrelatedTransform.putObject("translation").put("x", 0).put("y", 0);
       unrelatedTransform.put("rotation", rotation);
       unrelated.put("finalPosition", false);
-      GameBoards boards = mock(GameBoards.class);
+      GameBoards boards = mockBoards();
       when(boards.currentFor(org.mockito.ArgumentMatchers.nullable(UUID.class)))
           .thenReturn(
               Map.of(
@@ -591,7 +602,7 @@ class GamePreviewGeometryTest {
       if (i % 5 != 4) link(pieces, i, 1, i + 1, 3);
       if (i < 10) link(pieces, i, 2, i + 5, 0);
     }
-    GameBoards boards = mock(GameBoards.class);
+    GameBoards boards = mockBoards();
     when(boards.currentFor(org.mockito.ArgumentMatchers.nullable(UUID.class)))
         .thenReturn(
             Map.of(
@@ -689,7 +700,7 @@ class GamePreviewGeometryTest {
       transform.put("rotation", 0);
       group.put("finalPosition", false);
     }
-    GameBoards boards = mock(GameBoards.class);
+    GameBoards boards = mockBoards();
     when(boards.currentFor(org.mockito.ArgumentMatchers.nullable(UUID.class)))
         .thenReturn(
             Map.of(
@@ -768,7 +779,7 @@ class GamePreviewGeometryTest {
       transform.put("rotation", 0);
       group.put("finalPosition", false);
     }
-    GameBoards boards = mock(GameBoards.class);
+    GameBoards boards = mockBoards();
     when(boards.currentFor(org.mockito.ArgumentMatchers.nullable(UUID.class)))
         .thenReturn(
             Map.of(

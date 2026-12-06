@@ -27,7 +27,8 @@ class GameWireValidatorTest {
             .put("schemaVersion", 1)
             .put("type", "subscribe.v2")
             .put("puzzleId", id)
-            .put("includeDraftUpdates", true);
+            .put("includeDraftUpdates", true)
+            .putNull("afterBoardVersion");
     assertThat(wire.parseStream(subscribe.toString())).isEqualTo(subscribe);
     ObjectNode cursor =
         mapper
@@ -40,6 +41,7 @@ class GameWireValidatorTest {
     for (String raw :
         new String[] {
           subscribe + " {}",
+          subscribe.deepCopy().without("afterBoardVersion").toString(),
           subscribe + " null",
           "{\"type\":\"heartbeat\"," + subscribe.toString().substring(1),
           subscribe.deepCopy().put("includeDraftUpdates", "yes").toString(),

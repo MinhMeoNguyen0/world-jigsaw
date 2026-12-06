@@ -25,6 +25,17 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 class GameRecoveryTest {
+  private static GameBoards mockBoards() {
+    GameBoards boards = mock(GameBoards.class);
+    when(boards.currentStateFor(org.mockito.ArgumentMatchers.nullable(UUID.class)))
+        .thenAnswer(invocation -> {
+          var state = new java.util.LinkedHashMap<>(boards.currentFor(invocation.getArgument(0)));
+          state.remove("definition");
+          return state;
+        });
+    return boards;
+  }
+
   private final ObjectMapper mapper = new ObjectMapper();
   private final UUID subject = UUID.randomUUID();
   private final Map<UUID, GameIdentityLedger.Receipt> receipts = new HashMap<>();
@@ -48,7 +59,7 @@ class GameRecoveryTest {
         mapper.readTree(Path.of("../../packages/generator/fixtures/sample-80.json").toFile());
     snapshot = board.path("snapshot");
     puzzle = UUID.fromString(snapshot.path("puzzleId").asText());
-    boards = mock(GameBoards.class);
+    boards = mockBoards();
     when(boards.currentFor(org.mockito.ArgumentMatchers.nullable(UUID.class)))
         .thenReturn(
             Map.of(
