@@ -13,6 +13,7 @@ import io
 import json
 import os
 from pathlib import Path
+import socket
 import ssl
 import subprocess
 import tarfile
@@ -24,6 +25,12 @@ import uuid
 ROOT = Path(__file__).resolve().parents[3]
 HOST = "gateway-test.invalid"
 AUTH = "Basic " + base64.b64encode(b"rehearsal:fixture-only").decode()
+
+
+class GatewayConnection(http.client.HTTPSConnection):
+    def connect(self):
+        with socket.create_connection(("127.0.0.1", self.port), self.timeout) as sock:
+            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
 def main():
@@ -94,11 +101,9 @@ def main():
             assert details["HostConfig"]["ReadonlyRootfs"]
             port = int(details["NetworkSettings"]["Ports"]["443/tcp"][0]["HostPort"])
             context = ssl.create_default_context(cafile=str(fixture / "cert"))
-            # The test socket connects to loopback; the disposable CA is still verified.
-            context.check_hostname = False
 
             def request(path="/", method="GET", headers=None, body=None, authenticated=True):
-                connection = http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=5)
+                connection = GatewayConnection(HOST, port, context=context, timeout=5)
                 values = {"Host": HOST}
                 if authenticated:
                     values["Authorization"] = AUTH
@@ -121,6 +126,12 @@ def main():
             assert status == 200, (status, body)
             assert headers["Cache-Control"] == "private, no-store"
             policy = headers["Content-Security-Policy"]
+            directives = dict(
+                (parts[0], parts[1:]) for directive in policy.split(";")
+                if (parts := directive.split())
+            )
+            assert directives["style-src"] == ["'self'"]
+            assert directives.get("font-src", directives["default-src"]) == ["'none'"]
             assert "script-src 'self'" in policy and "'unsafe-inline'" not in policy
             assert f"wss://{HOST}" in policy and "frame-ancestors 'none'" in policy
             assert headers["X-Content-Type-Options"] == "nosniff"

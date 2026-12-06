@@ -85,7 +85,6 @@ let lastCounts: { saved: number; pending: number } | null = null
 let deadline = 0
 let timeKey = ''
 let presenceKey: string | null = null
-let presenceLoading = false
 let presenceAbort: AbortController | null = null
 let lastPresence = ''
 let disposed = false
@@ -257,9 +256,11 @@ function render() {
   )
   if (state.connection === 'ready') chat.ready()
   if (presenceKey !== puzzle) {
+    presenceAbort?.abort()
     presenceKey = puzzle
     lastPresence = ''
     avatars.replaceChildren()
+    players.setAttribute('aria-busy', 'true')
     setText('online', t('presence.connecting'))
     void refreshPresence()
   }
@@ -277,12 +278,22 @@ function updateCountdown() {
   )
 }
 async function refreshPresence() {
-  if (presenceLoading || !presenceKey || disposed) return
+  if (presenceAbort || !presenceKey || disposed) return
   const key = presenceKey
-  presenceLoading = true
-  presenceAbort?.abort()
   const abort = new AbortController()
   presenceAbort = abort
+  const timeout = window.setTimeout(() => {
+    if (presenceAbort === abort) players.setAttribute('aria-busy', 'true')
+    abort.abort()
+  }, 15000)
+  abort.signal.addEventListener(
+    'abort',
+    () => {
+      window.clearTimeout(timeout)
+      if (presenceAbort === abort) presenceAbort = null
+    },
+    { once: true },
+  )
   try {
     const response = await fetch('/api/v1/game/presence?puzzleId=' + encodeURIComponent(key), {
       credentials: 'same-origin',
@@ -293,12 +304,7 @@ async function refreshPresence() {
     if (!response.ok || !validate('PresenceSnapshot', value).valid)
       throw new Error('Invalid presence')
     const snapshot = value as PresenceSnapshot
-    if (
-      abort.signal.aborted ||
-      presenceKey !== key ||
-      snapshot.puzzleId.toLowerCase() !== key.toLowerCase()
-    )
-      return
+    if (presenceAbort !== abort || snapshot.puzzleId.toLowerCase() !== key.toLowerCase()) return
     const signature = JSON.stringify(snapshot.players)
     if (signature !== lastPresence) {
       lastPresence = signature
@@ -316,9 +322,10 @@ async function refreshPresence() {
     }
     players.setAttribute('aria-busy', 'false')
   } catch {
-    if (!abort.signal.aborted && presenceKey === key) players.setAttribute('aria-busy', 'true')
+    if (presenceAbort === abort) players.setAttribute('aria-busy', 'true')
   } finally {
-    presenceLoading = false
+    window.clearTimeout(timeout)
+    if (presenceAbort === abort) presenceAbort = null
   }
 }
 const events = new AbortController()
