@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import fixture from '../../../../packages/contracts/v1/fixtures/board-and-batch.json'
-import type { Confirm, CurrentGame, Turn } from '@world-jigsaw/contracts'
+import type { Confirm, ConfirmV2, CurrentGame, Turn } from '@world-jigsaw/contracts'
 import { LiveGame, type LiveGameDependencies } from './live-game'
 import { createBoardController } from './board-controller'
 
@@ -2078,7 +2078,7 @@ describe('versioned subscription and preview receipts', () => {
     await result
   })
 
-  it('requires cancellation for a recovered draft and does not trust duplicate handoffs', async () => {
+  it('leaves a recovered draft unproven and does not trust duplicate handoffs', async () => {
     const h = harness()
     const socket = await h.start()
     socket.emit(handoff([action], 1))
@@ -2089,6 +2089,117 @@ describe('versioned subscription and preview receipts', () => {
     socket.emit(handoff())
     expect(h.client.getState().connection).not.toBe('ready')
   })
+
+  it('stops renewing after reload loses the proof for an acknowledged unsaved draft', async () => {
+    const owner = harness()
+    const ownerSocket = await owner.start()
+    ownerSocket.emit(handoff())
+    owner.client.preview(action)
+    ownerSocket.emit(accepted(0, 1))
+    expect(owner.client.provenDraft()).toEqual([action])
+    expect(owner.client.getState().pendingSave).toBeNull()
+    owner.client.disconnect()
+
+    const reloaded = harness()
+    reloaded.setGame({ ...current, ownTurn: turn })
+    const socket = await reloaded.start()
+    socket.emit(handoff([action], 1))
+    const sent = [...socket.sent]
+    for (let tick = 0; tick < 8; tick++) reloaded.client.heartbeat()
+    expect(socket.sent).toEqual(sent)
+    expect(reloaded.client.provenDraft()).toBeNull()
+    await expect(reloaded.client.save()).rejects.toThrow('not ready')
+
+    reloaded.setGame(current)
+    socket.emit({
+      schemaVersion: 1,
+      type: 'previewCleared',
+      puzzleId,
+      turnId: turn.turnId,
+      generation: turn.generation,
+      reason: 'expired',
+    })
+    await vi.waitFor(() => expect(reloaded.sockets).toHaveLength(2))
+    const next = socketAt(reloaded.sockets, 1)
+    next.open()
+    next.emit({ ...handoff(), ownTurn: null, draftRevision: null })
+    expect(reloaded.client.getState().game?.ownTurn).toBeNull()
+    expect(reloaded.client.getState().issue).toBeNull()
+    expect(reloaded.client.getState().game?.allowance).toEqual(current.allowance)
+    reloaded.client.disconnect()
+  })
+
+  it('renews an initializing and active owner while a sibling remains an observer', async () => {
+    const owner = harness()
+    const sibling = harness()
+    const ownerSocket = await owner.start()
+    const siblingSocket = await sibling.start()
+    ownerSocket.emit(handoff())
+    siblingSocket.emit(handoff())
+    const heartbeat = {
+      schemaVersion: 1,
+      type: 'heartbeat',
+      puzzleId,
+      turnId: turn.turnId,
+      generation: turn.generation,
+    }
+    owner.client.heartbeat()
+    expect(ownerSocket.sent.at(-1)).toEqual(heartbeat)
+    owner.client.preview(action)
+    owner.client.heartbeat()
+    expect(ownerSocket.sent.at(-1)).toEqual(heartbeat)
+    ownerSocket.emit(accepted(0, 1))
+    siblingSocket.emit(draftUpdated(1))
+    const observerSent = [...siblingSocket.sent]
+    for (let tick = 0; tick < 8; tick++) {
+      const sent = ownerSocket.sent.length
+      owner.client.heartbeat()
+      sibling.client.heartbeat()
+      expect(ownerSocket.sent).toHaveLength(sent + 1)
+      expect(ownerSocket.sent.at(-1)).toEqual(heartbeat)
+    }
+    expect(siblingSocket.sent).toEqual(observerSent)
+    expect(owner.client.provenDraft()).toEqual([action])
+    expect(sibling.client.provenDraft()).toBeNull()
+    owner.client.disconnect()
+    sibling.client.disconnect()
+  })
+
+  it.each(['same turn', 'puzzle', 'turn', 'generation', 'turn revision'] as const)(
+    'renews a restored pending save only for its own lease: %s',
+    async (match) => {
+      const h = harness()
+      const pending: ConfirmV2 = {
+        ...fixture.confirm,
+        schemaVersion: 1,
+        draftRevision: 1,
+        actions: [action],
+      }
+      const otherId = '00000000-0000-4000-8000-000000000099'
+      if (match === 'puzzle') pending.puzzleId = otherId
+      if (match === 'turn') pending.turnId = otherId
+      if (match === 'generation') pending.generation++
+      if (match === 'turn revision') pending.turnRevision++
+      h.client.restorePendingSave(pending)
+      const socket = await h.start()
+      socket.emit(handoff([action], 1))
+      expect(h.client.provenDraft()).toBeNull()
+      const sent = socket.sent.length
+      h.client.heartbeat()
+      expect(socket.sent).toHaveLength(sent + (match === 'same turn' ? 1 : 0))
+      expect(h.client.getState().pendingSave).toEqual(pending)
+      if (match === 'same turn') {
+        expect(socket.sent.at(-1)).toMatchObject({ type: 'heartbeat', turnId: turn.turnId })
+        h.setCommandReply(Promise.resolve(confirmed()))
+        await expect(h.client.save()).resolves.toMatchObject({ outcome: 'confirmed' })
+        const request = h.fetcher.mock.calls.find(([path]) =>
+          String(path).endsWith(`/turns/${turn.turnId}/save`),
+        )
+        expect(JSON.parse(String(request?.[1]?.body))).toEqual(pending)
+      }
+      h.client.disconnect()
+    },
+  )
 
   it('resynchronizes on a receipt that reveals another tab changed the draft', async () => {
     const h = harness()

@@ -130,6 +130,33 @@ try {
   await ready(sibling)
   assert.equal(ws.handoff.ownTurn, null)
   assert.equal(wb.handoff.ownTurn, null)
+  const turnRoute = '/api/v1/game/turns/00000000-0000-4000-8000-000000000001'
+  for (const [allowedMethod, path] of [
+    ['POST', `${turnRoute}/save`],
+    ['GET', '/api/v1/game/moves/latest'],
+    ['POST', '/api/v1/game/moves/undo'],
+  ]) {
+    for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS']) {
+      if (method === allowedMethod) continue
+      const response = await a.request.fetch(new URL(path, origin).href, { method })
+      assert.equal(response.status(), 404, `${method} ${path} must remain private`)
+    }
+  }
+  for (const [method, path] of [
+    ['POST', `${turnRoute}/confirm`],
+    ['POST', '/api/v1/game/turns/invalid/save'],
+    ['POST', `${turnRoute}/save/extra`],
+    ['GET', '/api/v1/game/moves/latest/extra'],
+    ['POST', '/api/v1/game/moves/undo/extra'],
+    ['GET', '/api/v1/session/identity'],
+  ]) {
+    const response = await a.request.fetch(new URL(path, origin).href, { method })
+    assert.equal(response.status(), 404, `${method} ${path} must remain private`)
+  }
+  const latest = await a.request.get(
+    new URL(`/api/v1/game/moves/latest?puzzleId=${fixture.snapshot.puzzleId}`, origin).href,
+  )
+  assert.equal(latest.status(), 200)
   for (const viewport of [
     { width: 1440, height: 900 },
     { width: 700, height: 500 },
@@ -223,6 +250,15 @@ try {
   await expectRetainedChat(b, retainedPeerChat, 'independent')
   await expectRetainedChat(sibling, retainedSiblingChat, 'sibling')
   await checkpoint('same identity continuous carry zero resync')
+  const ownerExpiry = Date.parse((await currentGame(a)).ownTurn.expiresAt)
+  const observerFrames = ws.outgoing.length
+  await expect
+    .poll(async () => Date.parse((await currentGame(a)).ownTurn.expiresAt), { timeout: 15000 })
+    .toBeGreaterThan(ownerExpiry)
+  assert.deepEqual(
+    ws.outgoing.slice(observerFrames).filter((frame) => frame.type === 'heartbeat'),
+    [],
+  )
   const dropPoint = view.screen(destination)
   await a.mouse.click(dropPoint.x, dropPoint.y)
   await expect(a.locator('canvas#board')).toHaveAttribute('data-holding', 'false')
@@ -325,9 +361,9 @@ try {
   await ready(a, false)
   await drag(a, wa, pieces[0], { x: -300000, y: 200000 })
   const [movement] = await saved(a, wa, 15, 2)
-  const final = await currentGame(b)
-  assert.deepEqual(group(final.snapshot, pieces[0]).transform, movement.intendedTransform)
-  assert.ok(group(final.snapshot, pieces[0]).pieceIds.includes(pieces[1]))
+  const moved = await currentGame(b)
+  assert.deepEqual(group(moved.snapshot, pieces[0]).transform, movement.intendedTransform)
+  assert.ok(group(moved.snapshot, pieces[0]).pieceIds.includes(pieces[1]))
   await checkpoint('joined group durable Undo splits and subsequent movement persists')
   await undoSaved(b, 4)
   await drag(b, wb, pieces[0], { x: 900000, y: 200000 })
@@ -339,7 +375,53 @@ try {
   assert.equal(conflict.error.code, 'STALE_REVISION')
   assert.deepEqual((await currentGame(a)).snapshot, otherPlayersMove.snapshot)
   await checkpoint('Undo cannot overwrite a subsequent other-player move')
+
+  await ready(a, false)
+  const savesBeforeReload = wa.saves.length
+  const recoveryTarget = { x: 1400000, y: 650000 }
+  await drag(a, wa, pieces[2], recoveryTarget, { hold: true })
+  await expect
+    .poll(() => wa.accepted.some((action) => action.affectedPieceIds.includes(pieces[2])))
+    .toBe(true)
+  const abandoned = (await currentGame(a)).ownTurn
+  await a.route('**/api/v1/game/turns/*/undo', (route) => route.abort())
+  await a.reload()
+  await ready(a, false)
+  await a.unroute('**/api/v1/game/turns/*/undo')
+  assert.equal(wa.handoff.ownTurn.turnId, abandoned.turnId)
+  assert.ok(wa.handoff.actions.length > 0)
+  assert.equal(wa.saves.length, savesBeforeReload)
+  const reloadedFrames = wa.outgoing.length
+  const siblingFrames = ws.outgoing.length
+  await expect.poll(async () => (await currentGame(a)).ownTurn, { timeout: 45000 }).toBeNull()
+  await expect.poll(() => wa.handoff.ownTurn).toBeNull()
+  await expect
+    .poll(() =>
+      wb.incoming.some(
+        (frame) =>
+          frame.type === 'previewCleared' &&
+          frame.turnId === abandoned.turnId &&
+          frame.reason === 'expired',
+      ),
+    )
+    .toBe(true)
+  for (const [wire, start] of [
+    [wa, reloadedFrames],
+    [ws, siblingFrames],
+  ])
+    assert.deepEqual(
+      wire.outgoing.slice(start).filter((frame) => frame.type === 'heartbeat'),
+      [],
+    )
+  assert.deepEqual((await currentGame(a)).snapshot, otherPlayersMove.snapshot)
+  await drag(a, wa, pieces[2], recoveryTarget)
+  await saved(a, wa, 18, 3)
+  assert.notEqual(wa.saves.at(-1).payload.turnId, abandoned.turnId)
+  await undoSaved(a, 2)
+  await checkpoint('reload before save expires abandoned locks and restores editing')
+
   assert.deepEqual(errors, [])
+  const final = await currentGame(b)
   report.finalBoardVersion = final.snapshot.boardVersion
   report.allowances = { actor: (await currentGame(a)).allowance, independent: final.allowance }
   report.chat = {

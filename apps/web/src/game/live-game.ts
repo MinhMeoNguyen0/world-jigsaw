@@ -1004,7 +1004,7 @@ export class LiveGame {
           puzzleUnavailable: false,
           previewPending: false,
           issue: this.uncertainDraft
-            ? 'Recovered draft is uncertain; cancel it before editing.'
+            ? 'Recovered draft is uncertain; waiting for its lease to expire.'
             : null,
         })
       } else if (type === 'cursor.presence') {
@@ -1430,6 +1430,16 @@ export class LiveGame {
   /** Renew the active turn while the integrating UI is open. */
   heartbeat() {
     const turn = this.turn()
+    const pending = this.state.pendingSave
+    if (
+      this.uncertainDraft &&
+      (!pending ||
+        !sameId(pending.puzzleId, turn.puzzleId) ||
+        !sameId(pending.turnId, turn.turnId) ||
+        pending.generation !== turn.generation ||
+        pending.turnRevision !== turn.turnRevision)
+    )
+      return
     if (!this.socket) throw new Error('Game stream is not connected')
     this.socket.send(
       JSON.stringify({
