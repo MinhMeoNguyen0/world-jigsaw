@@ -85,9 +85,10 @@ PEM `trust/origin.pem` (readable by UID 65532) and independently verified `trust
 After mount approval, run `./connector --origin up` and `./install-broker --origin`.
 Default staging mounts no app files; `target.example.yml` is an offline example, not account policy.
 
-The account owner verifies effective routes/DNS, final 404, no alternate/private routes, cache bypass,
-authentic visitor-IP forwarding, canonical Host/Origin, upstream TLS and DB `verify-full`. Before
-admission, check invites, cookies, artwork, WSS/SSE, current UTC board and restore readiness.
+Use the [ingress guide](../deploy/cloudflare/README.md#review-the-account-configuration) for account
+routing, DNS, cache and visitor-IP checks. Verify canonical Host/Origin, upstream TLS and DB
+`verify-full`. Before admission, check invites, cookies, artwork, WSS/SSE, current UTC board and
+restore readiness.
 To close access, restore remote 404-only routing, remove public associations and stop the game gateway
 (to end streams), then stop the connector without removing game data:
 

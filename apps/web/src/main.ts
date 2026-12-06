@@ -280,11 +280,19 @@ async function refreshPresence() {
   const abort = new AbortController()
   presenceAbort = abort
   const aborted = new Promise<never>((_resolve, reject) => {
-    abort.signal.addEventListener('abort', () => reject(new Error('Presence request aborted')), {
-      once: true,
-    })
+    abort.signal.addEventListener(
+      'abort',
+      () => {
+        reject(new Error('Presence request aborted'))
+      },
+      {
+        once: true,
+      },
+    )
   })
-  const timeout = window.setTimeout(() => abort.abort(), 15000)
+  const timeout = window.setTimeout(() => {
+    abort.abort()
+  }, 15000)
   try {
     const request = fetch('/api/v1/game/presence?puzzleId=' + encodeURIComponent(key), {
       credentials: 'same-origin',
@@ -321,6 +329,7 @@ async function refreshPresence() {
     }
     players.setAttribute('aria-busy', 'false')
   } catch {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- pagehide can dispose the view while the request awaits a response.
     if (presenceAbort === abort && !disposed) players.setAttribute('aria-busy', 'true')
   } finally {
     window.clearTimeout(timeout)

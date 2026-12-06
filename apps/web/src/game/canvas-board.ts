@@ -214,7 +214,9 @@ export class CanvasBoard {
         for (const id of action.affectedPieceIds) owners.set(idKey(id), idKey(action.actionId))
       const layers: Layer[] = []
       for (const group of game.snapshot.groups) {
-        const ids = group.pieceIds.filter((id) => !owners.has(idKey(id)) && !ghostIds.has(idKey(id)))
+        const ids = group.pieceIds.filter(
+          (id) => !owners.has(idKey(id)) && !ghostIds.has(idKey(id)),
+        )
         if (!ids.length) continue
         layers.push({
           geometry: this.geometry(ids),

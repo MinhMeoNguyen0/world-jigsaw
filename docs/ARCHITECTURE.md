@@ -74,7 +74,9 @@ use `submissionId` only with matching turn, generation, revision and sequence. `
 and draft revision; `UndoV2` fences observed draft revision. Retries reuse request IDs and payloads.
 [LiveGame](../apps/web/src/game/live-game.ts) retains unresolved Confirms for reconciliation. Session/current
 HTTP reads share a 20-second deadline; socket open/handoff has 10 seconds. Missing-day UI retries
-while disconnected; silent streams after handoff and remaining command/summary deadlines need work.
+while disconnected. Presence reads have a 15-second deadline covering fetch and body parsing;
+changing puzzles cancels the old read. Silent streams after handoff and remaining command/summary
+deadlines need work.
 
 ## Frontend interaction
 
@@ -93,8 +95,10 @@ latency guarantees; see [Performance](PERFORMANCE.md).
 
 Preserve tentative local positions through initial turn setup and prefer acknowledged poses over
 late preview echoes. Temporarily missing edit proof must not make placed pieces jump back.
-Drawing may retain the acknowledged draft during an in-flight preview; editing and Confirm still
-need current proof. Interpolation and recovery overlays never feed commands, ownership or quota.
+Drawing retains the acknowledged draft during an in-flight preview. An already active hold can
+continue local motion and rotation while waiting for its ACK. New gestures, preview submission,
+Confirm and Undo still need current proof. Interpolation and recovery overlays never feed commands,
+ownership or quota.
 
 ## Geometry and ownership
 
@@ -118,6 +122,11 @@ The relay validates game cookies through the internal identity endpoint. Only se
 message bodies do not. Reconnecting SSE starts empty (`Last-Event-ID` does not replay). HTTP 202 means
 queued to at least one stream, not delivered to everyone; retrying an unknown send may duplicate it.
 Connection/send deadlines are 15 seconds. Bounded queues disconnect slow subscribers.
+
+Each authenticated identity can hold at most three SSE streams; the relay allows 16 in total.
+Additional connections receive HTTP 503 `CHAT_UNAVAILABLE`; close an extra tab and reconnect.
+Disconnect, expiry and slow-consumer eviction release capacity. This limits one identity's tabs,
+not the number of identities a person can create.
 
 Normalize NFC and trim Unicode whitespace; allow 40 Unicode 15.1 grapheme clusters, reject original
 control characters and cap encoded JSON at 64 KiB. Render names/text as plain text.

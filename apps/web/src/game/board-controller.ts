@@ -735,7 +735,11 @@ export function createBoardController(options: BoardControllerOptions) {
         !current.interrupted &&
         next.game &&
         (!nextTurn || client.provenDraft('readonly') !== null) &&
-        !pendingStillValid(current, next.game, nextTurn ? (client.provenDraft('readonly') ?? []) : [])
+        !pendingStillValid(
+          current,
+          next.game,
+          nextTurn ? (client.provenDraft('readonly') ?? []) : [],
+        )
       ) {
         discardPending(null)
       } else if (
@@ -825,7 +829,8 @@ export function createBoardController(options: BoardControllerOptions) {
       })
   }
   const undo = () => {
-    const actionId = client.pendingUndoActionId() ?? client.provenDraft('readonly')?.at(-1)?.actionId
+    const actionId =
+      client.pendingUndoActionId() ?? client.provenDraft('readonly')?.at(-1)?.actionId
     if (actionId) {
       selected = null
       notify()
