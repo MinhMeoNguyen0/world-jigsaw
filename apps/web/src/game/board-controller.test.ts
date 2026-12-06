@@ -1583,15 +1583,18 @@ describe('drag preview pacing', () => {
     const result = setup({ ownTurn: turn })
     vi.stubGlobal('sessionStorage', { getItem: () => null, removeItem: vi.fn(), setItem: vi.fn() })
     const cleanup = mock.start?.()
-    mock.preview.mockImplementation(() => {
-      mock.state = { ...(mock.state as LiveGameState), previewPending: true }
-    })
     const emit = (patch: Partial<LiveGameState>) => {
       mock.state = { ...(mock.state as LiveGameState), ...patch }
       mock.listener?.(mock.state as LiveGameState)
     }
+    mock.preview.mockImplementation(() => {
+      mock.acknowledged = mock.actions
+      mock.actions = null
+      emit({ previewPending: true })
+    })
     const acknowledge = async () => {
       mock.actions = [structuredClone(lastPreview())]
+      mock.acknowledged = mock.actions
       emit({ previewPending: false })
       await Promise.resolve()
     }
