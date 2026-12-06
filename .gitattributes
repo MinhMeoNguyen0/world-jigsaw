@@ -1,0 +1,15 @@
+**/gradlew text eol=lf
+/deploy/local-game/gateway-template text eol=lf
+/deploy/public-beta/beta text eol=lf
+/deploy/public-beta/internal-tls text eol=lf
+/deploy/public-beta/package text eol=lf
+/deploy/public-beta/tests/rehearse text eol=lf
+/deploy/windows-tunnel/broker text eol=lf
+/deploy/windows-tunnel/build text eol=lf
+/deploy/windows-tunnel/connector text eol=lf
+/deploy/windows-tunnel/entrypoint text eol=lf
+/deploy/windows-tunnel/gateway-template text eol=lf
+/deploy/windows-tunnel/install-broker text eol=lf
+/apps/web/public/original-landscape.svg text eol=lf
+/packages/generator/fixtures/review-60.json text eol=lf
+/packages/generator/fixtures/surround-60.json text eol=lf

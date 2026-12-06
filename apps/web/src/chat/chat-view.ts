@@ -1,3 +1,4 @@
+import type { ChatMessage } from '@world-jigsaw/contracts'
 import { LiveChat, type LiveChatState } from './live-chat.ts'
 import { t } from '../i18n/translate.ts'
 
@@ -25,7 +26,7 @@ export function mountChat(root: Document = document) {
   let state: LiveChatState = { connection: 'disconnected', messages: [] }
   let started = false
   let sending = false
-  const displayed = new Map<string, HTMLElement>()
+  const displayed = new Map<ChatMessage, HTMLElement>()
   const setOpen = (open: boolean) => {
     panel.hidden = !open
     trigger.setAttribute('aria-expanded', String(open))
@@ -40,16 +41,16 @@ export function mountChat(root: Document = document) {
     status.textContent = t(`chat.${next.connection}`)
     reconnect.hidden = next.connection !== 'disconnected'
     count.textContent = String(next.messages.length)
-    const keys = new Set(next.messages.map((message) => message.messageId))
-    for (const [key, element] of displayed) {
-      if (!keys.has(key)) {
+    const retained = new Set(next.messages)
+    for (const [message, element] of displayed) {
+      if (!retained.has(message)) {
         element.remove()
-        displayed.delete(key)
+        displayed.delete(message)
       }
     }
     const nearBottom = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 60
     for (const message of next.messages) {
-      if (displayed.has(message.messageId)) continue
+      if (displayed.has(message)) continue
       const row = document.createElement('div')
       row.className = 'chat-entry'
       const avatar = document.createElement('span')
@@ -72,7 +73,7 @@ export function mountChat(root: Document = document) {
       meta.append(author, time)
       copy.append(meta, text)
       row.append(avatar, copy)
-      displayed.set(message.messageId, row)
+      displayed.set(message, row)
       messages.append(row)
     }
     if (nearBottom) messages.scrollTop = messages.scrollHeight
