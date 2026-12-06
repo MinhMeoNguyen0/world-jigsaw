@@ -77,14 +77,14 @@ it('evicts the oldest occurrence while retaining the other rows sharing its ID',
   await mount()
   const messages = Array.from({ length: 100 }, (_, index) => ({
     ...fixture.sse,
-    text: `received ${index}`,
+    text: `received ${String(index)}`,
   }))
   await receive(messages)
   const before = rows()
   expect(before).toHaveLength(100)
   await receive([{ ...fixture.sse, text: 'received 100' }])
   expect(rows().map((row) => row.querySelector('p')?.textContent)).toEqual(
-    Array.from({ length: 100 }, (_, index) => `received ${index + 1}`),
+    Array.from({ length: 100 }, (_, index) => `received ${String(index + 1)}`),
   )
   expect(rows()[0]).toBe(before[1])
   expect(before[0]?.isConnected).toBe(false)

@@ -287,7 +287,8 @@ describe('display transform math', () => {
 
 describe('CanvasBoard', () => {
   it('keeps local motion immediate across retained scenes and restores picking after drop', () => {
-    const h = harness(), state = scene()
+    const h = harness(),
+      state = scene()
     h.board.setScene({ ...state, ghost: { ids: ['a'], transform: pose(100) } })
     h.frame(0)
     for (let x = 110; x <= 200; x += 10) {

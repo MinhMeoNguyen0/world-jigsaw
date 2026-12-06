@@ -992,8 +992,10 @@ describe('versioned subscription and preview receipts', () => {
         socket.emit(handoff())
         const group = current.snapshot.groups[0]
         const other = current.snapshot.groups[1]
-        if (!group || !other) throw new Error('Missing fixture groups')
-        await vi.waitFor(() => expect(board.canMove(group)).toBe(true))
+        if (!other) throw new Error('Missing fixture groups')
+        await vi.waitFor(() => {
+          expect(board.canMove(group)).toBe(true)
+        })
         const pointer = (x: number, y: number) =>
           Object.assign(new Event('pointermove'), {
             button: 0,

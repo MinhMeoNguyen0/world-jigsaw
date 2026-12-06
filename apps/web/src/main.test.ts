@@ -229,7 +229,7 @@ describe('presence request ownership', () => {
       }
       const fetcher = vi
         .fn<typeof fetch>()
-        .mockImplementation(() => new Promise<Response>(() => {}))
+        .mockImplementation(() => new Promise<Response>(() => undefined))
         .mockReturnValueOnce(late.promise)
         .mockResolvedValueOnce(presenceResponse(puzzleId, ['Current']))
       await mouseBoard(fetcher)
@@ -267,7 +267,7 @@ describe('presence request ownership', () => {
       const current = deferredPresence()
       const fetcher = vi
         .fn<typeof fetch>()
-        .mockImplementation(() => new Promise<Response>(() => {}))
+        .mockImplementation(() => new Promise<Response>(() => undefined))
         .mockReturnValueOnce(old.promise)
         .mockReturnValueOnce(current.promise)
       await mouseBoard(fetcher)
@@ -289,7 +289,9 @@ describe('presence request ownership', () => {
       expect(fetcher).toHaveBeenCalledTimes(2)
       expect(fetcher.mock.calls[1]?.[1]?.signal?.aborted).toBe(false)
       expect(document.querySelector('#avatars')?.children).toHaveLength(0)
-      await act(() => current.resolve(presenceResponse(puzzleId, ['New', 'Also new'])))
+      await act(() => {
+        current.resolve(presenceResponse(puzzleId, ['New', 'Also new']))
+      })
       expect(document.querySelector('#online')?.textContent).toBe('2 connected')
       expect(document.querySelector('#players')?.getAttribute('aria-busy')).toBe('false')
       await vi.advanceTimersByTimeAsync(5000)
@@ -303,7 +305,9 @@ describe('presence request ownership', () => {
     await mouseBoard(fetcher)
     window.dispatchEvent(new Event('pagehide'))
     expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
-    await act(() => late.resolve(presenceResponse(fixture.snapshot.puzzleId, ['Late'])))
+    await act(() => {
+      late.resolve(presenceResponse(fixture.snapshot.puzzleId, ['Late']))
+    })
     await vi.advanceTimersByTimeAsync(30000)
     expect(fetcher).toHaveBeenCalledOnce()
     expect(document.querySelector('#online')?.textContent).toContain('Connecting players')
