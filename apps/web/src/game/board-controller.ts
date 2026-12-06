@@ -626,7 +626,7 @@ export function createBoardController(options: BoardControllerOptions) {
     client.recoverInterruptedPreview()
     flush()
   }
-  const rotate = (group: Group) => {
+  const canRotate = (group: Group) => {
     if (
       state.connection !== 'ready' ||
       client.getState('readonly').connection !== 'ready' ||
@@ -634,14 +634,18 @@ export function createBoardController(options: BoardControllerOptions) {
       state.pendingShape ||
       state.unresolvedCommand ||
       recoveryFailed ||
-      (state.game?.ownTurn && proven === null)
+      (state.game?.ownTurn &&
+        proven === null &&
+        !(pending?.active && state.previewPending && client.acknowledgedDraft('readonly') !== null))
     )
-      return
+      return false
+    return pending ? pending.active && sameId(pending.group.groupId, group.groupId) : canMove(group)
+  }
+  const rotate = (group: Group) => {
+    if (!canRotate(group)) return
     const piece = pieceMap.get(group.pieceIds[0].toLowerCase())
     if (!piece) return
     const current = pending
-    if (current && (!current.active || current.group.groupId !== group.groupId)) return
-    if (!current && !canMove(group)) return
     const center = transformed(
       {
         x: piece.solvedPosition.x + piece.referencePoint.x,
@@ -905,6 +909,7 @@ export function createBoardController(options: BoardControllerOptions) {
     start,
     getView,
     canMove,
+    canRotate,
     down,
     move,
     up,

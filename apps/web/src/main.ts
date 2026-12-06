@@ -85,7 +85,6 @@ let lastCounts: { saved: number; pending: number } | null = null
 let deadline = 0
 let timeKey = ''
 let presenceKey: string | null = null
-let presenceLoading = false
 let presenceAbort: AbortController | null = null
 let lastPresence = ''
 let disposed = false
@@ -116,7 +115,7 @@ function updateViewControls(moving = controller.getView().dragging) {
 function render() {
   if (disposed) return
   const view = controller.getView()
-  const { state, game, actions, proven } = view
+  const { state, game, actions } = view
   const puzzle = game?.snapshot.puzzleId ?? null
   if (interactionPuzzle !== puzzle || state.puzzleUnavailable) {
     interactionPuzzle = puzzle
@@ -191,11 +190,7 @@ function render() {
     dot.classList.toggle('available', shownRemaining !== null && index < shownRemaining),
   )
   const rotationGroup = view.activeGroup ?? view.selected
-  buttons.rotate.disabled =
-    !rotationGroup ||
-    (!view.activeGroup && !controller.canMove(rotationGroup)) ||
-    state.connection !== 'ready' ||
-    (!!game?.ownTurn && proven === null)
+  buttons.rotate.disabled = !rotationGroup || !controller.canRotate(rotationGroup)
   buttons.cancel.disabled = !game?.ownTurn || state.connection !== 'ready'
   buttons.undo.disabled =
     (!actions.length && !view.undoPending) ||
@@ -257,7 +252,10 @@ function render() {
   )
   if (state.connection === 'ready') chat.ready()
   if (presenceKey !== puzzle) {
+    presenceAbort?.abort()
+    presenceAbort = null
     presenceKey = puzzle
+    players.setAttribute('aria-busy', 'true')
     lastPresence = ''
     avatars.replaceChildren()
     setText('online', t('presence.connecting'))
@@ -277,23 +275,30 @@ function updateCountdown() {
   )
 }
 async function refreshPresence() {
-  if (presenceLoading || !presenceKey || disposed) return
+  if (presenceAbort || !presenceKey || disposed) return
   const key = presenceKey
-  presenceLoading = true
-  presenceAbort?.abort()
   const abort = new AbortController()
   presenceAbort = abort
+  const aborted = new Promise<never>((_resolve, reject) => {
+    abort.signal.addEventListener('abort', () => reject(new Error('Presence request aborted')), {
+      once: true,
+    })
+  })
+  const timeout = window.setTimeout(() => abort.abort(), 15000)
   try {
-    const response = await fetch('/api/v1/game/presence?puzzleId=' + encodeURIComponent(key), {
+    const request = fetch('/api/v1/game/presence?puzzleId=' + encodeURIComponent(key), {
       credentials: 'same-origin',
       cache: 'no-store',
       signal: abort.signal,
+    }).then(async (response) => {
+      if (!response.ok) throw new Error('Invalid presence')
+      const value: unknown = await response.json()
+      if (!validate('PresenceSnapshot', value).valid) throw new Error('Invalid presence')
+      return value as PresenceSnapshot
     })
-    const value: unknown = await response.json()
-    if (!response.ok || !validate('PresenceSnapshot', value).valid)
-      throw new Error('Invalid presence')
-    const snapshot = value as PresenceSnapshot
+    const snapshot = await Promise.race([request, aborted])
     if (
+      presenceAbort !== abort ||
       abort.signal.aborted ||
       presenceKey !== key ||
       snapshot.puzzleId.toLowerCase() !== key.toLowerCase()
@@ -316,9 +321,10 @@ async function refreshPresence() {
     }
     players.setAttribute('aria-busy', 'false')
   } catch {
-    if (!abort.signal.aborted && presenceKey === key) players.setAttribute('aria-busy', 'true')
+    if (presenceAbort === abort && !disposed) players.setAttribute('aria-busy', 'true')
   } finally {
-    presenceLoading = false
+    window.clearTimeout(timeout)
+    if (presenceAbort === abort) presenceAbort = null
   }
 }
 const events = new AbortController()
@@ -486,6 +492,7 @@ function destroy() {
   disposed = true
   events.abort()
   presenceAbort?.abort()
+  presenceAbort = null
   window.clearInterval(countdownTimer)
   window.clearInterval(presenceTimer)
   unsubscribe()

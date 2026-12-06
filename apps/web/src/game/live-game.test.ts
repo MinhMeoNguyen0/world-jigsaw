@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import fixture from '../../../../packages/contracts/v1/fixtures/board-and-batch.json'
 import type { Confirm, CurrentGame, Turn } from '@world-jigsaw/contracts'
 import { LiveGame, type LiveGameDependencies } from './live-game'
+import { createBoardController } from './board-controller'
 
 const puzzleId = fixture.snapshot.puzzleId
 const turn: Turn = {
@@ -950,6 +951,114 @@ describe('versioned subscription and preview receipts', () => {
       retryable,
     },
   })
+
+  it.each(['receipt', 'foreign draft', 'disconnect'] as const)(
+    'retains held rotation with real pending proof and respects %s',
+    async (completion) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+      vi.stubGlobal('window', { setTimeout, clearTimeout, setInterval, clearInterval })
+      vi.stubGlobal('sessionStorage', {
+        getItem: () => null,
+        setItem: vi.fn(),
+        removeItem: vi.fn(),
+      })
+      vi.stubGlobal('fetch', () =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              schemaVersion: 1,
+              puzzleId,
+              turnId: turn.turnId,
+              generation: turn.generation,
+              draftRevision: 0,
+              pendingMoves: 0,
+              chargedActionIds: [],
+              movementCosts: [],
+            }),
+          ),
+        ),
+      )
+      const h = harness()
+      const previews = vi.spyOn(h.client, 'preview')
+      const connecting = vi.spyOn(h.client, 'connect')
+      const board = createBoardController({ client: h.client, screenToWorld: (x, y) => ({ x, y }) })
+      try {
+        board.start()
+        const connection = connecting.mock.results[0]
+        if (connection?.type !== 'return') throw new Error('Board did not connect')
+        await connection.value
+        const socket = socketAt(h.sockets, 0)
+        socket.open()
+        socket.emit(handoff())
+        const group = current.snapshot.groups[0]
+        const other = current.snapshot.groups[1]
+        if (!group || !other) throw new Error('Missing fixture groups')
+        await vi.waitFor(() => expect(board.canMove(group)).toBe(true))
+        const pointer = (x: number, y: number) =>
+          Object.assign(new Event('pointermove'), {
+            button: 0,
+            clientX: x,
+            clientY: y,
+          }) as PointerEvent
+        board.down(pointer(10, 20), group)
+        board.move(pointer(30, 50))
+        expect(previews).toHaveBeenCalledOnce()
+        expect(h.client.getState().previewPending).toBe(true)
+        expect(h.client.provenDraft()).toBeNull()
+        expect(board.getView().proven).toBeNull()
+        expect(board.canRotate(other)).toBe(false)
+        board.rotate(other)
+        board.rotate(group)
+        expect(board.getView().ghost?.transform.rotation).toBe(121500)
+        board.rotate(group)
+        expect(board.getView().ghost?.transform.rotation).toBe(211500)
+        expect(previews).toHaveBeenCalledOnce()
+        const first = previews.mock.calls[0]?.[0]
+        if (!first) throw new Error('Missing movement preview')
+        const receipt = {
+          schemaVersion: 1,
+          type: 'preview.accepted',
+          puzzleId,
+          turnId: turn.turnId,
+          generation: turn.generation,
+          sequence: 0,
+          actionId: first.actionId,
+          draftRevision: 1,
+          actions: [first],
+        }
+        if (completion === 'foreign draft') socket.emit(draftUpdated(1, [first]))
+        if (completion === 'disconnect') socket.drop()
+        socket.emit(receipt)
+        await vi.advanceTimersByTimeAsync(0)
+        if (completion === 'receipt') {
+          expect(previews).toHaveBeenCalledTimes(2)
+          const rotated = previews.mock.calls[1]?.[0]
+          if (!rotated) throw new Error('Missing retained rotation preview')
+          expect(rotated.intendedTransform.rotation).toBe(211500)
+          expect(socket.sent).toContainEqual(
+            expect.objectContaining({ type: 'preview.submit', action: rotated }),
+          )
+          expect(h.client.provenDraft()).toBeNull()
+          socket.emit({ ...receipt, sequence: 1, draftRevision: 2, actions: [rotated] })
+          await vi.advanceTimersByTimeAsync(0)
+          expect(h.client.provenDraft()).toEqual([rotated])
+          expect(board.getView().ghost?.transform.rotation).toBe(211500)
+        } else {
+          expect(board.getView().activeGroup).toBeNull()
+          expect(board.getView().ghost).toBeNull()
+          expect(board.canRotate(group)).toBe(false)
+          board.rotate(group)
+          expect(previews).toHaveBeenCalledOnce()
+          expect(h.client.provenDraft()).toBeNull()
+        }
+      } finally {
+        board.destroy()
+        vi.restoreAllMocks()
+        vi.unstubAllGlobals()
+        vi.useRealTimers()
+      }
+    },
+  )
 
   it.each(['Invalid message', 'Unsupported message'])(
     'falls back once on an old service subscription rejection: %s',
@@ -2190,7 +2299,7 @@ describe('versioned subscription and preview receipts', () => {
     h.client.preview(moved)
     expect(h.client.provenDraft('readonly')).toBeNull()
     expect(h.client.acknowledgedDraft('readonly')).toBe(first)
-    socket.emit(accepted(1, 2, [moved]))
+    socket.emit({ ...accepted(1, 2), actions: [moved] })
     expect(h.client.provenDraft('readonly')).toEqual([moved])
     expect(h.client.provenDraft('readonly')).not.toBe(first)
     expect(first).toEqual([action])

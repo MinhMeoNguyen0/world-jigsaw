@@ -42,7 +42,7 @@ vi.mock('./game/live-game.ts', () => ({
       return mock.state
     }
     provenDraft() {
-      return mock.pendingUndo ? null : mock.actions
+      return mock.pendingUndo || mock.state.previewPending ? null : mock.actions
     }
     acknowledgedDraft() {
       return mock.pendingUndo ? null : mock.actions
@@ -125,7 +125,7 @@ async function mountBoard() {
   return container
 }
 
-async function mouseBoard() {
+async function mouseBoard(fetcher?: typeof fetch) {
   vi.useFakeTimers()
   const game: CurrentGame = {
     schemaVersion: 1,
@@ -148,10 +148,11 @@ async function mouseBoard() {
   } as LiveGameState
   vi.stubGlobal(
     'fetch',
-    () =>
-      new Promise<Response>(() => {
-        // Keep unrelated presence and summary requests pending.
-      }),
+    fetcher ??
+      (() =>
+        new Promise<Response>(() => {
+          // Keep unrelated presence and summary requests pending.
+        })),
   )
   mock.begin.mockImplementation(() => {
     mock.state = { ...mock.state, game: { ...game, ownTurn: turn } }
@@ -189,6 +190,126 @@ async function mouseBoard() {
   const holding = () => canvas.dataset.holding === 'true'
   return { canvas, pointer, holding }
 }
+
+function deferredPresence() {
+  let resolve!: (response: Response) => void
+  let reject!: (reason: Error) => void
+  const promise = new Promise<Response>((yes, no) => {
+    resolve = yes
+    reject = no
+  })
+  return { promise, resolve, reject }
+}
+
+const presence = (puzzleId: string, names: string[]) => ({
+  schemaVersion: 1,
+  puzzleId,
+  players: names.map((displayName) => ({ displayName })),
+})
+const presenceResponse = (puzzleId: string, names: string[]) =>
+  new Response(JSON.stringify(presence(puzzleId, names)))
+
+describe('presence request ownership', () => {
+  it.each(['headers', 'body'] as const)(
+    'recovers from stalled %s and ignores the late response',
+    async (phase) => {
+      const puzzleId = fixture.snapshot.puzzleId
+      const late = deferredPresence()
+      let body!: ReadableStreamDefaultController<Uint8Array>
+      if (phase === 'body') {
+        late.resolve(
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                body = controller
+              },
+            }),
+          ),
+        )
+      }
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockImplementation(() => new Promise<Response>(() => {}))
+        .mockReturnValueOnce(late.promise)
+        .mockResolvedValueOnce(presenceResponse(puzzleId, ['Current']))
+      await mouseBoard(fetcher)
+      expect(fetcher).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(fetcher).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+      expect(document.querySelector('#online')?.textContent).toBe('1 connected')
+      expect(document.querySelector('#avatars [aria-label="Current"]')).not.toBeNull()
+      expect(document.querySelector('#players')?.getAttribute('aria-busy')).toBe('false')
+      await act(() => {
+        if (phase === 'headers')
+          late.resolve(presenceResponse(puzzleId, ['Obsolete', 'Obsolete too']))
+        else {
+          body.enqueue(
+            new TextEncoder().encode(
+              JSON.stringify(presence(puzzleId, ['Obsolete', 'Obsolete too'])),
+            ),
+          )
+          body.close()
+        }
+      })
+      expect(document.querySelector('#online')?.textContent).toBe('1 connected')
+      expect(document.querySelector('#avatars [aria-label="Obsolete"]')).toBeNull()
+      expect(fetcher.mock.calls.length).toBeGreaterThanOrEqual(2)
+      expect(fetcher.mock.calls.length).toBeLessThanOrEqual(3)
+    },
+  )
+
+  it.each(['success', 'failure'] as const)(
+    'cancels a previous puzzle and fences its late %s',
+    async (outcome) => {
+      const old = deferredPresence()
+      const current = deferredPresence()
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockImplementation(() => new Promise<Response>(() => {}))
+        .mockReturnValueOnce(old.promise)
+        .mockReturnValueOnce(current.promise)
+      await mouseBoard(fetcher)
+      const puzzleId = '00000000-0000-4000-8000-000000000999'
+      await act(() => {
+        const game = mock.state.game
+        if (!game) throw new Error('Missing current puzzle')
+        mock.state = { ...mock.state, game: { ...game, snapshot: { ...game.snapshot, puzzleId } } }
+        mock.listener?.(mock.state)
+      })
+      expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+      expect(fetcher).toHaveBeenCalledTimes(2)
+      expect(fetcher.mock.calls[1]?.[0]).toBe('/api/v1/game/presence?puzzleId=' + puzzleId)
+      await act(() => {
+        if (outcome === 'success') old.resolve(presenceResponse(fixture.snapshot.puzzleId, ['Old']))
+        else old.reject(new Error('Old request failed'))
+      })
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(fetcher).toHaveBeenCalledTimes(2)
+      expect(fetcher.mock.calls[1]?.[1]?.signal?.aborted).toBe(false)
+      expect(document.querySelector('#avatars')?.children).toHaveLength(0)
+      await act(() => current.resolve(presenceResponse(puzzleId, ['New', 'Also new'])))
+      expect(document.querySelector('#online')?.textContent).toBe('2 connected')
+      expect(document.querySelector('#players')?.getAttribute('aria-busy')).toBe('false')
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(fetcher).toHaveBeenCalledTimes(3)
+    },
+  )
+
+  it('aborts on disposal and ignores completion without restarting polling', async () => {
+    const late = deferredPresence()
+    const fetcher = vi.fn<typeof fetch>().mockReturnValue(late.promise)
+    await mouseBoard(fetcher)
+    window.dispatchEvent(new Event('pagehide'))
+    expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+    await act(() => late.resolve(presenceResponse(fixture.snapshot.puzzleId, ['Late'])))
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(fetcher).toHaveBeenCalledOnce()
+    expect(document.querySelector('#online')?.textContent).toContain('Connecting players')
+    expect(document.querySelector('#avatars')?.children).toHaveLength(0)
+  })
+})
 
 describe('click to carry', () => {
   it('keeps a mouse pickup through release without capture, a turn or a charge', async () => {
@@ -261,6 +382,50 @@ describe('click to carry', () => {
     expect(mock.preview.mock.calls.at(-1)?.[0].intendedTransform.rotation).not.toBe(first)
     expect(document.querySelector<HTMLButtonElement>('#zoom-in')?.disabled).toBe(true)
   })
+
+  it.each(['keyboard', 'context menu', 'toolbar'] as const)(
+    'retains %s rotation while the held preview awaits its receipt',
+    async (input) => {
+      const { canvas, pointer, holding } = await mouseBoard()
+      mock.preview.mockImplementation(() => {
+        mock.state = { ...mock.state, previewPending: true }
+        mock.listener?.(mock.state)
+      })
+      await act(() => {
+        pointer('pointerdown')
+        pointer('pointerup')
+        pointer('pointermove', 50, 60)
+      })
+      const first = mock.preview.mock.calls[0]?.[0]
+      if (!first) throw new Error('Expected a pending movement preview')
+      expect(mock.state.previewPending).toBe(true)
+      expect(document.querySelector<HTMLButtonElement>('#confirm')?.disabled).toBe(true)
+      await act(() => {
+        if (input === 'keyboard')
+          canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }))
+        else if (input === 'context menu')
+          canvas.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+        else {
+          const button = document.querySelector<HTMLButtonElement>('#rotate')
+          expect(button?.disabled).toBe(false)
+          button?.click()
+        }
+      })
+      expect(holding()).toBe(true)
+      expect(mock.preview).toHaveBeenCalledOnce()
+      await act(() => {
+        mock.actions = [structuredClone(first)]
+        mock.state = { ...mock.state, previewPending: false }
+        mock.listener?.(mock.state)
+      })
+      expect(mock.preview).toHaveBeenCalledTimes(2)
+      expect(mock.preview.mock.calls[1]?.[0].intendedTransform.rotation).toBe(
+        (first.intendedTransform.rotation + 90000) % 360000,
+      )
+      expect(holding()).toBe(true)
+      expect(document.querySelector<HTMLButtonElement>('#confirm')?.disabled).toBe(true)
+    },
+  )
 
   it.each(['escape', 'blur'] as const)(
     'puts back an unmoved hold on %s and allows another pickup',
