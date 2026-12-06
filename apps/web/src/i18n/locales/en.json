@@ -12,10 +12,10 @@
   "symbol.confirm": "✓",
   "symbol.chat": "◌",
   "home.canvasControls": "Canvas view controls",
-  "home.pictureOn": "Picture on",
-  "home.pictureOff": "Picture off",
+  "home.pictureOn": "Guide on",
+  "home.pictureOff": "Guide off",
   "symbol.overlay": "◐",
-  "home.view": "View",
+  "home.view": "Reference",
   "home.rotate": "Rotate selected piece",
   "symbol.rotate": "↻",
   "home.zoomIn": "Zoom in",
@@ -72,5 +72,11 @@
   "presence.connecting": "Connecting players…",
   "game.generatedCaption": "SAO BEACH · MASSIMO RIPANI",
   "game.generatedAlt": "Sao Beach, Phu Quoc, Vietnam by Massimo Ripani",
-  "game.savedAllowance": "{count} saved left"
+  "game.savedAllowance": "{count} saved left",
+  "home.nextPuzzle": "Next puzzle",
+  "home.cancelLabel": "Cancel",
+  "home.undoLabel": "Undo",
+  "home.confirmLabel": "Confirm",
+  "home.mouseGuide": "Click to pick up · click to place",
+  "home.touchGuide": "Drag a piece · release to place"
 }

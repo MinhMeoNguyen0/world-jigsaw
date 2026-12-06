@@ -9,7 +9,13 @@
     <main id="app" class="app" data-connection="connecting" data-preview-pending="false">
       <header class="topbar">
         <div class="brand">
-          <span class="brand-mark" data-i18n="symbol.brand"></span>
+          <span class="brand-mark" aria-hidden="true"
+            ><svg viewBox="0 0 32 32" width="32" height="32" fill="currentColor">
+              <rect x="3" y="3" width="11" height="11" rx="3" />
+              <rect x="18" y="3" width="11" height="11" rx="3" />
+              <rect x="3" y="18" width="11" height="11" rx="3" />
+              <rect x="18" y="18" width="11" height="11" rx="3" /></svg
+          ></span>
           <div>
             <h1 data-i18n="app.name"></h1>
             <span id="caption" data-i18n="live.local"></span>
@@ -18,7 +24,10 @@
         <div class="top-right">
           <span id="tally" class="piece-tally" data-testid="live-tally"></span>
           <span id="progress" class="progress-count"></span>
-          <span id="countdown" class="timer"></span>
+          <span class="timer-group"
+            ><span class="timer-label" data-i18n="home.nextPuzzle"></span
+            ><span id="countdown" class="timer"></span
+          ></span>
           <button id="picture" class="overlay-toggle" type="button" aria-pressed="true">
             <span aria-hidden="true" data-i18n="symbol.overlay"></span
             ><span id="picture-label" data-i18n="home.pictureOn"></span>
@@ -108,25 +117,25 @@
             class="pill-action"
             type="button"
             data-i18n-label="game.cancel"
-            data-i18n="symbol.close"
             disabled
-          ></button>
-          <button
-            id="undo"
-            class="pill-action"
-            type="button"
-            data-i18n-label="home.undo"
-            data-i18n="symbol.undo"
-            disabled
-          ></button>
+          >
+            <span class="action-icon" aria-hidden="true" data-i18n="symbol.close"></span
+            ><span class="action-label" data-i18n="home.cancelLabel"></span>
+          </button>
+          <button id="undo" class="pill-action" type="button" data-i18n-label="home.undo" disabled>
+            <span class="action-icon" aria-hidden="true" data-i18n="symbol.undo"></span
+            ><span class="action-label" data-i18n="home.undoLabel"></span>
+          </button>
           <button
             id="confirm"
             class="pill-confirm"
             type="button"
             data-i18n-label="home.confirm"
-            data-i18n="symbol.confirm"
             disabled
-          ></button>
+          >
+            <span class="action-icon" aria-hidden="true" data-i18n="symbol.confirm"></span
+            ><span class="action-label" data-i18n="home.confirmLabel"></span>
+          </button>
         </div>
       </div>
       <div id="recovery-controls" class="recovery-controls" hidden>
@@ -138,6 +147,10 @@
           <div id="avatars" class="avatars"></div>
           <span id="online" data-i18n="presence.connecting"></span>
         </div>
+        <p class="play-guide">
+          <span class="mouse-guide" data-i18n="home.mouseGuide"></span
+          ><span class="touch-guide" data-i18n="home.touchGuide"></span>
+        </p>
         <button id="chat-toggle" class="chat-trigger" type="button" aria-expanded="false">
           <span aria-hidden="true" data-i18n="symbol.chat"></span
           ><span data-i18n="chat.title"></span><span id="chat-count" class="chat-count">0</span>

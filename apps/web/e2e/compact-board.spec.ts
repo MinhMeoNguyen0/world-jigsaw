@@ -3,6 +3,13 @@ import { expect, test } from '@playwright/test'
 import type { Turn } from '@world-jigsaw/contracts'
 import fixture from '../../../packages/generator/fixtures/hoi-an-compact-60.json' with { type: 'json' }
 
+// Unhandled reads and mutations stay inside the fixture, never the local services.
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/**', async (route) => {
+    await route.fulfill({ status: 503, body: '' })
+  })
+})
+
 test.use({ hasTouch: true })
 const allowance = { limit: 5, used: 0, remaining: 5 }
 const viewports = [
