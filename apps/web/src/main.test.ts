@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Action, CurrentGame } from '@world-jigsaw/contracts'
+import type { Action, CurrentGame, PresenceSnapshot } from '@world-jigsaw/contracts'
 import fixture from '../../../packages/contracts/v1/fixtures/board-and-batch.json'
 import type { LiveGameState } from './game/live-game'
 import template from '../index.html?raw'
@@ -125,7 +125,7 @@ async function mountBoard() {
   return container
 }
 
-async function mouseBoard() {
+async function mouseBoard(fetcher?: typeof fetch) {
   vi.useFakeTimers()
   const game: CurrentGame = {
     schemaVersion: 1,
@@ -148,10 +148,11 @@ async function mouseBoard() {
   } as LiveGameState
   vi.stubGlobal(
     'fetch',
-    () =>
-      new Promise<Response>(() => {
-        // Keep unrelated presence and summary requests pending.
-      }),
+    fetcher ??
+      (() =>
+        new Promise<Response>(() => {
+          // Keep unrelated presence and summary requests pending.
+        })),
   )
   mock.begin.mockImplementation(() => {
     mock.state = { ...mock.state, game: { ...game, ownTurn: turn } }
@@ -615,6 +616,154 @@ describe('interrupted drag undo', () => {
       expect(mock.undo).toHaveBeenLastCalledWith('action')
     },
   )
+})
+
+describe('presence request lifecycle', () => {
+  const puzzle = fixture.snapshot.puzzleId
+  const anotherPuzzle = '00000000-0000-4000-8000-000000000099'
+
+  function presence(puzzleId: string, displayName: string) {
+    return new Response(
+      JSON.stringify({
+        schemaVersion: 1,
+        puzzleId,
+        players: [{ displayName }],
+      } satisfies PresenceSnapshot),
+    )
+  }
+
+  function changePuzzle(puzzleId: string) {
+    const game = mock.state.game
+    if (!game) throw new Error('Expected a mounted puzzle')
+    mock.state = {
+      ...mock.state,
+      game: {
+        ...game,
+        definition: { ...game.definition, puzzleId },
+        snapshot: { ...game.snapshot, puzzleId },
+      },
+    }
+    mock.listener?.(mock.state)
+  }
+
+  const playerNames = () =>
+    Array.from(document.querySelectorAll('#avatars [aria-label]'), (element) =>
+      element.getAttribute('aria-label'),
+    )
+
+  it.each(['headers', 'body'] as const)(
+    'recovers from stalled %s and ignores late results',
+    async (stage) => {
+      let finish!: () => void
+      let pending: Promise<Response>
+      if (stage === 'headers') {
+        pending = new Promise<Response>((resolve) => {
+          finish = () => resolve(presence(puzzle, 'Obsolete'))
+        })
+      } else {
+        const body = new ReadableStream<Uint8Array>({
+          start(stream) {
+            finish = () => {
+              stream.enqueue(
+                new TextEncoder().encode(
+                  JSON.stringify({
+                    schemaVersion: 1,
+                    puzzleId: puzzle,
+                    players: [{ displayName: 'Obsolete' }],
+                  } satisfies PresenceSnapshot),
+                ),
+              )
+              stream.close()
+            }
+          },
+        })
+        pending = Promise.resolve(new Response(body))
+      }
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockReturnValueOnce(pending)
+        .mockImplementation(() => Promise.resolve(presence(puzzle, 'Current')))
+      await mouseBoard(fetcher)
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(fetcher).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+      expect(fetcher.mock.calls.length).toBeGreaterThan(1)
+      expect(playerNames()).toEqual(['Current'])
+      expect(document.querySelector('#online')?.textContent).toBe('1 connected')
+      expect(document.querySelector('#players')?.getAttribute('aria-busy')).toBe('false')
+      await act(finish)
+      expect(playerNames()).toEqual(['Current'])
+    },
+  )
+
+  it.each(['resolve', 'reject'] as const)(
+    'keeps a newer request owned when an old request settles by %s',
+    async (outcome) => {
+      let finishOld!: () => void
+      const old = new Promise<Response>((resolve, reject) => {
+        finishOld = () =>
+          outcome === 'resolve'
+            ? resolve(presence(puzzle, 'Obsolete'))
+            : reject(new Error('Late failure'))
+      })
+      let finishNew!: () => void
+      const newest = new Promise<Response>((resolve) => {
+        finishNew = () => resolve(presence(puzzle, 'Current'))
+      })
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockReturnValueOnce(old)
+        .mockReturnValueOnce(new Promise<Response>(() => {}))
+        .mockReturnValueOnce(newest)
+        .mockImplementation(() => Promise.resolve(presence(puzzle, 'Refreshed')))
+      await mouseBoard(fetcher)
+      await act(() => changePuzzle(anotherPuzzle))
+      expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+      expect(fetcher.mock.calls[1]?.[0]).toBe('/api/v1/game/presence?puzzleId=' + anotherPuzzle)
+      await act(() => changePuzzle(puzzle))
+      expect(fetcher.mock.calls[1]?.[1]?.signal?.aborted).toBe(true)
+      expect(fetcher).toHaveBeenCalledTimes(3)
+      await act(finishOld)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(fetcher).toHaveBeenCalledTimes(3)
+      expect(fetcher.mock.calls[2]?.[1]?.signal?.aborted).toBe(false)
+      expect(playerNames()).toEqual([])
+      await act(finishNew)
+      expect(playerNames()).toEqual(['Current'])
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(playerNames()).toEqual(['Refreshed'])
+      expect(fetcher).toHaveBeenCalledTimes(4)
+    },
+  )
+
+  it('retries after a rejected response', async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('{}', { status: 503 }))
+      .mockImplementation(() => Promise.resolve(presence(puzzle, 'Current')))
+    await mouseBoard(fetcher)
+    expect(document.querySelector('#players')?.getAttribute('aria-busy')).toBe('true')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(playerNames()).toEqual(['Current'])
+    expect(document.querySelector('#players')?.getAttribute('aria-busy')).toBe('false')
+  })
+
+  it('cancels on teardown without refreshing or applying a late result', async () => {
+    let finish!: () => void
+    const fetcher = vi.fn<typeof fetch>().mockReturnValue(
+      new Promise<Response>((resolve) => {
+        finish = () => resolve(presence(puzzle, 'Obsolete'))
+      }),
+    )
+    await mouseBoard(fetcher)
+    window.dispatchEvent(new Event('pagehide'))
+    expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+    await act(finish)
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(fetcher).toHaveBeenCalledOnce()
+    expect(playerNames()).toEqual([])
+  })
 })
 
 describe('unavailable daily puzzle', () => {
