@@ -81,6 +81,10 @@ test(`carried Canvas piece respects the turn-base neighbor: ${scenario}`, async 
     expect(identities[1].subject).toBeTruthy()
     expect(identities[0].subject).not.toBe(identities[1].subject)
     const background = (await pixels(page, [{ x: 500000, y: 200000 }]))[0]
+    // Stage the peer move before the owner's animated preview can cover its pick point.
+    // Confirm only once the owner is carrying, so the turn base still predates the change.
+    const changed = scenario === 'changed-neighbor' ? neighbor : unrelated
+    await drag(peer, peerWire, changed, { x: 800000, y: 600000 })
     await drag(page, wire, moving, { x: 500000, y: 200000 })
     const base = await currentGame(page)
     expect(base.ownTurn).toBeTruthy()
@@ -96,11 +100,9 @@ test(`carried Canvas piece respects the turn-base neighbor: ${scenario}`, async 
     await expectPainted(page, [referencePoint(moving, heldPoint.transform)], background)
     events.push({
       at: Date.now(),
-      marker: 'owner carrying with button released before peer move',
+      marker: 'owner carrying with button released before peer confirmation',
       before,
     })
-    const changed = scenario === 'changed-neighbor' ? neighbor : unrelated
-    await drag(peer, peerWire, changed, { x: 800000, y: 600000 })
     const result = await command(peer, 'Confirm changes', 'confirm')
     events.push({ at: Date.now(), marker: 'peer confirmation', result })
     expect(result.outcome).toBe('confirmed')
