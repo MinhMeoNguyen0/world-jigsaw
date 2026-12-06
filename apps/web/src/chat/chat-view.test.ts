@@ -66,7 +66,9 @@ describe('chat event rendering', () => {
   it('renders reused IDs and identical events separately while retaining existing rows', async () => {
     const chat = connect()
     chat.emit(message, { ...message, text: 'second event' }, message)
-    await vi.waitFor(() => expect(texts()).toEqual(['first event', 'second event', 'first event']))
+    await vi.waitFor(() => {
+      expect(texts()).toEqual(['first event', 'second event', 'first event'])
+    })
     expect(count()).toBe('3')
     const retained = rows()
 
@@ -75,9 +77,9 @@ describe('chat event rendering', () => {
       messageId: '00000000-0000-4000-8000-000000000003',
       text: 'another ID',
     })
-    await vi.waitFor(() =>
-      expect(texts()).toEqual(['first event', 'second event', 'first event', 'another ID']),
-    )
+    await vi.waitFor(() => {
+      expect(texts()).toEqual(['first event', 'second event', 'first event', 'another ID'])
+    })
     for (const [index, row] of retained.entries()) expect(rows()[index]).toBe(row)
     expect(count()).toBe('4')
   })
@@ -85,24 +87,32 @@ describe('chat event rendering', () => {
   it('evicts the oldest event with a reused ID and clears rows before reconnecting', async () => {
     const chat = connect()
     chat.emit(message, { ...message, text: 'second event' })
-    await vi.waitFor(() => expect(texts()).toEqual(['first event', 'second event']))
+    await vi.waitFor(() => {
+      expect(texts()).toEqual(['first event', 'second event'])
+    })
     const [first, second] = rows()
 
-    const newer = Array.from({ length: 99 }, (_, index) => `event ${index + 3}`)
+    const newer = Array.from({ length: 99 }, (_, index) => `event ${String(index + 3)}`)
     chat.emit(...newer.map((text) => ({ ...message, text })))
-    await vi.waitFor(() => expect(texts()).toEqual(['second event', ...newer]))
+    await vi.waitFor(() => {
+      expect(texts()).toEqual(['second event', ...newer])
+    })
     expect(count()).toBe('100')
     expect(first?.isConnected).toBe(false)
     expect(rows()[0]).toBe(second)
 
     chat.close()
-    await vi.waitFor(() => expect(texts()).toEqual([]))
+    await vi.waitFor(() => {
+      expect(texts()).toEqual([])
+    })
     expect(count()).toBe('0')
     const reconnect = document.querySelector<HTMLButtonElement>('#chat-reconnect')
     expect(reconnect?.hidden).toBe(false)
     reconnect?.click()
     chat.emit(message, message)
-    await vi.waitFor(() => expect(texts()).toEqual(['first event', 'first event']))
+    await vi.waitFor(() => {
+      expect(texts()).toEqual(['first event', 'first event'])
+    })
     expect(count()).toBe('2')
     expect(reconnect?.hidden).toBe(true)
     expect(second?.isConnected).toBe(false)
