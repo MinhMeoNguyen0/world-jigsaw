@@ -1,34 +1,43 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { chromium, expect } from '@playwright/test'
-import { outline } from '../src/game/piece-outline.ts'
-import { ready, requireFreshFixture, dragPiece, settle } from './board-helpers.mjs'
+import {
+  ready,
+  requireFreshFixture,
+  dragPiece,
+  settle,
+  watchGame,
+  currentGame,
+  expectPeerPreviews,
+  referencePoint,
+  pixelPatch,
+  pixelDifference,
+} from './board-helpers.mjs'
 
 export const fixture = JSON.parse(
   await readFile(
-    new URL('../../../packages/generator/fixtures/hoi-an-balanced-60.json', import.meta.url),
+    new URL('../../../packages/generator/fixtures/hoi-an-expanded-60.json', import.meta.url),
     'utf8',
   ),
 )
 export const source = fixture.snapshot.groups[0]
 export const pieceId = source.pieceIds[0]
-export const expectedPaths = Object.fromEntries(
-  fixture.definition.pieces.map((piece) => [piece.pieceId, outline(piece, true)]),
-)
 
 export async function withPlayers(check) {
   await requireFreshFixture(fixture)
   const browser = await chromium.launch()
   try {
-    const owner = await browser.newPage({ viewport: { width: 1280, height: 720 } })
-    const peer = await browser.newPage({ viewport: { width: 1280, height: 720 } })
+    const owner = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+    const peer = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+    const ownerWire = await watchGame(owner)
+    const peerWire = await watchGame(peer)
     const errors = []
     for (const page of [owner, peer]) {
       page.on('pageerror', (error) => errors.push(error.message))
       await ready(page)
     }
-    await expect(peer.locator('.players-full')).toContainText('2 connected')
-    await check(owner, peer)
+    await expect(peer.locator('#online')).toHaveText('2 connected')
+    await check(owner, peer, ownerWire, peerWire)
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
@@ -36,34 +45,55 @@ export async function withPlayers(check) {
 }
 
 export async function checkBoard(page) {
-  const current = await (
-    await page.request.get(new URL('/api/v1/game/current', page.url()).href)
-  ).json()
+  const current = await currentGame(page)
   assert.deepEqual(current.definition, fixture.definition)
   await expect(page.getByRole('button', { name: 'Piece shape settings' })).toHaveCount(0)
-  await expect(page.locator('[data-group-id] > path')).toHaveCount(fixture.definition.pieces.length)
-  const paths = () =>
-    page
-      .locator('[data-group-id]')
-      .evaluateAll((groups) =>
-        Object.fromEntries(
-          groups.map((group) => [
-            group.dataset.pieceIds,
-            group.querySelector(':scope > path').getAttribute('d'),
-          ]),
-        ),
-      )
-  await expect.poll(paths).toEqual(expectedPaths)
+  await expect(page.locator('canvas#board')).toBeVisible()
+  await expect
+    .poll(() =>
+      page.locator('canvas#board').evaluate((canvas) => {
+        const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+        const colors = new Set()
+        for (let index = 0; index < pixels.length; index += 64)
+          if (pixels[index + 3] > 0)
+            colors.add(`${pixels[index]},${pixels[index + 1]},${pixels[index + 2]}`)
+        return colors.size
+      }),
+    )
+    .toBeGreaterThan(50)
   return current.snapshot
 }
 
-export async function move(owner, peer) {
-  await dragPiece(fixture.definition, owner, source.groupId, pieceId, { x: 500000, y: 200000 })
+export async function patch(page, point) {
+  return pixelPatch(fixture.definition, page, point)
+}
+
+export async function expectPixels(page, point, expected) {
+  await expect
+    .poll(async () => pixelDifference(expected, await patch(page, point)), { timeout: 10000 })
+    .toBeLessThan(8)
+}
+
+export async function move(owner, peer, ownerWire, peerWire) {
+  const destination = { x: 500000, y: 200000 }
+  const before = await patch(peer, destination)
+  await dragPiece(fixture.definition, owner, ownerWire, pieceId, destination)
+  // Presence is separate from puzzle artwork; keep the cursor outside the sampled patch.
+  await owner.mouse.move(0, 0)
   await settle(owner, 1)
-  const selector = `[data-preview-piece-ids="${pieceId}"]`
-  const transform = await owner.locator(selector).getAttribute('transform')
-  const preview = peer.locator(selector)
-  await expect(preview).toHaveAttribute('transform', transform)
-  await expect(preview.locator(':scope > path')).toHaveAttribute('d', expectedPaths[pieceId])
-  return preview
+  await expectPeerPreviews(peerWire, ownerWire.accepted)
+  assert.equal(ownerWire.accepted.length, 1)
+  const action = structuredClone(ownerWire.accepted[0])
+  assert.deepEqual(action.affectedPieceIds, [pieceId])
+  assert.deepEqual(peerWire.pose(pieceId), action.intendedTransform)
+  const point = referencePoint(fixture.definition, pieceId, action.intendedTransform)
+  await expect
+    .poll(async () => pixelDifference(before, await patch(peer, point)), { timeout: 10000 })
+    .toBeGreaterThan(8)
+  await expect
+    .poll(async () => pixelDifference(await patch(owner, point), await patch(peer, point)), {
+      timeout: 10000,
+    })
+    .toBeLessThan(8)
+  return { action, point, pixels: await patch(peer, point), destination, background: before }
 }

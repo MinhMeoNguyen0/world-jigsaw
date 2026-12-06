@@ -73,6 +73,73 @@ test('duplicate actions and duplicate base revisions are rejected', () => {
   assert.equal(validate('Confirm', repeatedBase).valid, false)
 })
 
+test('shared draft notifications are negotiated and carry a bounded unique action set', () => {
+  const subscribe = {
+    schemaVersion: 1,
+    type: 'subscribe.v2',
+    puzzleId: snapshot.puzzleId,
+    afterBoardVersion: null,
+  }
+  assert.equal(validate('SubscribeV2', subscribe).valid, true)
+  for (const enabled of [false, true])
+    assert.equal(
+      validate('SubscribeV2', { ...subscribe, includeDraftUpdates: enabled }).valid,
+      true,
+    )
+  assert.equal(validate('SubscribeV2', { ...subscribe, includeDraftUpdates: 'true' }).valid, false)
+  assert.equal(
+    validate('Subscribe', { ...subscribe, type: 'subscribe', includeDraftUpdates: true }).valid,
+    false,
+  )
+
+  const update = {
+    schemaVersion: 1,
+    type: 'draft.updated',
+    puzzleId: confirm.puzzleId,
+    turnId: confirm.turnId,
+    generation: confirm.generation,
+    turnRevision: confirm.turnRevision,
+    draftRevision: 1,
+    nextSequence: 1,
+    actions: copy(confirm.actions),
+    lastSubmissionId: id(900),
+  }
+  assert.equal(validate('DraftUpdated', update).valid, true)
+  const withoutSubmission = copy(update)
+  delete withoutSubmission.lastSubmissionId
+  assert.equal(validate('DraftUpdated', withoutSubmission).valid, true)
+  for (const field of Object.keys(withoutSubmission)) {
+    const missing = copy(update)
+    delete missing[field]
+    assert.equal(validate('DraftUpdated', missing).valid, false, field)
+  }
+  for (const invalid of [
+    { ...update, type: 'preview.accepted' },
+    { ...update, schemaVersion: 2 },
+    { ...update, unexpected: true },
+    { ...update, actions: [] },
+    { ...update, lastSubmissionId: 'invalid' },
+    ...['generation', 'turnRevision', 'draftRevision', 'nextSequence'].flatMap((field) =>
+      [-1, 0.5, Number.MAX_SAFE_INTEGER + 1].map((value) => ({ ...update, [field]: value })),
+    ),
+  ])
+    assert.equal(validate('DraftUpdated', invalid).valid, false)
+  const duplicate = copy(update)
+  duplicate.actions[0].actionId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  duplicate.actions[1].actionId = duplicate.actions[0].actionId.toUpperCase()
+  assert.equal(validate('DraftUpdated', duplicate).valid, false)
+  const full = {
+    ...update,
+    actions: Array.from({ length: 80 }, (_, index) => ({
+      ...update.actions[0],
+      actionId: id(index + 1000),
+    })),
+  }
+  assert.equal(validate('DraftUpdated', full).valid, true)
+  full.actions.push({ ...update.actions[0], actionId: id(1080) })
+  assert.equal(validate('DraftUpdated', full).valid, false)
+})
+
 test('UUID identity ignores case throughout validation and previews', () => {
   const a = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
   const b = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'

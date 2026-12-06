@@ -22,7 +22,10 @@ const formatted = await format(result, {
   filepath: destination.pathname,
 })
 if (process.argv.includes('--check')) {
-  if ((await readFile(destination, 'utf8')) !== formatted) {
+  if (
+    (await readFile(destination, 'utf8')).replace(/\r\n/g, '\n') !==
+    formatted.replace(/\r\n/g, '\n')
+  ) {
     console.error(
       'Generated types are out of date; run pnpm --filter @world-jigsaw/contracts generate',
     )

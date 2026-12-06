@@ -26,6 +26,7 @@ import type {
   ShapeChange,
   ShapeResult,
   CursorPresence,
+  DraftUpdated,
   Point,
   Snapshot,
 } from '@world-jigsaw/contracts'
@@ -52,7 +53,10 @@ export interface LiveGameState {
   issue: string | null
 }
 
-type Socket = Pick<WebSocket, 'send' | 'close' | 'onopen' | 'onmessage' | 'onclose' | 'onerror'>
+type Socket = Pick<
+  WebSocket,
+  'send' | 'close' | 'onopen' | 'onmessage' | 'onclose' | 'onerror' | 'bufferedAmount'
+>
 interface DraftProof {
   turn: Turn
   revision: number
@@ -66,7 +70,6 @@ interface Flight {
   draftRevision: number
   proof: DraftProof | null
   recover: boolean
-  resyncOnCollision: boolean
 }
 export interface LiveGameDependencies {
   fetch: typeof fetch
@@ -183,6 +186,8 @@ export class LiveGame {
     timer: ReturnType<typeof setTimeout>
   } | null = null
   private socket: Socket | null = null
+  private subscriptionRequest: 'draft-updates' | 'legacy' | null = null
+  private draftUpdatesEnabled = false
   private connectionTimer: ReturnType<typeof setTimeout> | null = null
   private connectionRequest: AbortController | null = null
   private epoch = 0
@@ -212,12 +217,16 @@ export class LiveGame {
   }
 
   /** Return only actions whose latest revision this client has proven. */
-  provenDraft(): Action[] | null {
+  provenDraft(access: StateAccess = 'copy'): Action[] | null {
+    return this.inFlight ? null : this.acknowledgedDraft(access)
+  }
+
+  /** Display the last accepted poses while a newer preview awaits its receipt. */
+  acknowledgedDraft(access: StateAccess = 'copy'): Action[] | null {
     if (
       this.state.connection !== 'ready' ||
       !this.state.game?.ownTurn ||
       this.uncertainDraft ||
-      this.inFlight ||
       this.state.pendingConfirm ||
       this.state.pendingShape ||
       this.state.unresolvedCommand ||
@@ -226,12 +235,16 @@ export class LiveGame {
       this.draftRevision === null
     )
       return null
-    return structuredClone(this.acceptedActions)
+    // Receipts replace the accepted array. A frozen view can be reused for every
+    // pointer/cursor update without copying the whole draft on the render path.
+    return access === 'readonly'
+      ? freezeSnapshot(this.acceptedActions)
+      : structuredClone(this.acceptedActions)
   }
 
   /** The server revision associated with the locally proven action set. */
   provenDraftRevision(): number | null {
-    return this.provenDraft() === null ? null : this.draftRevision
+    return this.provenDraft('readonly') === null ? null : this.draftRevision
   }
 
   recoveredPreviewActionId(): string | null {
@@ -284,11 +297,7 @@ export class LiveGame {
     )
     // Keep the last displayed membership until the handoff replaces the entire
     // generation. A joined survivor can split, so a local subtraction is insufficient.
-    if (
-      !displayed.length ||
-      (!awaitingUndo && !displayed.some((a) => a.affectedPieceIds.length > 1))
-    )
-      return null
+    if (!displayed.length) return null
     // The server sampled serverTime after the current-game request began. Subtracting
     // the entire elapsed request time gives a conservative lease/rollover bound.
     const remaining = this.remainingLease(turn.expiresAt)
@@ -331,9 +340,7 @@ export class LiveGame {
     return performance.now() + this.remainingLease(preview.expiresAt)
   }
 
-  private retainPeerRecovery(
-    includeSingles = Boolean(this.undoRequest),
-  ): LiveGameState['peerRecoveryViews'] {
+  private retainPeerRecovery(): LiveGameState['peerRecoveryViews'] {
     if (this.state.connection !== 'ready' || !this.state.game) return this.state.peerRecoveryViews
     const ownId = this.state.game.ownTurn?.turnId.toLowerCase()
     const views: LiveGameState['peerRecoveryViews'] = {}
@@ -346,7 +353,7 @@ export class LiveGame {
         deadline !== undefined &&
         Number.isFinite(deadline) &&
         deadline > performance.now() &&
-        actions.some((action) => includeSingles || action.affectedPieceIds.length > 1)
+        actions.length > 0
       )
         views[key] = {
           generation: preview.generation,
@@ -434,7 +441,7 @@ export class LiveGame {
     }
     this.inFlight = null
     this.publish({
-      connection: 'connecting',
+      connection: this.state.connection === 'resyncing' ? 'resyncing' : 'connecting',
       turnBase: null,
       previews: {},
       recoveryView,
@@ -491,16 +498,7 @@ export class LiveGame {
       const socket = this.deps.socket(url.toString())
       this.socket = socket
       socket.onopen = () => {
-        if (epoch === this.epoch)
-          socket.send(
-            JSON.stringify({
-              schemaVersion: 1,
-              type: 'subscribe.v2',
-              puzzleId: game.snapshot.puzzleId,
-              afterBoardVersion: null,
-              includeTurnBase: true,
-            }),
-          )
+        if (epoch === this.epoch) this.requestSubscription(true)
       }
       socket.onmessage = (event) => {
         if (epoch === this.epoch) this.receive(event.data)
@@ -615,7 +613,13 @@ export class LiveGame {
       sameId(previous.snapshot.puzzleId, game.snapshot.puzzleId) &&
       previous.definition.checksum === game.definition.checksum
     // verifyGame checked the fetched geometry before we reuse the previous instance.
-    if (sameDefinition) game.definition = previous.definition
+    if (sameDefinition) {
+      game.definition = previous.definition
+      // A racing HTTP read must not undo a validated stream event on screen.
+      // Identity state remains fenced until the atomic subscription catches up.
+      if (game.snapshot.boardVersion < previous.snapshot.boardVersion)
+        game.snapshot = previous.snapshot
+    }
     const keepView =
       view &&
       sameDefinition &&
@@ -690,10 +694,27 @@ export class LiveGame {
     this.cursorTimers.clear()
     const socket = this.socket
     this.socket = null
+    this.subscriptionRequest = null
+    this.draftUpdatesEnabled = false
     if (socket) {
       socket.onclose = null
       socket.close()
     }
+  }
+
+  private requestSubscription(includeDraftUpdates: boolean) {
+    if (!this.socket || !this.state.game) throw new Error('Missing game subscription transport')
+    this.subscriptionRequest = includeDraftUpdates ? 'draft-updates' : 'legacy'
+    this.socket.send(
+      JSON.stringify({
+        schemaVersion: 1,
+        type: 'subscribe.v2',
+        puzzleId: this.state.game.snapshot.puzzleId,
+        afterBoardVersion: null,
+        includeTurnBase: true,
+        ...(includeDraftUpdates ? { includeDraftUpdates: true } : {}),
+      }),
+    )
   }
 
   private clearConnectionTimer() {
@@ -707,14 +728,17 @@ export class LiveGame {
     discardView = false,
     undo: UndoV2 | null = null,
   ) {
-    const epoch = this.epoch
+    const epoch = ++this.epoch
     const recoveryView = discardView
       ? null
       : (this.retainRecoveryView(undo ?? this.undoRequest) ?? this.state.recoveryView)
-    const peerRecoveryViews = game ? this.retainPeerRecovery(Boolean(undo ?? this.undoRequest)) : {}
+    const peerRecoveryViews = game ? this.retainPeerRecovery() : {}
     if (!game) this.clearPeerRecovery()
     this.previewDeadlines.clear()
     if (!recoveryView) this.clearRecoveryView()
+    // Fence callbacks before notifying listeners: a resync publication must not
+    // make a queued handoff from the old socket eligible to restore readiness.
+    this.stopSocket()
     this.publish({
       issue: reason,
       connection: 'resyncing',
@@ -842,7 +866,8 @@ export class LiveGame {
       if (!game) throw new Error('Missing current game')
       const probe = this.undoHandoff
       const undo = probe?.request
-      if (undo && type !== 'subscribed.v2') throw new Error('Missing atomic Undo handoff')
+      if (undo && type !== 'subscribed.v2' && type !== 'error')
+        throw new Error('Missing atomic Undo handoff')
       if (
         (type === 'subscribed' || type === 'subscribed.v2') &&
         this.state.connection !== 'resyncing'
@@ -870,6 +895,7 @@ export class LiveGame {
           if (next) previews[key] = next
         }
         this.history = { byVersion: new Map(), eventIds: new Set() }
+        this.subscriptionRequest = null
         this.clearRecoveryView()
         this.clearPeerRecovery()
         this.publish({
@@ -947,6 +973,8 @@ export class LiveGame {
               }
             : null
         this.history = { byVersion: new Map(), eventIds: new Set() }
+        this.draftUpdatesEnabled = this.subscriptionRequest === 'draft-updates'
+        this.subscriptionRequest = null
         this.clearConnectionTimer()
         this.clearUndoHandoff()
         this.sequence = reply.nextSequence
@@ -1000,6 +1028,44 @@ export class LiveGame {
             : Object.fromEntries(
                 Object.entries(this.state.cursors).filter(([id]) => id !== cursor.cursorId),
               ),
+        })
+      } else if (type === 'draft.updated') {
+        const update = checked<DraftUpdated>('DraftUpdated', message)
+        const turn = game.ownTurn
+        if (
+          !this.draftUpdatesEnabled ||
+          this.state.connection !== 'ready' ||
+          !turn ||
+          !sameId(update.puzzleId, turn.puzzleId) ||
+          !sameId(update.turnId, turn.turnId) ||
+          update.generation !== turn.generation ||
+          update.turnRevision !== turn.turnRevision ||
+          this.draftRevision === null ||
+          !update.actions.length ||
+          update.nextSequence < 1
+        )
+          throw new Error('Invalid shared draft update')
+        if (update.draftRevision < this.draftRevision) return
+        if (update.draftRevision === this.draftRevision) {
+          if (canonical(update.actions) !== canonical(this.acceptedActions))
+            throw new Error('Conflicting shared draft update')
+          return
+        }
+        // This notification belongs to another socket, even when its action ID,
+        // sequence or pose matches an in-flight local submission. It is never an
+        // ACK or proof for Confirm/Undo. Keep streaming its display-only previews.
+        this.uncertainDraft = true
+        this.inFlight = null
+        this.lostPreview = null
+        this.recoveredPreviewId = null
+        this.draftProof = null
+        this.draftRevision = update.draftRevision
+        this.sequence = Math.max(this.sequence, update.nextSequence)
+        this.acceptedActions = structuredClone(update.actions)
+        this.publish({
+          previewPending: false,
+          previewRejection: null,
+          issue: 'This draft is being edited in another tab.',
         })
       } else if (type === 'preview.accepted') {
         const receipt = checked<PreviewAcceptedV2>('PreviewAcceptedV2', message)
@@ -1091,7 +1157,7 @@ export class LiveGame {
             this.previewDeadlines.set(key, this.previewDeadline(event as Preview))
           else this.previewDeadlines.delete(key)
         }
-        if (next)
+        if (next && (next !== previous || peerView))
           this.publish({ previews: { ...this.state.previews, [key]: next }, peerRecoveryViews })
       } else if (type === 'preview.rejected') {
         const rejection = checked<PreviewRejected>('PreviewRejected', message)
@@ -1117,13 +1183,11 @@ export class LiveGame {
           if (
             rejection.error.code === 'INVALID_ACTION' &&
             [
-              'Forbidden piece overlap',
               'Group outside workspace',
               'Cannot join selected groups',
               'Not adjacent or outside snap tolerance',
             ].includes(rejection.error.message) &&
-            !flight.recover &&
-            !flight.resyncOnCollision
+            !flight.recover
           ) {
             this.publish({ previewPending: false, previewRejection: rejection })
           } else {
@@ -1200,7 +1264,22 @@ export class LiveGame {
         }
         this.resync('Game changed; resynchronizing.')
       } else if (type === 'error') {
-        const error = checked<{ error: { code: string; message: string } }>('SocketError', message)
+        const error = checked<{ error: { code: string; message: string; retryable: boolean } }>(
+          'SocketError',
+          message,
+        )
+        if (
+          this.subscriptionRequest === 'draft-updates' &&
+          this.state.connection === 'resyncing' &&
+          error.error.code === 'INVALID_REQUEST' &&
+          !error.error.retryable &&
+          ['Invalid message', 'Unsupported message'].includes(error.error.message)
+        ) {
+          // Older services reject the optional capability before subscribing.
+          // Retry once on this socket, within its original handoff deadline.
+          this.requestSubscription(false)
+          return
+        }
         const issue = `${error.error.code}: ${error.error.message}`
         const unavailable = error.error.code === 'PUZZLE_UNAVAILABLE'
         if (unavailable || this.state.connection === 'resyncing') {
@@ -1227,6 +1306,9 @@ export class LiveGame {
   /** Cursor positions are ephemeral, optional hints in board coordinates. */
   sendCursor(position: Point | null) {
     if (this.state.connection !== 'ready' || !this.socket || !this.state.game) return
+    // Do not put replaceable presence behind queued previews or game commands.
+    // The next pointer sample or presence heartbeat sends the current position.
+    if (position && this.socket.bufferedAmount > 0) return
     try {
       this.socket.send(
         JSON.stringify({
@@ -1290,7 +1372,7 @@ export class LiveGame {
   }
 
   /** Keep the action ID returned by newAction when adjusting the same move. */
-  preview(action: Action, resyncOnCollision = false) {
+  preview(action: Action) {
     const turn = this.turn()
     if (
       this.state.pendingConfirm ||
@@ -1318,7 +1400,6 @@ export class LiveGame {
       draftRevision: this.draftRevision,
       proof: this.draftProof,
       recover: false,
-      resyncOnCollision,
     }
     this.publish({ previewPending: true, previewRejection: null, issue: null })
     if (epoch !== this.epoch || socket !== this.socket)

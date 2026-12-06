@@ -1,434 +1,333 @@
 import { expect, test } from '@playwright/test'
-import { readFileSync } from 'node:fs'
-const fixture = JSON.parse(
-  readFileSync(
-    new URL('../../../packages/generator/fixtures/hoi-an-expanded-60.json', import.meta.url),
-    'utf8',
-  ),
-)
+import {
+  camera,
+  command,
+  currentGame,
+  difference,
+  drag,
+  expectHolding,
+  expectPainted,
+  expectPixels,
+  expectRetained,
+  fixture,
+  fitCanvas,
+  frames,
+  joinPrecision,
+  observeCanvas,
+  pixels,
+  points,
+  previewIds,
+  ready,
+  referencePoint,
+  requireFreshFixture,
+  settled,
+  testOrigin,
+  watchGame,
+} from './canvas-helpers.js'
+
 const groups = fixture.snapshot.groups.slice(0, 3)
 const pieces = groups.map((group) => group.pieceIds[0])
 const scenario = process.env.GROUP_SCENARIO || 'continuity'
-test('a three-piece group stays together when its middle is clicked and dragged', async ({
-  page,
-  browser,
-}, testInfo) => {
+const scenarios = ['continuity', 'cancel', 'undo', 'expiry', 'failed-recovery']
+
+test(`three-piece Canvas group: ${scenario}`, async ({ page, browser }, testInfo) => {
   test.skip(['changed-neighbor', 'unrelated-change'].includes(scenario), 'Covered by neighbor race')
-  const receipts = []
-  const wire = []
-  let socket
-  let holdReceipt = false
-  let holdHandoff = false
-  let queued = []
-  await page.routeWebSocket(/.*/, (route) => {
-    socket = route
-    const server = route.connectToServer()
-    server.onMessage((message) => {
-      let type = 'non-json'
-      try {
-        type = JSON.parse(String(message)).type
-      } catch {
-        /* retain opaque frames */
-      }
-      wire.push({ at: Date.now(), direction: 'received', type, message: String(message) })
-      if (
-        (holdReceipt && type === 'preview.accepted') ||
-        (holdHandoff && type === 'subscribed.v2') ||
-        queued.length
-      )
-        queued.push(message)
-      else {
-        if (type === 'preview.accepted') receipts.push(JSON.parse(String(message)))
-        route.send(message)
-      }
-    })
-    route.onMessage((message) => {
-      wire.push({ at: Date.now(), direction: 'sent', message: String(message) })
-      server.send(message)
-    })
-  })
-  await page.addInitScript(() => {
-    window.groupSamples = []
-    const sample = (reason) => {
-      const root = document.querySelector('[data-connection]')
-      if (!root) return
-      window.groupSamples.push({
-        at: performance.now(),
-        reason,
-        connection: root.dataset.connection,
-        pending: root.dataset.previewPending,
-        status: document.querySelector('[role=status]')?.textContent,
-        elements: [
-          ...document.querySelectorAll(
-            '[data-piece-ids], [data-preview-piece-ids], [data-local-ghost]',
-          ),
-        ].map((e) => ({
-          ids: e.dataset.pieceIds ?? e.dataset.previewPieceIds ?? 'ghost',
-          transform: e.getAttribute('transform'),
-          bounds: e.getBoundingClientRect().toJSON(),
-        })),
-      })
-    }
-    new MutationObserver(() => sample('mutation')).observe(document, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-    })
-    const frame = () => {
-      sample('frame')
-      requestAnimationFrame(frame)
-    }
-    requestAnimationFrame(frame)
-  })
-  testInfo.setTimeout(180000)
-  const peerContext = await browser.newContext()
+  expect(scenarios).toContain(scenario)
+  test.setTimeout(180000)
+  const origin = testOrigin(testInfo)
+  const peerContext = await browser.newContext({ viewport: page.viewportSize() })
   const peer = await peerContext.newPage()
-  await peer.goto('http://127.0.0.1:5173/')
-  await peer.locator('[data-connection=ready]').waitFor({ timeout: 30000 })
+  const wire = await watchGame(page)
+  const peerWire = await watchGame(peer)
+  const samples = []
+  const marks = []
+  let stopSampling
   try {
-    page.on('console', (message) => console.log(`browser ${message.type()}: ${message.text()}`))
-    page.on('pageerror', (error) => console.log(`browser error: ${error.stack}`))
-    await page.goto('/')
-    await page.locator('[data-connection=ready]').waitFor({ timeout: 30000 })
-    await page.getByRole('button', { name: 'Fit whole canvas' }).click()
-    const initial = await page.evaluate(async () => (await fetch('/api/v1/game/current')).json())
-    expect(initial.snapshot.puzzleId).toBe(fixture.snapshot.puzzleId)
-    expect(initial.snapshot.boardVersion).toBe(0)
-    async function drag(piece, target, wait = true) {
-      const previousReceipts = receipts.length
-      const point = await page.evaluate(
-        ({ piece, target, definition }) => {
-          const source = [
-            ...document.querySelectorAll('[data-piece-ids], [data-preview-piece-ids]'),
-          ].find((element) =>
-            (element.dataset.pieceIds || element.dataset.previewPieceIds || '')
-              .split(',')
-              .includes(piece),
-          )
-          const board = document.querySelector('svg.board')
-          const def = definition.pieces.find((item) => item.pieceId === piece)
-          const local = new DOMPoint(
-            def.solvedPosition.x + def.referencePoint.x,
-            def.solvedPosition.y + def.referencePoint.y,
-          )
-          if (!source) throw new Error(`Missing source for ${piece}`)
-          const start = local.matrixTransform(source.getScreenCTM())
-          const end =
-            'selector' in target
-              ? local.matrixTransform(document.querySelector(target.selector).getScreenCTM())
-              : new DOMPoint(target.x, target.y).matrixTransform(board.getScreenCTM())
-          return { sx: start.x, sy: start.y, tx: end.x, ty: end.y }
-        },
-        { piece, target, definition: fixture.definition },
-      )
-      await page.mouse.move(point.sx, point.sy)
-      await page.mouse.down()
-      await page.mouse.move(point.tx, point.ty, { steps: 12 })
-      await page.mouse.up()
-      if (!wait) return point
-      await expect.poll(() => receipts.length, { timeout: 20000 }).toBeGreaterThan(previousReceipts)
-      await expect(page.locator('[data-preview-pending=false]')).toBeAttached({ timeout: 20000 })
-      await expect(page.getByRole('button', { name: 'Confirm changes' })).toBeEnabled({
-        timeout: 20000,
-      })
-    }
-    async function rendered(selector) {
-      const components = await page.locator(selector).evaluateAll((elements) =>
-        elements.map((element) => ({
-          ids: (element.dataset.previewPieceIds || element.dataset.pieceIds || '').split(','),
-          transform: element.getAttribute('transform'),
-        })),
-      )
-      const matching = components.filter((component) =>
-        component.ids.some((id) => pieces.includes(id)),
-      )
-      expect(matching).toHaveLength(1)
-      expect(matching[0].ids.slice().sort()).toEqual(pieces.slice().sort())
-      console.log('rendered component', JSON.stringify(matching[0]))
-      return matching[0].transform
-    }
-    async function expectSources() {
-      const matching = await page
-        .locator('[data-piece-ids], [data-preview-piece-ids]')
-        .evaluateAll(
-          (elements, ids) =>
-            elements
-              .map((e) => (e.dataset.pieceIds || e.dataset.previewPieceIds || '').split(','))
-              .filter((group) => group.some((id) => ids.includes(id))),
-          pieces,
-        )
-      expect(matching).toHaveLength(3)
-      expect(matching.flat().sort()).toEqual(pieces.slice().sort())
-      await expect(page.locator('[data-local-ghost=true]')).toHaveCount(0)
-    }
-    async function middleClick() {
-      const point = await page.evaluate(
-        ({ piece, definition }) => {
-          const element = [
-            ...document.querySelectorAll('[data-piece-ids], [data-preview-piece-ids]'),
-          ].find((item) =>
-            (item.dataset.pieceIds || item.dataset.previewPieceIds || '')
-              .split(',')
-              .includes(piece),
-          )
-          const def = definition.pieces.find((item) => item.pieceId === piece)
-          const point = new DOMPoint(
-            def.solvedPosition.x + def.referencePoint.x,
-            def.solvedPosition.y + def.referencePoint.y,
-          ).matrixTransform(element.getScreenCTM())
-          const hit = document
-            .elementFromPoint(point.x, point.y)
-            ?.closest('[data-piece-ids], [data-preview-piece-ids]')
-          if (hit !== element) throw new Error('Middle piece is not the hit target')
-          return { x: point.x, y: point.y }
-        },
-        { piece: pieces[1], definition: fixture.definition },
-      )
-      await page.mouse.click(point.x, point.y)
-    }
-    async function accepted() {
+    await Promise.all([ready(page, origin), ready(peer, origin)])
+    await requireFreshFixture(page)
+    const retained = await page.locator('canvas#board').elementHandle()
+    const originalPoints = groups.map((group, index) =>
+      referencePoint(pieces[index], group.transform),
+    )
+    const originals = await pixels(page, originalPoints)
+    const background = (await pixels(page, [{ x: 500000, y: 200000 }]))[0]
+    const blank = pieces.map(() => background)
+
+    const grouped = async () => {
       await expect
         .poll(
           () =>
-            receipts
+            wire.receipts
               .at(-1)
-              ?.actions?.some((action) =>
+              ?.actions.some((action) =>
                 pieces.every((piece) => action.affectedPieceIds.includes(piece)),
               ),
           { timeout: 20000 },
         )
         .toBe(true)
-      console.log('authoritative receipt', JSON.stringify(receipts.at(-1)))
+      const action = wire.receipts
+        .at(-1)
+        .actions.findLast((item) => pieces.every((piece) => item.affectedPieceIds.includes(piece)))
+      expect(action.affectedPieceIds.slice().sort()).toEqual(pieces.slice().sort())
+      return action
     }
-    await drag(pieces[0], { x: 500000, y: 200000 })
-    await drag(pieces[1], { selector: `[data-preview-piece-ids="${pieces[0]}"]` })
-    await drag(pieces[2], { selector: '[data-preview-piece-ids]' })
-    await accepted()
-    // The server has accepted the draft, while the durable snapshot still has three sources.
-    const canonical = await page.evaluate(async () => (await fetch('/api/v1/game/current')).json())
+    const middleClick = async (pose) => {
+      const center = (await camera(page)).screen(referencePoint(pieces[1], pose))
+      expect(
+        await page.evaluate(
+          ({ x, y }) => document.elementFromPoint(x, y) === document.querySelector('canvas#board'),
+          center,
+        ),
+      ).toBe(true)
+      const before = wire.submissions().length
+      await page.mouse.click(center.x, center.y)
+      await expectHolding(page, true)
+      await frames(page)
+      expect(wire.submissions()).toHaveLength(before)
+      await expect(
+        page.getByRole('button', { name: 'Rotate selected piece', exact: true }),
+      ).toBeEnabled()
+      await page.mouse.click(center.x, center.y)
+      await expectHolding(page, false)
+      await frames(page)
+      expect(wire.submissions()).toHaveLength(before)
+    }
+    const expectSources = async () => {
+      await expectPixels(page, originalPoints, originals)
+      await expectRetained(retained)
+      const canonical = await currentGame(page)
+      expect(
+        canonical.snapshot.groups.filter((group) =>
+          group.pieceIds.some((id) => pieces.includes(id)),
+        ),
+      ).toHaveLength(3)
+    }
+
+    await drag(page, wire, pieces[0], { x: 500000, y: 200000 })
+    await joinPrecision(page)
+    await drag(page, wire, pieces[1], { transform: wire.pose(pieces[0]) })
+    await drag(page, wire, pieces[2], { transform: wire.pose(pieces[1]) })
+    await fitCanvas(page)
+    await page.mouse.move(1, 1)
+    await frames(peer, 3)
+    const joined = await grouped()
+    const joinedPoints = pieces.map((piece) => referencePoint(piece, joined.intendedTransform))
+    const canonical = await currentGame(page)
     expect(
-      canonical.snapshot.groups.filter((g) => g.pieceIds.some((id) => pieces.includes(id))),
+      canonical.snapshot.groups.filter((group) => group.pieceIds.some((id) => pieces.includes(id))),
     ).toHaveLength(3)
-    await expect
-      .poll(
-        async () =>
-          peer
-            .locator('[data-preview-piece-ids]')
-            .evaluateAll(
-              (elements, ids) =>
-                elements.some((e) =>
-                  ids.every((id) => e.dataset.previewPieceIds.split(',').includes(id)),
-                ),
-              pieces,
-            ),
-        { timeout: 20000 },
-      )
-      .toBe(true)
-    const beforeClick = await rendered('[data-preview-piece-ids]')
-    await middleClick()
-    expect(await rendered('[data-preview-piece-ids]')).toBe(beforeClick)
+    await expect.poll(() => previewIds(peerWire), { timeout: 20000 }).toEqual(pieces.slice().sort())
+    // All three cells move, and all three old cells disappear, on both canvases.
+    for (const player of [page, peer]) {
+      await expectPainted(player, joinedPoints, background)
+      await expectPixels(player, originalPoints, blank)
+    }
+    const beforeClick = await pixels(page, joinedPoints)
+    await middleClick(joined.intendedTransform)
+    await expectPixels(page, joinedPoints, beforeClick)
+
     if (scenario === 'undo') {
-      const undoResponse = page.waitForResponse(
-        (r) => r.url().endsWith('/undo') && r.request().method() === 'POST',
-      )
-      await page.getByRole('button', { name: 'Undo last change' }).click()
-      const response = await undoResponse
-      expect(response.ok()).toBe(true)
-      const result = await response.json()
+      const result = await command(page, 'Undo last change', 'undo')
       expect(result.actions.length).toBeGreaterThan(0)
       expect(result.actions.some((action) => action.actionId === result.actionId)).toBe(false)
       const surviving = [
         ...new Set(result.actions.flatMap((action) => action.affectedPieceIds)),
       ].sort()
-      const previewIds = (target) =>
-        target
-          .locator('[data-preview-piece-ids]')
-          .evaluateAll((elements) =>
-            [
-              ...new Set(elements.flatMap((element) => element.dataset.previewPieceIds.split(','))),
-            ].sort(),
-          )
-      await page.locator('[data-connection=ready]').waitFor({ timeout: 20000 })
-      await expect.poll(() => previewIds(page), { timeout: 20000 }).toEqual(surviving)
-      await expect.poll(() => previewIds(peer), { timeout: 20000 }).toEqual(surviving)
+      await expect.poll(() => previewIds(wire), { timeout: 20000 }).toEqual(surviving)
+      await expect.poll(() => previewIds(peerWire), { timeout: 20000 }).toEqual(surviving)
+      const undone = pieces.filter((piece) => !surviving.includes(piece))
+      expect(undone).toHaveLength(1)
+      for (const player of [page, peer]) {
+        await expectPixels(
+          player,
+          undone.map((id) => originalPoints[pieces.indexOf(id)]),
+          undone.map((id) => originals[pieces.indexOf(id)]),
+        )
+        await expectPainted(
+          player,
+          surviving.map((id) => referencePoint(id, wire.pose(id))),
+          background,
+        )
+      }
     }
     if (scenario === 'cancel' || scenario === 'undo') {
-      const response = page.waitForResponse(
-        (r) => r.url().endsWith('/cancel') && r.request().method() === 'POST',
-      )
-      await page.getByRole('button', { name: 'Cancel batch' }).click()
-      const result = await (await response).json()
+      const result = await command(page, 'Cancel batch', 'cancel')
       expect(['canceled', 'already_canceled']).toContain(result.outcome)
-      await page.locator('[data-connection=ready]').waitFor({ timeout: 20000 })
-      await expect(page.locator('[data-preview-piece-ids]')).toHaveCount(0)
+      await expect.poll(() => previewIds(wire), { timeout: 20000 }).toEqual([])
+      await expect.poll(() => previewIds(peerWire), { timeout: 20000 }).toEqual([])
       await expectSources()
-      await expect
-        .poll(async () => peer.locator('[data-preview-piece-ids]').count(), { timeout: 20000 })
-        .toBe(0)
-      const afterCancel = await page.evaluate(async () =>
-        (await fetch('/api/v1/game/current')).json(),
-      )
-      expect(
-        afterCancel.snapshot.groups.filter((g) => g.pieceIds.some((id) => pieces.includes(id))),
-      ).toHaveLength(3)
+      for (const player of [page, peer]) {
+        await expectPixels(player, originalPoints, originals)
+        await expectPixels(player, joinedPoints, blank)
+      }
       return
     }
-    // Hold the real receipt and every subsequent server frame in order, never fabricate a reply.
-    holdReceipt = true
-    const pendingPoint = await drag(pieces[1], { x: 800000, y: 600000 }, false)
-    await expect.poll(() => queued.length, { timeout: 20000 }).toBeGreaterThan(0)
-    await expect(page.locator('[data-preview-pending=true]')).toBeAttached()
-    const sentBeforeClick = wire.filter(
-      (entry) => entry.direction === 'sent' && entry.message.includes('preview.submit'),
-    ).length
-    await expect(page.locator('[data-local-ghost=true]')).toHaveCount(1)
-    const frameStart = await page.evaluate(() => performance.now())
-    await page.evaluate(
-      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
-    )
-    const pendingFrames = await page.evaluate(
-      (start) => window.groupSamples.filter((s) => s.reason === 'frame' && s.at >= start),
-      frameStart,
-    )
+
+    // Retain the genuine ACK and every later frame. The local final ghost must
+    // remain visible without either canonical copies or the preceding draft pose.
+    const target = { x: 800000, y: 600000 }
+    const intended = await points(page, wire, pieces[1], target)
+    const pendingPoints = pieces.map((piece) => referencePoint(piece, intended.transform))
+    const emptyTarget = await pixels(page, pendingPoints)
+    wire.hold('preview.accepted')
+    const pendingPoint = await drag(page, wire, pieces[1], target, { wait: false })
+    await expect.poll(() => wire.queued.length, { timeout: 20000 }).toBeGreaterThan(0)
+    await expect(page.locator('#app')).toHaveAttribute('data-preview-pending', 'true')
+    await expectPainted(page, pendingPoints, background)
+    await expectPixels(page, [...originalPoints, ...joinedPoints], [...blank, ...blank])
+    const pendingPixels = await pixels(page, pendingPoints)
+    const sentBeforeClick = wire.submissions().length
+    stopSampling = await observeCanvas(page, [...pendingPoints, ...originalPoints, ...joinedPoints])
+    await frames(page, 4)
+    await page.mouse.click(pendingPoint.end.x, pendingPoint.end.y)
+    await expectHolding(page, false)
+    await frames(page, 3)
+    const pendingFrames = await stopSampling()
+    stopSampling = null
+    samples.push({ phase: 'pending receipt', frames: pendingFrames })
     expect(pendingFrames.length).toBeGreaterThan(0)
     for (const frame of pendingFrames) {
+      expect(frame.retained).toBe(true)
       expect(frame.pending).toBe('true')
-      expect(frame.elements.filter((e) => e.ids === 'ghost')).toHaveLength(1)
-      expect(
-        frame.elements.filter(
-          (e) => e.ids !== 'ghost' && e.ids.split(',').some((id) => pieces.includes(id)),
-        ),
-      ).toHaveLength(0)
+      frame.pixels
+        .slice(0, 3)
+        .forEach((patch, index) => expect(difference(patch, pendingPixels[index])).toBeLessThan(2))
+      frame.pixels
+        .slice(3)
+        .forEach((patch) => expect(difference(patch, background)).toBeLessThan(2))
     }
-    await page.mouse.click(pendingPoint.tx, pendingPoint.ty)
-    await expect(page.locator('[data-local-ghost=true]')).toHaveCount(1)
+    expect(wire.submissions()).toHaveLength(sentBeforeClick)
+    wire.release()
+    await settled(page, wire)
+    const accepted = await grouped()
+    const stablePoints = pieces.map((piece) => referencePoint(piece, accepted.intendedTransform))
+    await expectPainted(page, stablePoints, background)
+    const stablePixels = await pixels(page, stablePoints)
+    const stableTransform = structuredClone(accepted.intendedTransform)
+    marks.push({ phase: 'accepted before disconnect', stableTransform })
+    stopSampling = await observeCanvas(page, [...stablePoints, ...originalPoints])
+    await wire.route.close({ code: 1001, reason: 'hosted reconnect test' })
+    await expect(page.locator('#app')).toHaveAttribute('data-connection', 'disconnected', {
+      timeout: 20000,
+    })
     expect(
-      wire.filter((entry) => entry.direction === 'sent' && entry.message.includes('preview.submit'))
-        .length,
-    ).toBe(sentBeforeClick)
-    holdReceipt = false
-    for (const message of queued) {
-      const parsed = JSON.parse(String(message))
-      if (parsed.type === 'preview.accepted') receipts.push(parsed)
-      socket.send(message)
-    }
-    queued = []
-    await expect(page.locator('[data-preview-pending=false]')).toBeAttached({ timeout: 20000 })
-    await accepted()
-    await rendered('[data-preview-piece-ids]')
-    // An accepted draft is tentative while disconnected; it must not become actionable.
-    const stableTransform = await rendered('[data-preview-piece-ids]')
-    const recoveryStart = await page.evaluate(() => performance.now())
-    await socket.close({ code: 1001, reason: 'hosted reconnect test' })
-    await page.locator('[data-connection=disconnected]').waitFor({ timeout: 20000 })
-    const disconnected = await page.evaluate(async () =>
-      (await fetch('/api/v1/game/current')).json(),
-    )
-    expect(
-      disconnected.snapshot.groups.filter((g) => g.pieceIds.some((id) => pieces.includes(id))),
+      (await currentGame(page)).snapshot.groups.filter((group) =>
+        group.pieceIds.some((id) => pieces.includes(id)),
+      ),
     ).toHaveLength(3)
 
-    if (scenario === 'expiry') {
-      // No heartbeat is sent while disconnected. Wait past the 30-second lease and grace.
-      await page.waitForTimeout(35000)
-      await page.locator('button.reconnect').click()
-      await page.locator('[data-connection=ready]').waitFor({ timeout: 20000 })
-      await expect(page.locator('[data-preview-piece-ids]')).toHaveCount(0)
+    if (scenario === 'expiry' || scenario === 'failed-recovery') {
+      samples.push({ phase: 'initial disconnection', frames: await stopSampling() })
+      stopSampling = null
+      if (scenario === 'expiry') {
+        // The disconnected client cannot heartbeat. Preserve the lease-expiry scenario.
+        await page.waitForTimeout(35000)
+        await page.locator('#reconnect').click()
+        await expect(page.locator('#app')).toHaveAttribute('data-connection', 'ready', {
+          timeout: 20000,
+        })
+        await expect.poll(() => previewIds(wire), { timeout: 20000 }).toEqual([])
+        await expect.poll(() => previewIds(peerWire), { timeout: 20000 }).toEqual([])
+        expect((await currentGame(page)).ownTurn).toBeFalsy()
+        await expectPixels(peer, originalPoints, originals)
+      } else {
+        await page.route('**/api/v1/game/current', (route) => route.abort('failed'))
+        const attempted = page.waitForRequest(
+          (request) => new URL(request.url()).pathname === '/api/v1/game/current',
+        )
+        await page.locator('#reconnect').click()
+        await attempted
+        await expect(page.locator('#app')).toHaveAttribute('data-connection', 'disconnected', {
+          timeout: 20000,
+        })
+        expect(
+          (await currentGame(peer)).snapshot.groups.filter((group) =>
+            group.pieceIds.some((id) => pieces.includes(id)),
+          ),
+        ).toHaveLength(3)
+      }
       await expectSources()
-      await expect
-        .poll(async () => peer.locator('[data-preview-piece-ids]').count(), { timeout: 20000 })
-        .toBe(0)
-      const afterExpiry = await page.evaluate(async () =>
-        (await fetch('/api/v1/game/current')).json(),
-      )
-      expect(afterExpiry.ownTurn).toBeFalsy()
-      expect(
-        afterExpiry.snapshot.groups.filter((g) => g.pieceIds.some((id) => pieces.includes(id))),
-      ).toHaveLength(3)
-      return
-    }
-    if (scenario === 'failed-recovery') {
-      await page.route('**/api/v1/game/current', (route) => route.abort('failed'))
-      const attempted = page.waitForRequest((request) =>
-        request.url().endsWith('/api/v1/game/current'),
-      )
-      await page.locator('button.reconnect').click()
-      await attempted
-      await expect(page.locator('[data-connection=disconnected]')).toBeAttached({ timeout: 20000 })
-      await expect(page.locator('[data-preview-piece-ids]')).toHaveCount(0)
-      await expectSources()
-      const afterFailure = await peer.evaluate(async () =>
-        (await fetch('/api/v1/game/current')).json(),
-      )
-      expect(
-        afterFailure.snapshot.groups.filter((g) => g.pieceIds.some((id) => pieces.includes(id))),
-      ).toHaveLength(3)
+      await expectPixels(page, pendingPoints, emptyTarget)
+      await expect(
+        page.getByRole('button', { name: 'Confirm changes', exact: true }),
+      ).toBeDisabled()
       return
     }
 
-    expect(await rendered('[data-piece-ids], [data-preview-piece-ids]')).toBe(stableTransform)
-    await expect(page.getByRole('button', { name: 'Confirm changes' })).toBeDisabled()
-    await expect(page.getByRole('button', { name: 'Undo last change' })).toBeDisabled()
-    await expect(page.getByRole('button', { name: 'Cancel batch' })).toBeDisabled()
-    const sentBeforeDisconnectedInput = wire.filter((entry) => entry.direction === 'sent').length
-    await page.mouse.move(pendingPoint.tx, pendingPoint.ty)
-    await page.mouse.down()
-    await page.mouse.move(pendingPoint.tx + 30, pendingPoint.ty + 30, { steps: 4 })
-    await page.mouse.up()
-    expect(await rendered('[data-piece-ids], [data-preview-piece-ids]')).toBe(stableTransform)
-    expect(wire.filter((entry) => entry.direction === 'sent').length).toBe(
-      sentBeforeDisconnectedInput,
-    )
+    await expectPixels(page, stablePoints, stablePixels)
+    for (const name of ['Confirm changes', 'Undo last change', 'Cancel batch'])
+      await expect(page.getByRole('button', { name, exact: true })).toBeDisabled()
+    const sentBeforeDisconnectedInput = wire.outgoing.length
+    await page.mouse.click(pendingPoint.end.x, pendingPoint.end.y)
+    await page.mouse.move(pendingPoint.end.x + 30, pendingPoint.end.y + 30, { steps: 4 })
+    await page.mouse.click(pendingPoint.end.x + 30, pendingPoint.end.y + 30)
+    await expectHolding(page, false)
+    expect(wire.outgoing).toHaveLength(sentBeforeDisconnectedInput)
+    await expectPixels(page, stablePoints, stablePixels)
 
-    // Delay the genuine v2 handoff, including all subsequent frames, to observe recovery.
-    holdHandoff = true
-    await page.locator('button.reconnect').click()
-    await expect.poll(() => queued.length, { timeout: 20000 }).toBeGreaterThan(0)
-    expect(JSON.parse(String(queued[0])).type).toBe('subscribed.v2')
-    expect(await rendered('[data-piece-ids], [data-preview-piece-ids]')).toBe(stableTransform)
-    await expect(page.getByRole('button', { name: 'Confirm changes' })).toBeDisabled()
-    holdHandoff = false
-    for (const message of queued) socket.send(message)
-    queued = []
-    await page.locator('[data-connection=ready]').waitFor({ timeout: 20000 })
-    expect(await rendered('[data-preview-piece-ids]')).toBe(stableTransform)
-    const recoveryFrames = await page.evaluate(
-      (start) => window.groupSamples.filter((s) => s.reason === 'frame' && s.at >= start),
-      recoveryStart,
-    )
+    wire.hold('subscribed.v2')
+    await page.locator('#reconnect').click()
+    await expect.poll(() => wire.queued.length, { timeout: 20000 }).toBeGreaterThan(0)
+    expect(wire.queued[0].event.type).toBe('subscribed.v2')
+    await expectPixels(page, stablePoints, stablePixels)
+    await expect(page.getByRole('button', { name: 'Confirm changes', exact: true })).toBeDisabled()
+    wire.release()
+    await settled(page, wire)
+    await expectPixels(page, stablePoints, stablePixels)
+    const recoveryFrames = await stopSampling()
+    stopSampling = null
+    samples.push({ phase: 'recovery handoff', frames: recoveryFrames })
     expect(recoveryFrames.length).toBeGreaterThan(0)
     for (const frame of recoveryFrames) {
-      const matching = frame.elements.filter(
-        (e) => e.ids !== 'ghost' && e.ids.split(',').some((id) => pieces.includes(id)),
-      )
-      expect(matching).toHaveLength(1)
-      expect(matching[0].ids.split(',').sort()).toEqual(pieces.slice().sort())
-      expect(matching[0].transform).toBe(stableTransform)
+      expect(frame.retained).toBe(true)
+      frame.pixels
+        .slice(0, 3)
+        .forEach((patch, index) => expect(difference(patch, stablePixels[index])).toBeLessThan(2))
+      frame.pixels
+        .slice(3)
+        .forEach((patch) => expect(difference(patch, background)).toBeLessThan(2))
     }
-    await page.getByRole('button', { name: 'Confirm changes' }).click()
+    expect(
+      wire.handoff.actions.find((action) => action.affectedPieceIds.includes(pieces[1]))
+        .intendedTransform,
+    ).toEqual(stableTransform)
+    const confirmation = await command(page, 'Confirm changes', 'confirm')
+    expect(confirmation.outcome).toBe('confirmed')
     await expect
       .poll(
-        async () => {
-          const game = await page.evaluate(async () => (await fetch('/api/v1/game/current')).json())
-          return game.snapshot.groups
+        async () =>
+          (await currentGame(page)).snapshot.groups
             .find((group) => pieces.every((piece) => group.pieceIds.includes(piece)))
             ?.pieceIds.slice()
-            .sort()
-        },
+            .sort(),
         { timeout: 20000 },
       )
       .toEqual(pieces.slice().sort())
-    await expect(page.locator('[data-preview-piece-ids]')).toHaveCount(0)
-    const confirmed = await rendered('[data-piece-ids]')
-    await middleClick()
-    expect(await rendered('[data-piece-ids]')).toBe(confirmed)
-    await drag(pieces[1], { x: 500000, y: 600000 })
-    await accepted()
-    await rendered('[data-preview-piece-ids]')
+    await expect.poll(() => previewIds(wire), { timeout: 20000 }).toEqual([])
+    await ready(page)
+    await expectPixels(page, stablePoints, stablePixels)
+    await middleClick(stableTransform)
+    await expectPixels(page, stablePoints, stablePixels)
+    await drag(page, wire, pieces[1], { x: 500000, y: 600000 })
+    const moved = await grouped()
+    expect(moved.intendedTransform).not.toEqual(stableTransform)
+    await expectPainted(
+      page,
+      pieces.map((piece) => referencePoint(piece, moved.intendedTransform)),
+      background,
+    )
+    await expectRetained(retained)
   } finally {
-    const samples = await page.evaluate(() => window.groupSamples).catch(() => [])
+    if (stopSampling)
+      samples.push({ phase: 'failure', frames: await stopSampling().catch(() => []) })
     await testInfo.attach('group-timeline.json', {
-      body: Buffer.from(JSON.stringify({ pieces, wire, samples }, null, 2)),
+      body: Buffer.from(
+        JSON.stringify(
+          { scenario, pieces, marks, samples, owner: wire.evidence(), peer: peerWire.evidence() },
+          null,
+          2,
+        ),
+      ),
       contentType: 'application/json',
     })
     await peerContext.close()
