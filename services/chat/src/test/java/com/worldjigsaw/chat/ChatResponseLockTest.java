@@ -82,7 +82,8 @@ class ChatResponseLockTest {
       server.start();
       List<InputStream> streams = new ArrayList<>();
       try {
-        for (int i = 0; i < 16; i++) streams.add(subscribe(server));
+        for (int i = 0; i < 16; i++)
+          streams.add(subscribe(server, new java.util.UUID(0, i + 1).toString()));
         var exchange = new BlockingExchange("GET", "/api/v1/chat/stream");
         withBlockedResponse(server, exchange, 503, () -> assertEquals(202, send(server)));
       } finally {
@@ -92,9 +93,13 @@ class ChatResponseLockTest {
   }
 
   private static InputStream subscribe(ChatServer server) throws Exception {
+    return subscribe(server, SUBJECT);
+  }
+
+  private static InputStream subscribe(ChatServer server, String subject) throws Exception {
     var request =
         HttpRequest.newBuilder(uri(server, "/api/v1/chat/stream"))
-            .header("X-Local-Subject", SUBJECT)
+            .header("X-Local-Subject", subject)
             .timeout(Duration.ofSeconds(3))
             .GET()
             .build();

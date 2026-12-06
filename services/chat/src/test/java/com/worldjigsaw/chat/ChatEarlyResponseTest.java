@@ -67,7 +67,16 @@ class ChatEarlyResponseTest {
       try {
         var stream = new Request("GET", "/api/v1/chat/stream", "127.0.0.1", SUBJECT, "", 200);
         for (int i = 0; i < 16; i++) {
-          Socket socket = openStream(server, stream);
+          Socket socket =
+              openStream(
+                  server,
+                  new Request(
+                      "GET",
+                      "/api/v1/chat/stream",
+                      "127.0.0.1",
+                      new java.util.UUID(0, i + 1).toString(),
+                      "",
+                      200));
           held.add(socket);
           assertStatus(socket, 200);
         }
