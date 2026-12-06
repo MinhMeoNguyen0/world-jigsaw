@@ -2190,7 +2190,7 @@ describe('versioned subscription and preview receipts', () => {
     h.client.preview(moved)
     expect(h.client.provenDraft('readonly')).toBeNull()
     expect(h.client.acknowledgedDraft('readonly')).toBe(first)
-    socket.emit(accepted(1, 2, [moved]))
+    socket.emit({ ...accepted(1, 2), actions: [moved] })
     expect(h.client.provenDraft('readonly')).toEqual([moved])
     expect(h.client.provenDraft('readonly')).not.toBe(first)
     expect(first).toEqual([action])
