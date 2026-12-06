@@ -1,4 +1,4 @@
-﻿# Multiplayer performance
+# Multiplayer performance
 
 Use the [Ghep Tranh server](https://github.com/hoangpx/dam-cuoi-chuot/tree/bf442fa21b2d186b4922e10578599168cc15f09e/server/phong-choi)
 at commit `bf442fa21b2d186b4922e10578599168cc15f09e` as the main design reference.
@@ -28,6 +28,12 @@ stack is unnecessary. We reference the design, not its code or artwork.
   the timer, but still wait for an outstanding preview acknowledgement.
 - Remote poses and cursors interpolate over 90 ms. Cached geometry and artwork survive compatible
   recovery; sibling tabs receive incremental `draft.updated` events instead of resyncing on every move.
+- Backend previews read fresh board versions, memberships and allowance in one repeatable-read
+  transaction, using `GameBoards.currentStateFor` to omit the turn's immutable definition.
+  `BoardValidator` retains at most one privately owned, verified definition. Reuse requires full
+  content equality, including puzzle, version and checksum; snapshots are validated on every call.
+  A replacement or rollover cannot reuse a different definition, and client checksums alone never
+  authorize reuse. Leases, ownership and durable Confirm still use their existing authority checks.
 - WebSocket carries game updates, HTTP carries durable commands, and SSE carries chat.
   Pieces can overlap; ownership, bounds, snapping and the five-moves-per-day rule still apply.
 
@@ -36,12 +42,14 @@ remove validation, database work or acknowledgement waits.
 
 ## Next latency work
 
-1. Profile [GameCoordinator.preview](../services/backend/src/main/java/com/worldjigsaw/game/GameCoordinator.java)
-   and [GameBoards.currentFor](../services/backend/src/main/java/com/worldjigsaw/game/GameBoards.java).
-   Each preview reads board data and validates under the coordinator's shared lock. Separate lock
-   wait, database reads and validation cost before changing the protocol.
-2. Cache verified immutable definitions, geometry and neighbor indexes by puzzle/version/checksum.
-   Invalidate on replacement and rollover; never treat client checksums or mutable ownership as trusted cached data.
+1. Continue profiling [GameCoordinator.preview](../services/backend/src/main/java/com/worldjigsaw/game/GameCoordinator.java)
+   and [GameBoards](../services/backend/src/main/java/com/worldjigsaw/game/GameBoards.java).
+   Previews still make three fresh mutable-state reads under the coordinator's shared lock; they
+   omit definition loading and reuse verified definition checks. Separate lock wait, database
+   reads, snapshot validation and broadcast cost before changing the protocol.
+2. Measure multi-group joins before extending reuse to sampled contours or neighbor indexes.
+   Keep any geometry cache bounded and invalidate on replacement and rollover; never treat client
+   checksums or mutable ownership as trusted cached data.
 3. Introduce cheap, replaceable held-pose messages separately from reliable final staging if profiling
    supports it. Specify lease ownership, sequence/generation fences, expiry and reconnect behavior.
    Final staging must be acknowledged; late motion must never overwrite it. Keep transactional

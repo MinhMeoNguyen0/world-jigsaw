@@ -22,6 +22,11 @@ public class BoardValidator {
   private final ObjectMapper mapper = new ObjectMapper();
   private final Schema definitionSchema;
   private final Schema snapshotSchema;
+  // One privately owned definition bounds memory even across old-day receipt/recovery reads.
+  // Equality covers puzzle, version, checksum AND content; a supplied checksum is never proof.
+  private volatile VerifiedDefinition verified;
+
+  private record VerifiedDefinition(JsonNode definition, Set<UUID> pieces) {}
 
   public BoardValidator() throws IOException {
     ContractSchemas schemas = new ContractSchemas();
@@ -30,13 +35,33 @@ public class BoardValidator {
   }
 
   public void validate(JsonNode definition, JsonNode snapshot) {
-    require(ContractSchemas.matches(definitionSchema, definition), "invalid definition shape");
+    VerifiedDefinition trusted = verifiedDefinition(definition);
     require(ContractSchemas.matches(snapshotSchema, snapshot), "invalid snapshot shape");
-    require(id(definition, "puzzleId").equals(id(snapshot, "puzzleId")), "puzzle mismatch");
     require(
-        definition.path("definitionVersion").longValue()
+        id(trusted.definition(), "puzzleId").equals(id(snapshot, "puzzleId")), "puzzle mismatch");
+    require(
+        trusted.definition().path("definitionVersion").longValue()
             == snapshot.path("definitionVersion").longValue(),
         "version mismatch");
+    Set<UUID> groups = new HashSet<>();
+    Set<UUID> seen = new HashSet<>();
+    for (JsonNode group : snapshot.path("groups")) {
+      require(groups.add(id(group, "groupId")), "duplicate group");
+      for (JsonNode piece : group.path("pieceIds")) {
+        UUID pieceId = UUID.fromString(piece.textValue());
+        require(
+            trusted.pieces().contains(pieceId) && seen.add(pieceId), "invalid piece membership");
+      }
+    }
+    require(seen.size() == trusted.pieces().size(), "missing piece membership");
+  }
+
+  private VerifiedDefinition verifiedDefinition(JsonNode input) {
+    VerifiedDefinition cached = verified;
+    if (cached != null && cached.definition().equals(input)) return cached;
+    // Do not retain the caller's mutable tree, including on a successful validation.
+    JsonNode definition = input.deepCopy();
+    require(ContractSchemas.matches(definitionSchema, definition), "invalid definition shape");
     verifyChecksum(definition);
     JsonNode workspace = definition.path("workspace");
     for (String name : new String[] {"imageBounds", "playSurface", "workspace"}) {
@@ -90,16 +115,9 @@ public class BoardValidator {
         require(reversedGeometry(piece, edge, other, back), "adjacent geometry mismatch");
       }
     }
-    Set<UUID> groups = new HashSet<>();
-    Set<UUID> seen = new HashSet<>();
-    for (JsonNode group : snapshot.path("groups")) {
-      require(groups.add(id(group, "groupId")), "duplicate group");
-      for (JsonNode piece : group.path("pieceIds")) {
-        UUID pieceId = UUID.fromString(piece.textValue());
-        require(pieces.containsKey(pieceId) && seen.add(pieceId), "invalid piece membership");
-      }
-    }
-    require(seen.size() == pieces.size(), "missing piece membership");
+    VerifiedDefinition result = new VerifiedDefinition(definition, Set.copyOf(pieces.keySet()));
+    verified = result;
+    return result;
   }
 
   private static boolean reversedGeometry(JsonNode a, JsonNode edge, JsonNode b, JsonNode back) {

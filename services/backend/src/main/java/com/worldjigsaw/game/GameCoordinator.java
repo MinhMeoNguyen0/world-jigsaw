@@ -352,7 +352,7 @@ class GameCoordinator {
       transform.put("rotation", request.intendedTransform().rotation());
       DraftRules.Draft candidate =
           rules.move(turn.draft, moving, request.actionId().toString(), transform);
-      JsonNode current = current(subject, turn.puzzle);
+      JsonNode current = current(subject, turn.puzzle, false);
       validateDraft(candidate, current);
       List<String> targets =
           new ArrayList<>(
@@ -1189,7 +1189,13 @@ class GameCoordinator {
   }
 
   private JsonNode current(UUID subject, UUID puzzle) {
-    JsonNode current = mapper.valueToTree(boards.currentFor(subject));
+    return current(subject, puzzle, true);
+  }
+
+  private JsonNode current(UUID subject, UUID puzzle, boolean includeDefinition) {
+    JsonNode current =
+        mapper.valueToTree(
+            includeDefinition ? boards.currentFor(subject) : boards.currentStateFor(subject));
     if (!puzzle.toString().equalsIgnoreCase(current.path("snapshot").path("puzzleId").asText()))
       throw error("PUZZLE_UNAVAILABLE", "Puzzle is unavailable");
     return current;
