@@ -5,15 +5,15 @@ Source, schemas, migrations and tests define the implementation. Setup is in
 
 ## Code map
 
-| Location                                            | Responsibility                                                                      |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| [`apps/web/src`](../apps/web/src)                   | HTML/CSS, TypeScript and Canvas 2D; UI copy in `i18n/locales/en.json` through `t()` |
-| [`services/backend`](../services/backend)           | Spring Boot game authority and PostgreSQL persistence                               |
-| [`services/chat`](../services/chat)                 | Independent Java relay; separate settings DB, temporary messages                    |
-| [`packages/contracts/v1`](../packages/contracts/v1) | JSON schema, generated types, validators and fixtures                               |
-| [`packages/generator`](../packages/generator)       | Deterministic definitions, starting boards and original artwork                     |
-| [`packages/rules`](../packages/rules)               | Pure TypeScript draft calculations; Java counterpart is `DraftRules`                |
-| [`deploy`](../deploy)                               | Containers, TLS packet and Windows connector                                        |
+| Location                                            | Responsibility                                                                     |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| [`apps/web`](../apps/web)                           | HTML/CSS and TypeScript/Canvas 2D; UI copy in `src/i18n/locales/en.json` via `t()` |
+| [`services/backend`](../services/backend)           | Spring Boot game authority and PostgreSQL persistence                              |
+| [`services/chat`](../services/chat)                 | Independent Java relay; separate settings DB, temporary messages                   |
+| [`packages/contracts/v1`](../packages/contracts/v1) | JSON schema, generated types, validators and fixtures                              |
+| [`packages/generator`](../packages/generator)       | Deterministic definitions, starting boards and original artwork                    |
+| [`packages/rules`](../packages/rules)               | Pure TypeScript draft calculations; Java counterpart is `DraftRules`               |
+| [`deploy`](../deploy)                               | Containers, TLS packet and Windows connector                                       |
 
 One browser origin serves HTTP reads/commands, game WebSocket updates and chat SSE. PostgreSQL owns
 saved state; chat failure must not block Confirm. One database supports **one active writer on one
@@ -66,15 +66,16 @@ With `includeDraftUpdates: true`, same-identity siblings receive complete `draft
 metadata under the coordinator lock **before** preview frames. Only the submitting socket gets its
 correlated ACK. Siblings display motion but lose edit proof and become observers: no Confirm/Undo
 of an unproven draft. Legacy subscriptions still invalidate; retry without the capability once only
-on the exact initial unsupported-message response. Begin, Undo, Cancel, durable changes, gaps and
-incompatible revisions still require authoritative recovery.
+on an initial non-retryable `INVALID_REQUEST` with `Invalid message` or `Unsupported message`.
+Begin, Undo, Cancel, durable changes, gaps and incompatible revisions still require authoritative recovery.
 
 `preview.accepted` proves the sender's exact action set/revision; a broadcast does not. Recovery may
 use `submissionId` only with matching turn, generation, revision and sequence. `ConfirmV2` fences turn
 and draft revision; `UndoV2` fences observed draft revision. Retries reuse request IDs and payloads.
 [LiveGame](../apps/web/src/game/live-game.ts) retains unresolved Confirms for reconciliation. Session/current
-HTTP reads share a 20-second deadline; socket open/handoff has 10 seconds. Missing-day UI retries
-while disconnected; silent streams after handoff and remaining command/summary deadlines need work.
+HTTP reads share a 20-second deadline; socket open/handoff has 10 seconds. Presence reads have a
+15-second deadline and are cancelled when the puzzle changes. Missing-day UI retries while disconnected;
+silent streams after handoff and remaining command/summary deadlines need work.
 
 ## Frontend interaction
 
@@ -148,7 +149,7 @@ Rooms, emotes, arbitrary rotation and unlimited continuous play are separate fea
 Verify **Finished**/read-only behavior and return-tomorrow messaging, UTC rollover, unavailable days,
 touch/keyboard access and deterministic draw/hit order; future z-order needs a normalized group-ID
 tie-breaker, including initial groups. Finish recovery deadlines above and [public-release work](OPERATIONS.md#before-public-release).
-Targets remain unproven: WCAG 2.2 AA outside Canvas, keyboard Canvas play/non-WebGL fallback,
-60 FPS desktop, graceful 30 FPS on older phones, <250 ms p95 ACK and <300 ms peer updates.
+Accessibility goals remain WCAG 2.2 AA outside Canvas and keyboard Canvas play.
+See [Performance](PERFORMANCE.md#verification-and-measurement) for performance targets and measurement.
 Measure a single server before adding nodes, Redis or Kubernetes; distinguish durable events from
 throwaway motion/presence in any later fanout or projections.
