@@ -67,6 +67,8 @@ export interface ContractTypes {
   ConfirmV2: ConfirmV2
   CursorUpdate: CursorUpdate
   CursorPresence: CursorPresence
+  UndoMove: UndoMove
+  LatestMove: LatestMove
 }
 export interface Point {
   x: number
@@ -604,4 +606,15 @@ export interface CursorPresence {
   cursorId: string
   displayName: string
   position: Point | null
+}
+export interface UndoMove {
+  schemaVersion: 1
+  puzzleId: string
+  commandId: string
+  targetCommandId: string
+}
+export interface LatestMove {
+  schemaVersion: 1
+  puzzleId: string
+  commandId: string | null
 }

@@ -28,6 +28,7 @@ class LocalSessionsTest {
   @Autowired JdbcTemplate jdbc;
   @Autowired Clock clock;
   @Autowired GameWriterGuard writer;
+  @Autowired LocalSessions sessions;
   private final ObjectMapper mapper = new ObjectMapper();
 
   @DynamicPropertySource
@@ -122,5 +123,54 @@ class LocalSessionsTest {
                     HttpResponse.BodyHandlers.ofString())
                 .statusCode())
         .isEqualTo(403);
+
+    var candidates = new java.util.HashMap<String, java.util.UUID>();
+    java.util.UUID left = null, right = null;
+    String base = null;
+    for (int i = 0; i < 10000; i++) {
+      var candidate = new java.util.UUID(0, i);
+      String name = com.worldjigsaw.identity.AnimalNames.forSubject(candidate);
+      var prior = candidates.putIfAbsent(name, candidate);
+      if (prior != null
+          && jdbc.queryForObject(
+                  "SELECT count(*) FROM game_public_names WHERE display_name = ?",
+                  Integer.class,
+                  name)
+              == 0) {
+        left = prior;
+        right = candidate;
+        base = name;
+        break;
+      }
+    }
+    assertThat(left).isNotNull();
+    assertThat(right).isNotNull();
+    String[] tokens = {"A".repeat(43), "B".repeat(43)};
+    int index = 0;
+    for (var subject : java.util.List.of(left, right)) {
+      jdbc.update("INSERT INTO game_subjects(subject_id) VALUES (?)", subject);
+      String digest =
+          java.util.HexFormat.of()
+              .formatHex(
+                  java.security.MessageDigest.getInstance("SHA-256")
+                      .digest(
+                          tokens[index++].getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+      jdbc.update(
+          "INSERT INTO game_sessions(token_hash, subject_id, display_name, expires_at) VALUES (?,"
+              + " ?, 'Player', ?)",
+          digest,
+          subject,
+          java.sql.Timestamp.from(clock.instant().plusSeconds(3600)));
+    }
+    try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+      var firstName = executor.submit(() -> sessions.getOrCreate(tokens[0]));
+      var secondName = executor.submit(() -> sessions.getOrCreate(tokens[1]));
+      var one = firstName.get();
+      var two = secondName.get();
+      assertThat(java.util.Set.of(one.displayName(), two.displayName()))
+          .containsExactlyInAnyOrder(base, base + " 2");
+      assertThat(sessions.getOrCreate(tokens[0]).displayName()).isEqualTo(one.displayName());
+      assertThat(afterRestart.lookup(tokens[1]).displayName()).isEqualTo(two.displayName());
+    }
   }
 }

@@ -51,7 +51,7 @@ pnpm.cmd dev
 ```
 
 These reuse today's imported board. Stop apps with Ctrl+C and databases with `docker compose stop`.
-Confirmed moves survive; drafts, cursors and chat do not. `down -v` deletes database volumes.
+Saved moves and durable Undo receipts survive; drafts, cursors and chat do not. `down -v` deletes database volumes.
 Keep one game writer per database and preserve its lock; see [Operations](OPERATIONS.md).
 
 ## Configuration and troubleshooting
@@ -81,7 +81,7 @@ gameplay check.
 
 The generator emits `{ definition, snapshot }`; identical inputs/version give identical IDs and
 geometry. Use a distinct day-specific seed, retain the output and do not overwrite checked-in fixtures.
-Use 60 pieces (maximum 80). The default layout is Offset ribbon with all pieces outside the surface.
+Use 48–60 pieces (maximum 80). The default classic layout uses grid-11 contours, close side trays and a smaller board margin. Explicit legacy layouts still reproduce issued puzzles.
 Dimensions are integer thousandths of puzzle units; `--placed-pieces` changes placement, not identity.
 
 `fixture://original-landscape` uses the bundled SVG. The legacy `fixture://hoi-an-generated` resolves
@@ -118,3 +118,8 @@ rejects live ports 5173/8080/8081. Proxies must target the disposable services. 
 The [Compose workflow](../.github/workflows/compose-integration.yml) supplies that stack on 8088;
 the [group workflow](../.github/workflows/hosted-group.yml) isolates each recovery/race scenario.
 CI also covers Java and secret scanning. Current tests, not historical demos or counts, define coverage.
+
+For the touch regression, import a fresh `--layout classic` fixture into a separate disposable stack.
+Run `node apps/web/integration/classic-mobile.mjs` with `WORLD_JIGSAW_TEST_ORIGIN` and
+`WORLD_JIGSAW_TEST_ARTIFACTS`. It checks a real 390px touch drag from an outer tray through edge
+panning, exactly one charged automatic save, peer delivery and lost-response Undo recovery after reload.

@@ -4,8 +4,8 @@
   settle,
   dragPiece,
   requireFreshFixture,
-  confirm,
-  cancelTurn,
+  saved,
+  undoSaved,
   command,
   watchGame,
   camera,
@@ -171,7 +171,7 @@ try {
   assert.ok(actorName && peerName && actorName !== peerName)
   const retainedPeerChat = await retainChat(b, 'Unsent peer draft')
   const retainedSiblingChat = await retainChat(sibling, 'Unsent sibling draft')
-  await a.locator('#chat-close').click()
+  if (await a.locator('#chat-close').isVisible()) await a.locator('#chat-close').click()
   await checkpoint('chat delivers both ways with session identity')
 
   // Begin may invalidate same-identity siblings once. Measure steady carrying after it.
@@ -203,12 +203,6 @@ try {
   await expect(a.locator('canvas#board')).toHaveAttribute('data-holding', 'true')
   await expect(a.locator('#hold-hint')).toContainText('Click to drop')
   await expect(a.locator('#hold-hint')).toBeVisible()
-  const dropPoint = view.screen(destination)
-  await a.mouse.click(dropPoint.x, dropPoint.y)
-  await expect(a.locator('canvas#board')).toHaveAttribute('data-holding', 'false')
-  await settle(a, 1)
-  await expectPeerPreviews(wb, wa.accepted)
-  await expectPeerPreviews(ws, wa.accepted)
   report.sameIdentity = {}
   for (const [name, wire] of [
     ['actor', wa],
@@ -219,96 +213,65 @@ try {
     report.sameIdentity[name] = Object.fromEntries(
       Object.keys(metrics).map((key) => [key, metrics[key] - before[name][key]]),
     )
-    assert.equal(
-      metrics.connections - before[name].connections,
-      0,
-      `${name} opened no sockets while carrying`,
-    )
-    assert.equal(
-      metrics.currentReads - before[name].currentReads,
-      0,
-      `${name} reread no current game`,
-    )
-    assert.equal(
-      metrics.resyncs - before[name].resyncs,
-      0,
-      `${name} received no resync while carrying`,
-    )
+    for (const key of ['connections', 'currentReads', 'undoReads', 'resyncs'])
+      assert.equal(metrics[key] - before[name][key], 0, `${name} ${key} while carrying`)
   }
   assert.ok(report.sameIdentity.sibling.draftUpdates >= 10)
   assert.ok(report.sameIdentity.actor.acknowledgments >= 10)
-  assert.equal(report.sameIdentity.independent.draftUpdates, 0)
+  await expect(sibling.locator('#undo')).toBeDisabled()
+  await expect(sibling.locator('#feedback-text')).toContainText('another tab')
+  await expectRetainedChat(b, retainedPeerChat, 'independent')
+  await expectRetainedChat(sibling, retainedSiblingChat, 'sibling')
+  await checkpoint('same identity continuous carry zero resync')
+  const dropPoint = view.screen(destination)
+  await a.mouse.click(dropPoint.x, dropPoint.y)
+  await expect(a.locator('canvas#board')).toHaveAttribute('data-holding', 'false')
+  await saved(a, wa, 1, 1)
+  await expect.poll(() => wb.snapshot.boardVersion).toBe(1)
+  await expect.poll(() => ws.snapshot.boardVersion).toBe(1)
+  await a.mouse.move(5, 5)
+  await movedPixels(sibling, destination, originalSiblingPixels)
+  await movedPixels(b, destination, originalPeerPixels)
   assert.equal(
     await retainedCanvas.evaluate(
       (node) => node.isConnected && node === document.querySelector('canvas#board'),
     ),
     true,
   )
-  await expect(sibling.locator('#confirm')).toBeDisabled()
-  await expect(sibling.locator('#undo')).toBeDisabled()
-  await expect(sibling.locator('#feedback-text')).toContainText('another tab')
-  // Departure removes cursor pixels so the following pixel evidence is from the piece itself.
-  await a.mouse.move(5, 5)
-  await movedPixels(sibling, destination, originalSiblingPixels)
-  await movedPixels(b, destination, originalPeerPixels)
-  await expectRetainedChat(b, retainedPeerChat, 'independent')
-  await expectRetainedChat(sibling, retainedSiblingChat, 'sibling')
-  await expect(b.locator('#chat-panel')).toBeVisible()
-  await expect(sibling.locator('#chat-panel')).toBeVisible()
-  await expect(b.locator('#chat-input')).toBeFocused()
-  await expect(sibling.locator('#chat-input')).toBeFocused()
-  await checkpoint('same identity continuous carry zero resync')
-  await cancelTurn(a)
-  await expectPeerPreviews(wb, [])
-  await expect
-    .poll(async () =>
-      pixelDifference(originalPeerPixels, await pixelPatch(definition, b, destination)),
-    )
-    .toBeLessThan(2)
-  assert.equal((await currentGame(a)).allowance.used, 0)
-  await b.locator('#chat-close').click()
-  await checkpoint('Cancel restores rendered canonical board')
+  await checkpoint('drop automatically saves for both players and sibling')
+  const undone = await undoSaved(sibling, 0)
+  assert.equal(undone.result.boardVersion, 2)
+  const replay = await a.request.post(new URL('/api/v1/game/moves/undo', origin).href, {
+    headers: { origin: origin.origin },
+    data: undone.payload,
+  })
+  assert.deepEqual(await replay.json(), undone.result)
+  assert.deepEqual(
+    group((await currentGame(a)).snapshot, pieces[0]).transform,
+    fixture.snapshot.groups[0].transform,
+  )
+  await checkpoint('durable Undo restores pose and duplicate refund is idempotent')
+  if (await b.locator('#chat-close').isVisible()) await b.locator('#chat-close').click()
+  if (await sibling.locator('#chat-close').isVisible()) await sibling.locator('#chat-close').click()
 
-  // Two independent identities can stack loose pieces outside the surface and save both for free.
   const stack = { x: -1100000, y: 0 }
-  await ready(sibling, false)
   await drag(a, wa, pieces[3], stack)
-  await settle(a, 0)
+  const [aStack] = await saved(a, wa, 3, 0)
   await drag(b, wb, pieces[4], stack)
-  await settle(b, 0)
-  assert.equal(wa.accepted.length, 1)
-  assert.equal(wb.accepted.length, 1)
-  assert.equal(wa.accepted[0].affectedPieceIds.length, 1)
-  assert.equal(wb.accepted[0].affectedPieceIds.length, 1)
-  const aStack = structuredClone(wa.accepted[0]),
-    bStack = structuredClone(wb.accepted[0])
-  await expectPeerPreviews(ws, [aStack, bStack])
-  const pa = referencePoint(definition, pieces[3], aStack.intendedTransform)
-  const pb = referencePoint(definition, pieces[4], bStack.intendedTransform)
-  assert.ok(Math.hypot(pa.x - pb.x, pa.y - pb.y) * (await camera(definition, a)).scale < 2)
-  await confirm(a, 1, 0)
-  await settle(b, 0)
-  await confirm(b, 2, 0)
+  const [bStack] = await saved(b, wb, 4, 0)
   const stacked = await currentGame(a)
   assert.deepEqual(group(stacked.snapshot, pieces[3]).transform, aStack.intendedTransform)
   assert.deepEqual(group(stacked.snapshot, pieces[4]).transform, bStack.intendedTransform)
-  await checkpoint('two player free stacking and Confirm')
+  const pa = referencePoint(definition, pieces[3], aStack.intendedTransform),
+    pb = referencePoint(definition, pieces[4], bStack.intendedTransform)
+  assert.ok(Math.hypot(pa.x - pb.x, pa.y - pb.y) * (await camera(definition, a)).scale < 2)
+  await checkpoint('two players stack freely without collision resolution')
   await expectRetainedChat(b, retainedPeerChat, 'independent')
   await expectRetainedChat(sibling, retainedSiblingChat, 'sibling')
-  await expect(sibling.locator('#chat-panel')).toBeVisible()
-  await expect(sibling.locator('#chat-input')).toBeFocused()
-  await sendChat(a, 'Still connected after confirmation')
-  assert.equal(await chatAuthor(b, 'Still connected after confirmation'), actorName)
-  await a.locator('#chat-close').click()
-  await checkpoint('chat panel draft and stream survive board changes')
+  if (await b.locator('#chat-close').isVisible()) await b.locator('#chat-close').click()
+  if (await sibling.locator('#chat-close').isVisible()) await sibling.locator('#chat-close').click()
 
-  // Move the top stacked piece first. These five disjoint placements each cost one move.
-  const stackedOrder = [3, 4].sort(
-    (left, right) =>
-      wb.snapshot.groups.findIndex((item) => item.pieceIds.includes(pieces[right])) -
-      wb.snapshot.groups.findIndex((item) => item.pieceIds.includes(pieces[left])),
-  )
-  const order = [...stackedOrder, 0, 1, 2]
+  const order = [4, 3, 0, 1, 2]
   const targets = [
     { x: 400000, y: 100000 },
     { x: 900000, y: 100000 },
@@ -318,118 +281,64 @@ try {
   ]
   for (const [index, pieceIndex] of order.entries()) {
     await drag(b, wb, pieces[pieceIndex], targets[index])
-    await settle(b, index + 1)
-    await expectPeerPreviews(wa, wb.accepted)
+    await saved(b, wb, 5 + index, index + 1)
+    await expect.poll(() => wa.snapshot.boardVersion).toBe(5 + index)
   }
-  const actionIds = wb.accepted.map((action) => action.actionId)
-  for (const index of [2, 0, 4, 1, 3]) {
-    const old = structuredClone(wb.accepted)
-    const piece = pieces[order[index]]
-    await drag(b, wb, piece, { x: targets[index].x + 50000, y: targets[index].y + 50000 })
-    await settle(b, 5)
-    const action = wb.accepted.find((item) => item.affectedPieceIds.includes(piece))
-    assert.notDeepEqual(
-      action.intendedTransform,
-      old.find((item) => item.actionId === action.actionId).intendedTransform,
-    )
-    assert.deepEqual(
-      wb.accepted.map((item) => item.actionId),
-      actionIds,
-    )
-    assert.deepEqual(
-      wb.accepted.filter((item) => item.actionId !== action.actionId),
-      old.filter((item) => item.actionId !== action.actionId),
-    )
-  }
-  const fullBatch = structuredClone(wb.accepted)
-  const submits = wb.outgoing.filter((frame) => frame.type === 'preview.submit').length
+  const exhausted = await currentGame(b)
   await drag(b, wb, pieces[5], { x: 1400000, y: 650000 }, { expectPickup: false })
+  assert.deepEqual((await currentGame(b)).snapshot, exhausted.snapshot)
   await settle(b, 5)
-  assert.equal(wb.outgoing.filter((frame) => frame.type === 'preview.submit').length, submits)
-  assert.deepEqual(wb.accepted, fullBatch)
-  await checkpoint('five pending moves editable sixth blocked')
-
-  const priorHandoff = wb.handoff
-  await wb.route.close({ code: 1001, reason: 'integration full batch reconnect' })
-  await expect(b.locator('#app')).toHaveAttribute('data-connection', 'disconnected')
-  await b.locator('#reconnect').click()
+  await checkpoint('all five ticks spent sixth charged move blocked')
+  await b.reload()
   await ready(b, false)
   await settle(b, 5)
-  assert.notEqual(wb.handoff, priorHandoff)
-  assert.deepEqual(wb.handoff.actions, fullBatch)
-  await expectRetainedChat(b, retainedPeerChat, 'independent')
-  const { result: undone } = await command(b, 'Undo last change', 'undo')
-  assert.equal(undone.actionId, actionIds.at(-1))
-  assert.deepEqual(undone.actions, fullBatch.slice(0, -1))
-  await settle(b, 4)
-  await expectPeerPreviews(wa, undone.actions)
-  assert.deepEqual(await confirm(b, 3, 4), undone.actions)
+  const undo = await undoSaved(b, 4)
+  assert.equal(undo.result.boardVersion, 10)
+  await drag(b, wb, pieces[2], { x: 950000, y: 700000 })
+  await saved(b, wb, 11, 5)
   await a.reload()
   await ready(a, false)
-  const persisted = await currentGame(a)
-  await sendChat(a, 'Same player after reload')
-  assert.equal(await chatAuthor(b, 'Same player after reload'), actorName)
-  await expectRetainedChat(b, retainedPeerChat, 'independent')
-  await a.locator('#chat-close').click()
-  for (const action of undone.actions) {
-    assert.deepEqual(
-      group(persisted.snapshot, action.affectedPieceIds[0]).transform,
-      action.intendedTransform,
-    )
-  }
-  await checkpoint('reconnect Undo Confirm and peer reload')
+  assert.equal(await a.locator('#self-name').textContent(), actorName)
+  await sendChat(a, 'Same animal after reload')
+  assert.equal(await chatAuthor(b, 'Same animal after reload'), actorName)
+  if (await a.locator('#chat-close').isVisible()) await a.locator('#chat-close').click()
+  if (await b.locator('#chat-close').isVisible()) await b.locator('#chat-close').click()
+  if (await sibling.locator('#chat-close').isVisible()) await sibling.locator('#chat-close').click()
+  await checkpoint('reload preserves identity allowance and latest own Undo')
 
-  await drag(b, wb, pieces[2], { x: 950000, y: 700000 })
-  await settle(b, 1)
-  await confirm(b, 4, 5)
-  const exhausted = await currentGame(b)
-  const sixthBefore = group(exhausted.snapshot, pieces[5])
-  await drag(b, wb, pieces[5], { x: 1400000, y: 650000 }, { expectPickup: false })
-  await expect(b.locator('#feedback-text')).toContainText('No moves left today')
-  const afterSixth = await currentGame(b)
-  assert.deepEqual(afterSixth.allowance, { limit: 5, used: 5, remaining: 0 })
-  assert.equal(afterSixth.snapshot.boardVersion, 4)
-  assert.deepEqual(group(afterSixth.snapshot, pieces[5]), sixthBefore)
-  if (afterSixth.ownTurn) await cancelTurn(b)
-  await checkpoint('five move allowance persists and sixth cannot save')
-
-  // Adjacent saved pieces join on release; Undo restores membership, then Confirm persists it.
-  await ready(a, false)
   const peerPose = group((await currentGame(a)).snapshot, pieces[1]).transform
   const joinSavedPieces = async () => {
-    // At whole-workspace fit the snap tolerance is under one CSS pixel. Use the
-    // actual zoom controls so a real mouse can place adjacent edges precisely.
+    await ready(a, false)
     await a.locator('#zoom-in').click()
     await a.locator('#zoom-in').click()
     await drag(a, wa, pieces[0], { transform: peerPose }, { zoom: 1.8 ** 2 })
   }
   await joinSavedPieces()
-  await settle(a, 1)
-  await expect
-    .poll(() =>
-      wa.accepted.some((action) =>
-        pieces.slice(0, 2).every((id) => action.affectedPieceIds.includes(id)),
-      ),
-    )
-    .toBe(true)
-  const joinUndo = await command(a, 'Undo last change', 'undo')
-  assert.equal(joinUndo.result.actions.length, 0)
-  await expectPeerPreviews(wb, [])
-  await ready(a, false)
+  await saved(a, wa, 12, 1)
+  assert.ok(group((await currentGame(a)).snapshot, pieces[0]).pieceIds.includes(pieces[1]))
+  await undoSaved(a, 0)
+  const split = await currentGame(a)
+  assert.equal(group(split.snapshot, pieces[0]).pieceIds.length, 1)
+  assert.equal(group(split.snapshot, pieces[1]).pieceIds.length, 1)
   await joinSavedPieces()
-  await settle(a, 1)
-  await confirm(a, 5, 1)
-  await b.reload()
-  await ready(b, false)
-  const joined = group((await currentGame(b)).snapshot, pieces[0])
-  assert.ok(joined.pieceIds.includes(pieces[1]))
+  await saved(a, wa, 14, 1)
+  await ready(a, false)
   await drag(a, wa, pieces[0], { x: -300000, y: 200000 })
-  await settle(a, 1)
-  const [movement] = await confirm(a, 6, 2)
+  const [movement] = await saved(a, wa, 15, 2)
   const final = await currentGame(b)
   assert.deepEqual(group(final.snapshot, pieces[0]).transform, movement.intendedTransform)
   assert.ok(group(final.snapshot, pieces[0]).pieceIds.includes(pieces[1]))
-  await checkpoint('joined group Undo and whole group persistence')
+  await checkpoint('joined group durable Undo splits and subsequent movement persists')
+  await undoSaved(b, 4)
+  await drag(b, wb, pieces[0], { x: 900000, y: 200000 })
+  await saved(b, wb, 17, 5)
+  const otherPlayersMove = await currentGame(a)
+  await expect(a.locator('#undo')).toBeEnabled()
+  const { result: conflict } = await command(a, 'Undo last change', 'undo')
+  assert.equal(conflict.outcome, 'rejected')
+  assert.equal(conflict.error.code, 'STALE_REVISION')
+  assert.deepEqual((await currentGame(a)).snapshot, otherPlayersMove.snapshot)
+  await checkpoint('Undo cannot overwrite a subsequent other-player move')
   assert.deepEqual(errors, [])
   report.finalBoardVersion = final.snapshot.boardVersion
   report.allowances = { actor: (await currentGame(a)).allowance, independent: final.allowance }

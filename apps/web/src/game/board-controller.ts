@@ -3,7 +3,16 @@ import { suggestJoin } from './join.ts'
 import { canMoveGroup } from './move-availability.ts'
 import { t } from '../i18n/translate.ts'
 import { validate } from '@world-jigsaw/contracts'
-import type { Action, Confirm, DraftSummary, Group, Transform, Turn } from '@world-jigsaw/contracts'
+import type {
+  Action,
+  Confirm,
+  DraftSummary,
+  Group,
+  Transform,
+  Turn,
+  LatestMove,
+  UndoMove,
+} from '@world-jigsaw/contracts'
 
 const DRAG_PREVIEW_INTERVAL_MS = 50
 interface Point {
@@ -127,6 +136,11 @@ export function createBoardController(options: BoardControllerOptions) {
   let previewTimer: number | null = null
   let pending: Pending | null = null
   let recoveryFailed = false
+  let saving = false
+  let latestMove: string | null = null
+  let undoMove: UndoMove | null = null
+  let undoKey = ''
+  let undoController: AbortController | null = null
   let selected: Group | null = null
   let error: string | null = null
   let ghost: { ids: string[]; transform: Transform } | null = null
@@ -179,10 +193,72 @@ export function createBoardController(options: BoardControllerOptions) {
     }
   }
 
+  function syncUndo() {
+    if (!game || state.connection !== 'ready') return
+    const key = JSON.stringify([game.snapshot.puzzleId, game.snapshot.boardVersion])
+    if (key === undoKey) return
+    undoController?.abort()
+    const abort = new AbortController()
+    undoController = abort
+    undoKey = key
+    latestMove = null
+    const aborted = new Promise<never>((_resolve, reject) => {
+      abort.signal.addEventListener(
+        'abort',
+        () => {
+          reject(new Error('Undo lookup aborted'))
+        },
+        { once: true },
+      )
+    })
+    const timeout = window.setTimeout(() => {
+      abort.abort()
+    }, 15000)
+    const request = fetch(
+      '/api/v1/game/moves/latest?puzzleId=' + encodeURIComponent(game.snapshot.puzzleId),
+      {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: abort.signal,
+      },
+    ).then(async (response) => {
+      const value: unknown = await response.json()
+      if (!response.ok || !validate('LatestMove', value).valid)
+        throw new Error('Unable to read Undo')
+      return value as LatestMove
+    })
+    void Promise.race([request, aborted])
+      .then((result) => {
+        if (
+          abort.signal.aborted ||
+          disposed ||
+          undoKey !== key ||
+          result.puzzleId !== game?.snapshot.puzzleId
+        )
+          return
+        latestMove = result.commandId
+        notify()
+      })
+      .catch(() => {
+        if (undoController === abort) undoKey = ''
+      })
+      .finally(() => {
+        globalThis.clearTimeout(timeout)
+        if (undoController === abort) undoController = null
+      })
+  }
+
   function syncSummary() {
     const turn = game?.ownTurn
     const revision = client.provenDraftRevision()
-    if (dragging || !turn || revision === null || state.connection !== 'ready') {
+    if (
+      saving ||
+      state.pendingSave ||
+      dragging ||
+      !turn ||
+      revision === null ||
+      state.connection !== 'ready'
+    ) {
       summaryController?.abort()
       summaryController = null
       requestedSummary = null
@@ -243,6 +319,7 @@ export function createBoardController(options: BoardControllerOptions) {
     if (disposed) return
     derive()
     syncSummary()
+    syncUndo()
     for (const listener of listeners) listener()
   }
   const setError = (value: string | null) => {
@@ -255,6 +332,9 @@ export function createBoardController(options: BoardControllerOptions) {
   }
   const point = options.screenToWorld
   const canMove = (group: Group) =>
+    !saving &&
+    !undoMove &&
+    !state.pendingSave &&
     canMoveGroup(
       game?.allowance?.remaining ?? null,
       pendingMoves,
@@ -449,6 +529,7 @@ export function createBoardController(options: BoardControllerOptions) {
         transform: acceptedByServer.intendedTransform,
         finalPosition: false,
       })
+      save()
       notify()
     }
   }
@@ -522,7 +603,7 @@ export function createBoardController(options: BoardControllerOptions) {
       event.button !== 0 ||
       state.connection !== 'ready' ||
       pending ||
-      state.pendingConfirm ||
+      state.pendingSave ||
       state.pendingShape ||
       state.unresolvedCommand ||
       recoveryFailed ||
@@ -630,7 +711,7 @@ export function createBoardController(options: BoardControllerOptions) {
     if (
       state.connection !== 'ready' ||
       client.getState('readonly').connection !== 'ready' ||
-      state.pendingConfirm ||
+      state.pendingSave ||
       state.pendingShape ||
       state.unresolvedCommand ||
       recoveryFailed ||
@@ -687,9 +768,17 @@ export function createBoardController(options: BoardControllerOptions) {
     if (started || disposed) return
     started = true
     try {
-      const saved = sessionStorage.getItem('world-jigsaw-pending-confirm')
-      if (saved && !client.getState('readonly').pendingConfirm)
-        client.restorePendingConfirm(JSON.parse(saved) as Confirm)
+      const savedUndo = sessionStorage.getItem('world-jigsaw-pending-undo')
+      if (savedUndo) {
+        const value: unknown = JSON.parse(savedUndo)
+        if (!validate('UndoMove', value).valid) throw new Error('Invalid saved Undo request')
+        undoMove = value as UndoMove
+      }
+      const saved =
+        sessionStorage.getItem('world-jigsaw-pending-save') ??
+        sessionStorage.getItem('world-jigsaw-pending-confirm')
+      if (saved && !client.getState('readonly').pendingSave)
+        client.restorePendingSave(JSON.parse(saved) as Confirm)
     } catch (e) {
       recoveryFailed = true
       setError(String(e))
@@ -735,7 +824,11 @@ export function createBoardController(options: BoardControllerOptions) {
         !current.interrupted &&
         next.game &&
         (!nextTurn || client.provenDraft('readonly') !== null) &&
-        !pendingStillValid(current, next.game, nextTurn ? (client.provenDraft('readonly') ?? []) : [])
+        !pendingStillValid(
+          current,
+          next.game,
+          nextTurn ? (client.provenDraft('readonly') ?? []) : [],
+        )
       ) {
         discardPending(null)
       } else if (
@@ -752,13 +845,13 @@ export function createBoardController(options: BoardControllerOptions) {
         pending.initialTurn = nextTurn
       if (next.connection === 'ready' && state.connection !== 'ready')
         client.sendCursor(cursorPosition)
-      if (next.pendingConfirm !== state.pendingConfirm) {
-        if (next.pendingConfirm)
-          sessionStorage.setItem(
-            'world-jigsaw-pending-confirm',
-            JSON.stringify(next.pendingConfirm),
-          )
-        else if (!recoveryFailed) sessionStorage.removeItem('world-jigsaw-pending-confirm')
+      if (next.pendingSave !== state.pendingSave) {
+        if (next.pendingSave)
+          sessionStorage.setItem('world-jigsaw-pending-save', JSON.stringify(next.pendingSave))
+        else if (!recoveryFailed) {
+          sessionStorage.removeItem('world-jigsaw-pending-save')
+          sessionStorage.removeItem('world-jigsaw-pending-confirm')
+        }
       }
       if (next.connection === 'resyncing' && next.issue?.startsWith('Preview rejected:')) {
         const current = pending
@@ -776,7 +869,7 @@ export function createBoardController(options: BoardControllerOptions) {
           error = t('game.invalidPlacement')
         }
       }
-      if (state.pendingConfirm && !next.pendingConfirm && !next.issue)
+      if (state.pendingSave && !next.pendingSave && !next.issue)
         error = error === t('game.invalidPlacement') ? null : error
       state = next
       notify()
@@ -825,7 +918,9 @@ export function createBoardController(options: BoardControllerOptions) {
       })
   }
   const undo = () => {
-    const actionId = client.pendingUndoActionId() ?? client.provenDraft('readonly')?.at(-1)?.actionId
+    if (saving || dragging || state.previewPending || state.pendingSave) return
+    const actionId =
+      client.pendingUndoActionId() ?? client.provenDraft('readonly')?.at(-1)?.actionId
     if (actionId) {
       selected = null
       notify()
@@ -837,20 +932,57 @@ export function createBoardController(options: BoardControllerOptions) {
         .catch((e: unknown) => {
           setError(String(e))
         })
+    } else if (game && (latestMove || undoMove)) {
+      const targetCommandId = undoMove?.targetCommandId ?? latestMove
+      if (!targetCommandId) return
+      const payload = undoMove ?? {
+        schemaVersion: 1 as const,
+        puzzleId: game.snapshot.puzzleId,
+        commandId: crypto.randomUUID(),
+        targetCommandId,
+      }
+      try {
+        sessionStorage.setItem('world-jigsaw-pending-undo', JSON.stringify(payload))
+      } catch (e) {
+        setError(String(e))
+        return
+      }
+      undoMove = payload
+      saving = true
+      notify()
+      void client
+        .undoMove(payload)
+        .then((result) => {
+          if (result.outcome === 'confirmed' || result.outcome === 'rejected') {
+            undoMove = null
+            latestMove = null
+            undoKey = ''
+            sessionStorage.removeItem('world-jigsaw-pending-undo')
+            error = result.error?.message ?? null
+          }
+        })
+        .catch((e: unknown) => {
+          setError(String(e))
+        })
+        .finally(() => {
+          saving = false
+          notify()
+        })
     }
   }
-  const confirm = () => {
-    if (recoveryFailed) return
+  const save = () => {
+    if (recoveryFailed || saving) return
     // A retry must also persist the exact payload before it is sent.
     try {
-      if (state.pendingConfirm)
-        sessionStorage.setItem('world-jigsaw-pending-confirm', JSON.stringify(state.pendingConfirm))
+      if (state.pendingSave)
+        sessionStorage.setItem('world-jigsaw-pending-save', JSON.stringify(state.pendingSave))
     } catch (e) {
       setError(String(e))
       return
     }
+    saving = true
     void client
-      .confirm()
+      .save()
       .then((result) => {
         if (result.outcome === 'confirmed' || result.outcome === 'rejected') {
           discardPending(null)
@@ -860,9 +992,18 @@ export function createBoardController(options: BoardControllerOptions) {
       .catch((e: unknown) => {
         setError(String(e))
       })
+      .finally(() => {
+        saving = false
+        notify()
+      })
   }
   function getView() {
-    const acknowledged = client.acknowledgedDraft('readonly') ?? []
+    const pendingSave = state.pendingSave
+    const savingActions =
+      pendingSave && game && sameId(pendingSave.puzzleId, game.snapshot.puzzleId)
+        ? pendingSave.actions
+        : null
+    const acknowledged = savingActions ?? client.acknowledgedDraft('readonly') ?? []
     const acknowledgedIds = new Set(acknowledged.map((action) => action.actionId.toLowerCase()))
     const previews = [
       ...Object.values(state.previews).flatMap((turn) =>
@@ -876,7 +1017,7 @@ export function createBoardController(options: BoardControllerOptions) {
     return {
       state,
       game,
-      actions,
+      actions: savingActions ?? actions,
       proven,
       pendingMoves,
       remaining,
@@ -893,7 +1034,13 @@ export function createBoardController(options: BoardControllerOptions) {
         ...previews.filter((action) => !acknowledgedIds.has(action.actionId.toLowerCase())),
         ...acknowledged,
       ],
-      undoPending: client.pendingUndoActionId() !== null,
+      undoPending: client.pendingUndoActionId() !== null || undoMove !== null,
+      canUndo:
+        latestMove !== null ||
+        undoMove !== null ||
+        actions.length > 0 ||
+        client.pendingUndoActionId() !== null,
+      saving,
       summaryUnavailable: state.connection === 'ready' && summaryFailure === summaryKey,
       activeGroup: pending?.active ? pending.group : null,
       connected:
@@ -917,7 +1064,7 @@ export function createBoardController(options: BoardControllerOptions) {
     rotate,
     cancel,
     undo,
-    confirm,
+    save,
     setError,
     retrySummary() {
       summaryFailure = null
@@ -942,6 +1089,7 @@ export function createBoardController(options: BoardControllerOptions) {
       disposed = true
       unsubscribe?.()
       summaryController?.abort()
+      undoController?.abort()
       if (cursorTimer !== null) window.clearTimeout(cursorTimer)
       if (previewTimer !== null) window.clearTimeout(previewTimer)
       for (const timer of timers) window.clearInterval(timer)

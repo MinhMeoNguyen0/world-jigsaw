@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { expect } from '@playwright/test'
-import { confirm, expectPeerPreviews, ready } from './board-helpers.mjs'
+import { expectPeerPreviews, ready } from './board-helpers.mjs'
 import {
   checkBoard,
   expectPixels,
@@ -14,9 +14,7 @@ await withPlayers(async (owner, peer, ownerWire, peerWire) => {
   const before = await checkBoard(owner)
   assert.deepEqual(await checkBoard(peer), before)
   const preview = await move(owner, peer, ownerWire, peerWire)
-  assert.deepEqual(await checkBoard(peer), before, 'A preview does not mutate the canonical board')
-  const [action] = await confirm(owner, before.boardVersion + 1, 1)
-  assert.deepEqual(action, preview.action)
+  const action = preview.action
   await expect.poll(() => peerWire.snapshot?.boardVersion).toBe(before.boardVersion + 1)
   await expectPeerPreviews(peerWire, [])
   await ready(peer, false)
@@ -30,6 +28,6 @@ await withPlayers(async (owner, peer, ownerWire, peerWire) => {
   )
   assert.deepEqual(await checkBoard(owner), after)
   console.log(
-    'Both Canvas players retained the fixed definition and visible piece pose through preview and confirmation',
+    'Both Canvas players retained the fixed definition and visible piece pose through motion and automatic saving',
   )
 })

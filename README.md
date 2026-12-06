@@ -1,6 +1,6 @@
 # World Jigsaw
 
-A shared daily puzzle with five moves per anonymous player, live previews, Undo, Confirm and chat.
+A shared daily puzzle with five moves per anonymous player, live previews, automatic saving, Undo and chat.
 The local game works; public release is unfinished. It runs on TypeScript/Canvas 2D, Java and
 PostgreSQL, without a cloud account or Supabase.
 
@@ -18,7 +18,7 @@ three applications, then open **http://127.0.0.1:5173**. Existing installations 
 ordinary restarts do not import or reset a board.
 
 Mouse: click to pick up, move, click to drop. Mouse release does nothing. **R** or right-click
-rotates, **Escape** puts the piece back, and **Confirm** saves. Touch/pen use drag-and-release.
+rotates, **Escape** puts the piece back, and dropping saves automatically. Touch/pen use drag-and-release.
 
 | Guide                                             | Contents                                                   |
 | ------------------------------------------------- | ---------------------------------------------------------- |

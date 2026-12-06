@@ -33,6 +33,8 @@ export async function watchGame(page) {
   const wire = {
     connections: 0,
     currentReads: 0,
+    undoReads: 0,
+    saves: [],
     incoming: [],
     outgoing: [],
     handoff: null,
@@ -59,6 +61,12 @@ export async function watchGame(page) {
   }
   page.on('request', (request) => {
     if (new URL(request.url()).pathname === '/api/v1/game/current') wire.currentReads++
+    if (new URL(request.url()).pathname === '/api/v1/game/moves/latest') wire.undoReads++
+  })
+  page.on('response', async (response) => {
+    if (/\/turns\/[^/]+\/save$/.test(new URL(response.url()).pathname)) {
+      wire.saves.push({ payload: response.request().postDataJSON(), result: await response.json() })
+    }
   })
   await page.routeWebSocket('**/api/v1/game/stream', (route) => {
     wire.connections++
@@ -107,6 +115,7 @@ export async function watchGame(page) {
   wire.metrics = () => ({
     connections: wire.connections,
     currentReads: wire.currentReads,
+    undoReads: wire.undoReads,
     resyncs: wire.incoming.filter((frame) => frame.type === 'resyncRequired').length,
     draftUpdates: wire.incoming.filter((frame) => frame.type === 'draft.updated').length,
     previews: wire.incoming.filter((frame) => frame.type === 'preview').length,
@@ -134,12 +143,33 @@ export async function ready(page, navigate = true) {
   )
 }
 
-export async function settle(page, pending) {
+export async function settle(page, used) {
   await expect(page.locator('#app')).toHaveAttribute('data-connection', 'ready', { timeout: 20000 })
   await expect(page.locator('#app')).toHaveAttribute('data-preview-pending', 'false')
-  await expect(page.locator('#move-counts')).toHaveAttribute('aria-busy', 'false')
-  await expect(page.locator('#pending-count')).toHaveText(`${pending} pending`)
-  await expect(page.getByRole('button', { name: 'Confirm changes' })).toBeEnabled()
+  await expect.poll(async () => (await currentGame(page)).allowance.used).toBe(used)
+  await expect(page.locator('#remaining')).toHaveText(`${5 - used} left`)
+  await expect(page.locator('#dots i:not(.available)')).toHaveCount(used)
+  await expect(page.locator('#save-status')).toHaveText('Moves save automatically')
+  await expect(page.locator('#confirm')).toHaveCount(0)
+}
+
+export async function saved(page, wire, boardVersion, used) {
+  await expect
+    .poll(() => wire.saves.at(-1)?.result.boardVersion, { timeout: 20000 })
+    .toBe(boardVersion)
+  const { result, payload } = wire.saves.at(-1)
+  assert.equal(result.outcome, 'confirmed')
+  assert.deepEqual(result.allowance, { limit: 5, used, remaining: 5 - used })
+  await settle(page, used)
+  return payload.actions
+}
+
+export async function undoSaved(page, used) {
+  await expect(page.locator('#undo')).toBeEnabled()
+  const { result, payload } = await command(page, 'Undo last change', 'undo')
+  assert.equal(result.outcome, 'confirmed')
+  await settle(page, used)
+  return { result, payload }
 }
 
 /** Independent fit/centered-zoom camera: fixture bounds and the CSS canvas rectangle only. */
@@ -248,21 +278,4 @@ export async function command(page, name, endpoint) {
   const response = await reply
   assert.equal(response.status(), 200, `${endpoint}: ${await response.text()}`)
   return { result: await response.json(), payload: response.request().postDataJSON() }
-}
-
-export async function confirm(page, boardVersion, used) {
-  const { result, payload } = await command(page, 'Confirm changes', 'confirm')
-  assert.equal(result.outcome, 'confirmed')
-  assert.equal(result.boardVersion, boardVersion)
-  assert.deepEqual(result.allowance, { limit: 5, used, remaining: 5 - used })
-  await expect(page.getByRole('button', { name: 'Cancel batch' })).toBeDisabled({ timeout: 20000 })
-  await ready(page, false)
-  return payload.actions
-}
-
-export async function cancelTurn(page) {
-  const { result } = await command(page, 'Cancel batch', 'cancel')
-  assert.equal(result.outcome, 'canceled')
-  await expect(page.getByRole('button', { name: 'Cancel batch' })).toBeDisabled({ timeout: 20000 })
-  await ready(page, false)
 }

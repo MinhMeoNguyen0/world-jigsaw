@@ -25,13 +25,14 @@ const buttonIds = [
   'zoom-in',
   'zoom-out',
   'fit',
-  'cancel',
+  'pieces-left',
+  'puzzle-center',
+  'pieces-right',
   'undo',
-  'confirm',
   'reconnect',
   'retry-summary',
   'preparing-retry',
-  'retry-confirm',
+  'retry-save',
   'resolve-command',
 ] as const
 const textIds = [
@@ -43,8 +44,8 @@ const textIds = [
   'reference-caption',
   'feedback-text',
   'remaining',
-  'pending-count',
-  'saved-count',
+  'save-status',
+  'self-name',
   'online',
   'hold-hint',
 ] as const
@@ -93,8 +94,34 @@ type Gesture =
   | { kind: 'pan'; pointerId: number; x: number; y: number }
 let gesture: Gesture | null = null
 let interactionPuzzle: string | null = null
+let edgeFrame: number | null = null
+let edgePointer: PointerEvent | null = null
+let edgeTime = 0
+function panAtEdge(now: number) {
+  edgeFrame = null
+  if (gesture?.kind !== 'hold' || gesture.input !== 'direct' || !edgePointer || renderer.zoom <= 1)
+    return
+  const bounds = canvas.getBoundingClientRect()
+  const speed = (position: number, start: number, end: number) =>
+    position < start + 36
+      ? Math.min(1, (start + 36 - position) / 36)
+      : position > end - 36
+        ? -Math.min(1, (position - end + 36) / 36)
+        : 0
+  const x = speed(edgePointer.clientX, bounds.left, bounds.right)
+  const y = speed(edgePointer.clientY, bounds.top, bounds.bottom)
+  if (!x && !y) return
+  const distance = Math.min(32, now - edgeTime) * 0.22
+  edgeTime = now
+  renderer.panBy(x * distance, y * distance)
+  controller.move(edgePointer)
+  edgeFrame = requestAnimationFrame(panAtEdge)
+}
 
 function clearGesture() {
+  if (edgeFrame !== null) cancelAnimationFrame(edgeFrame)
+  edgeFrame = null
+  edgePointer = null
   const previous = gesture
   gesture = null
   if (previous && canvas.hasPointerCapture(previous.pointerId))
@@ -110,6 +137,8 @@ function updateViewControls(moving = controller.getView().dragging) {
   buttons['zoom-in'].disabled = moving || renderer.zoom >= 7.2
   buttons['zoom-out'].disabled = moving || renderer.zoom <= 1
   buttons.fit.disabled = moving || renderer.zoom <= 1
+  for (const id of ['pieces-left', 'puzzle-center', 'pieces-right'] as const)
+    buttons[id].disabled = moving
   canvas.classList.toggle('is-zoomed', renderer.zoom > 1)
 }
 function render() {
@@ -183,34 +212,26 @@ function render() {
   counts.setAttribute('aria-busy', String(!complete))
   counts.title = !complete && lastCounts ? t('game.lastKnownCounts') : ''
   setText('remaining', t('home.remaining', { count: shownRemaining ?? t('game.unknownCount') }))
-  setText('pending-count', t('game.pending', { count: shownPending ?? t('game.unknownCount') }))
-  setText('saved-count', t('game.savedAllowance', { count: shownSaved ?? t('game.unknownCount') }))
-  text['saved-count'].hidden = !game?.ownTurn
-  dots.forEach((dot, index) =>
-    dot.classList.toggle('available', shownRemaining !== null && index < shownRemaining),
-  )
+  setText('save-status', view.saving || state.pendingSave ? t('game.saving') : t('game.autoSave'))
+  setText('self-name', state.displayName ?? '')
+  dots.forEach((dot, index) => {
+    const available = shownRemaining !== null && index >= 5 - shownRemaining
+    dot.classList.toggle('available', available)
+    dot.textContent = shownRemaining === null ? '·' : available ? String(index + 1) : '×'
+  })
   const rotationGroup = view.activeGroup ?? view.selected
   buttons.rotate.disabled = !rotationGroup || !controller.canRotate(rotationGroup)
-  buttons.cancel.disabled = !game?.ownTurn || state.connection !== 'ready'
   buttons.undo.disabled =
-    (!actions.length && !view.undoPending) ||
+    !view.canUndo ||
     view.dragging ||
+    view.saving ||
     state.previewPending ||
     state.connection !== 'ready'
-  buttons.confirm.disabled =
-    view.dragging ||
-    !actions.length ||
-    state.previewPending ||
-    state.connection !== 'ready' ||
-    !!state.issue ||
-    !!state.pendingConfirm ||
-    !!state.unresolvedCommand ||
-    !game?.ownTurn
   buttons.reconnect.hidden = state.connection !== 'disconnected'
   buttons['retry-summary'].hidden = !view.summaryUnavailable
   buttons['preparing-retry'].disabled = state.connection !== 'disconnected'
-  recoveryControls.hidden = !state.pendingConfirm && !state.unresolvedCommand
-  buttons['retry-confirm'].hidden = !state.pendingConfirm
+  recoveryControls.hidden = !state.pendingSave && !state.unresolvedCommand
+  buttons['retry-save'].hidden = !state.pendingSave
   const issue =
     view.error ??
     state.issue ??
@@ -280,11 +301,19 @@ async function refreshPresence() {
   const abort = new AbortController()
   presenceAbort = abort
   const aborted = new Promise<never>((_resolve, reject) => {
-    abort.signal.addEventListener('abort', () => reject(new Error('Presence request aborted')), {
-      once: true,
-    })
+    abort.signal.addEventListener(
+      'abort',
+      () => {
+        reject(new Error('Presence request aborted'))
+      },
+      {
+        once: true,
+      },
+    )
   })
-  const timeout = window.setTimeout(() => abort.abort(), 15000)
+  const timeout = window.setTimeout(() => {
+    abort.abort()
+  }, 15000)
   try {
     const request = fetch('/api/v1/game/presence?puzzleId=' + encodeURIComponent(key), {
       credentials: 'same-origin',
@@ -313,7 +342,11 @@ async function refreshPresence() {
         avatar.dataset.tone = String(index)
         avatar.title = player.displayName
         avatar.setAttribute('aria-label', player.displayName)
-        avatar.textContent = player.displayName.slice(-2)
+        avatar.textContent = player.displayName
+          .split(' ')
+          .slice(0, 2)
+          .map((word) => word[0])
+          .join('')
         return avatar
       })
       avatars.replaceChildren(...nodes)
@@ -321,6 +354,7 @@ async function refreshPresence() {
     }
     players.setAttribute('aria-busy', 'false')
   } catch {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- pagehide can dispose the view while the request awaits a response.
     if (presenceAbort === abort && !disposed) players.setAttribute('aria-busy', 'true')
   } finally {
     window.clearTimeout(timeout)
@@ -335,6 +369,21 @@ const on = <K extends keyof HTMLElementEventMap>(
 ) => {
   node.addEventListener(name, listener, { signal: events.signal })
 }
+for (const [id, direction] of [
+  ['pieces-left', 1],
+  ['pieces-right', -1],
+] as const) {
+  on(buttons[id], 'click', () => {
+    if (renderer.zoom < 1.9) renderer.zoomBy(1.9 / renderer.zoom)
+    renderer.panBy(direction * canvas.clientWidth * 0.75, 0)
+    updateViewControls()
+  })
+}
+on(buttons['puzzle-center'], 'click', () => {
+  renderer.fit()
+  renderer.zoomBy(1.9)
+  updateViewControls()
+})
 on(canvas, 'pointerdown', (event) => {
   if (event.button !== 0) return
   if (gesture) {
@@ -378,6 +427,13 @@ on(canvas, 'pointermove', (event) => {
     gesture.y = event.clientY
   }
   controller.move(event)
+  if (gesture?.kind === 'hold' && gesture.input === 'direct') {
+    edgePointer = event
+    if (edgeFrame === null) {
+      edgeTime = performance.now()
+      edgeFrame = requestAnimationFrame(panAtEdge)
+    }
+  }
 })
 on(canvas, 'pointerup', (event) => {
   if (gesture?.pointerId !== event.pointerId) return
@@ -444,10 +500,8 @@ on(buttons.fit, 'click', () => {
   renderer.fit()
   updateViewControls()
 })
-on(buttons.cancel, 'click', controller.cancel)
 on(buttons.undo, 'click', controller.undo)
-on(buttons.confirm, 'click', controller.confirm)
-on(buttons['retry-confirm'], 'click', controller.confirm)
+on(buttons['retry-save'], 'click', controller.save)
 on(buttons['retry-summary'], 'click', () => {
   controller.retrySummary()
 })
@@ -460,8 +514,8 @@ const reconnect = () => {
 on(buttons.reconnect, 'click', reconnect)
 on(buttons['preparing-retry'], 'click', reconnect)
 on(buttons['resolve-command'], 'click', () => {
-  const work = controller.getView().state.pendingConfirm
-    ? controller.client.resolveConfirm()
+  const work = controller.getView().state.pendingSave
+    ? controller.client.resolveSave()
     : controller.client.resolveCancelCommand()
   void work.catch((error: unknown) => {
     controller.setError(String(error))
@@ -490,6 +544,7 @@ const presenceTimer = window.setInterval(() => {
 controller.start()
 function destroy() {
   disposed = true
+  clearGesture()
   events.abort()
   presenceAbort?.abort()
   presenceAbort = null

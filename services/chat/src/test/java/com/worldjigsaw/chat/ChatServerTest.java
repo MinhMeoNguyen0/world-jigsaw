@@ -83,7 +83,7 @@ class ChatServerTest {
       assertEquals(202, response.statusCode());
       JsonNode first = event(a), second = event(b);
       assertEquals("é 👩‍👩‍👧‍👦", first.path("text").asText());
-      assertEquals("Player 12345678", first.path("displayName").asText());
+      assertEquals("Keen Gecko", first.path("displayName").asText());
       assertFalse(first.has("type"));
       assertEquals(id, first.path("messageId").asText());
       assertEquals(first, second);
@@ -226,7 +226,7 @@ class ChatServerTest {
       assertEquals(fixtures.path("sse").path("schemaVersion"), message.path("schemaVersion"));
       assertEquals(fixtures.path("sse").path("messageId"), message.path("messageId"));
       assertEquals(fixtures.path("sse").path("text"), message.path("text"));
-      assertEquals("Player 12345678", message.path("displayName").asText());
+      assertEquals("Keen Gecko", message.path("displayName").asText());
       assertNotNull(java.time.Instant.parse(message.path("sentAt").asText()));
       var duplicateKeys =
           "{\"schemaVersion\":1,\"messageId\":\"00000000-0000-4000-8000-000000000700\",\"text\":\"a\",\"text\":\"b\"}";

@@ -15,6 +15,7 @@ const mock = vi.hoisted(() => ({
   sendCursor: vi.fn(),
   recover: vi.fn(),
   preview: vi.fn<(action: Action) => void>(),
+  save: vi.fn(() => Promise.resolve({ outcome: 'confirmed' })),
   undo: vi.fn(),
   cancel: vi.fn<() => Promise<void>>(),
   begin: vi.fn<() => Promise<CurrentGame['ownTurn']>>(),
@@ -48,6 +49,7 @@ vi.mock('./live-game.ts', () => ({
     sendCursor = mock.sendCursor
     recoverInterruptedPreview = mock.recover
     abandonInterruptedPreview = mock.abandon
+    save = mock.save
     preview = mock.preview
     undo = mock.undo
     cancel = mock.cancel
@@ -164,6 +166,7 @@ afterEach(() => {
   mock.actions = []
   mock.acknowledged = null
   mock.recoveredId = null
+  mock.save.mockClear()
   mock.preview.mockReset()
   mock.sendCursor.mockClear()
   mock.recover.mockClear()
@@ -1638,13 +1641,16 @@ describe('drag preview pacing', () => {
         await acknowledge()
       }
       expect(mock.preview).toHaveBeenCalledTimes(2)
+      expect(mock.save).not.toHaveBeenCalled()
       expect(lastPreview().intendedTransform.translation).toEqual({
         x: group.transform.translation.x + 70,
         y: group.transform.translation.y + 80,
       })
       await acknowledge()
       expect(board.getView().pending).toBeNull()
+      expect(mock.save).toHaveBeenCalledOnce()
       await vi.advanceTimersByTimeAsync(100)
+      expect(mock.save).toHaveBeenCalledOnce()
       expect(mock.preview).toHaveBeenCalledTimes(2)
       cleanup?.()
     },

@@ -23,6 +23,7 @@ class GameWireValidator {
           "ConfirmV2",
           "Cancel",
           "UndoV2",
+          "UndoMove",
           "ShapeChange",
           "Subscribe",
           "SubscribeV2",

@@ -52,8 +52,12 @@
     {
       "$ref": "#/$defs/DraftUpdated"
     },
-    { "$ref": "#/$defs/CursorUpdate" },
-    { "$ref": "#/$defs/CursorPresence" }
+    {
+      "$ref": "#/$defs/CursorUpdate"
+    },
+    {
+      "$ref": "#/$defs/CursorPresence"
+    }
   ],
   "$defs": {
     "Point": {
@@ -1166,7 +1170,9 @@
         "actions": {
           "type": "array",
           "maxItems": 80,
-          "items": { "$ref": "#/$defs/Action" }
+          "items": {
+            "$ref": "#/$defs/Action"
+          }
         }
       },
       "required": [
@@ -1332,13 +1338,40 @@
     "ShapeChange": {
       "type": "object",
       "properties": {
-        "schemaVersion": { "const": 1 },
-        "puzzleId": { "type": "string", "format": "uuid" },
-        "requestId": { "type": "string", "format": "uuid" },
-        "definitionVersion": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
-        "tabDepthPermille": { "type": "integer", "minimum": 100, "maximum": 220, "multipleOf": 10 },
-        "tabWidthPermille": { "type": "integer", "minimum": 220, "maximum": 360, "multipleOf": 10 },
-        "edgeWavePermille": { "type": "integer", "minimum": 0, "maximum": 60, "multipleOf": 10 }
+        "schemaVersion": {
+          "const": 1
+        },
+        "puzzleId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "definitionVersion": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "tabDepthPermille": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 220,
+          "multipleOf": 10
+        },
+        "tabWidthPermille": {
+          "type": "integer",
+          "minimum": 220,
+          "maximum": 360,
+          "multipleOf": 10
+        },
+        "edgeWavePermille": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "multipleOf": 10
+        }
       },
       "required": [
         "schemaVersion",
@@ -1354,12 +1387,30 @@
     "ShapeResult": {
       "type": "object",
       "properties": {
-        "schemaVersion": { "const": 1 },
-        "puzzleId": { "type": "string", "format": "uuid" },
-        "requestId": { "type": "string", "format": "uuid" },
-        "outcome": { "enum": ["updated", "unchanged"] },
-        "definitionVersion": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
-        "boardVersion": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+        "schemaVersion": {
+          "const": 1
+        },
+        "puzzleId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "outcome": {
+          "enum": ["updated", "unchanged"]
+        },
+        "definitionVersion": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "boardVersion": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
       },
       "required": [
         "schemaVersion",
@@ -1374,15 +1425,38 @@
     "DraftSummary": {
       "type": "object",
       "properties": {
-        "schemaVersion": { "const": 1 },
-        "puzzleId": { "type": "string", "format": "uuid" },
-        "turnId": { "type": "string", "format": "uuid" },
-        "generation": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
-        "draftRevision": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
-        "pendingMoves": { "type": "integer", "minimum": 0, "maximum": 5 },
+        "schemaVersion": {
+          "const": 1
+        },
+        "puzzleId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "turnId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "draftRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "pendingMoves": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
         "chargedActionIds": {
           "type": "array",
-          "items": { "type": "string", "format": "uuid" },
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
           "maxItems": 5,
           "uniqueItems": true
         },
@@ -1392,8 +1466,15 @@
           "items": {
             "type": "object",
             "properties": {
-              "actionId": { "type": "string", "format": "uuid" },
-              "additionalMoves": { "type": "integer", "minimum": 0, "maximum": 80 }
+              "actionId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "additionalMoves": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 80
+              }
             },
             "required": ["actionId", "additionalMoves"],
             "additionalProperties": false
@@ -1415,15 +1496,24 @@
     "PresenceSnapshot": {
       "type": "object",
       "properties": {
-        "schemaVersion": { "const": 1 },
-        "puzzleId": { "type": "string", "format": "uuid" },
+        "schemaVersion": {
+          "const": 1
+        },
+        "puzzleId": {
+          "type": "string",
+          "format": "uuid"
+        },
         "players": {
           "type": "array",
           "maxItems": 100,
           "items": {
             "type": "object",
             "properties": {
-              "displayName": { "type": "string", "minLength": 1, "maxLength": 128 }
+              "displayName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
             },
             "required": ["displayName"],
             "additionalProperties": false
@@ -1659,8 +1749,12 @@
           "type": "string",
           "format": "uuid"
         },
-        "includeTurnBase": { "type": "boolean" },
-        "includeDraftUpdates": { "type": "boolean" },
+        "includeTurnBase": {
+          "type": "boolean"
+        },
+        "includeDraftUpdates": {
+          "type": "boolean"
+        },
         "afterBoardVersion": {
           "anyOf": [
             {
@@ -1714,7 +1808,9 @@
             }
           ]
         },
-        "turnBase": { "$ref": "#/$defs/Snapshot" },
+        "turnBase": {
+          "$ref": "#/$defs/Snapshot"
+        },
         "actions": {
           "type": "array",
           "items": {
@@ -1819,21 +1915,52 @@
       "description": "Negotiated notification that another socket changed this identity's draft. It revokes local command proof and is never a preview acknowledgement.",
       "type": "object",
       "properties": {
-        "schemaVersion": { "const": 1 },
-        "type": { "const": "draft.updated" },
-        "puzzleId": { "type": "string", "format": "uuid" },
-        "turnId": { "type": "string", "format": "uuid" },
-        "generation": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
-        "turnRevision": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
-        "draftRevision": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
-        "nextSequence": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "schemaVersion": {
+          "const": 1
+        },
+        "type": {
+          "const": "draft.updated"
+        },
+        "puzzleId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "turnId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "turnRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "draftRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "nextSequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
         "actions": {
           "type": "array",
-          "items": { "$ref": "#/$defs/Action" },
+          "items": {
+            "$ref": "#/$defs/Action"
+          },
           "minItems": 1,
           "maxItems": 80
         },
-        "lastSubmissionId": { "type": "string", "format": "uuid" }
+        "lastSubmissionId": {
+          "type": "string",
+          "format": "uuid"
+        }
       },
       "required": [
         "schemaVersion",
@@ -1963,6 +2090,53 @@
       },
       "required": ["schemaVersion", "type", "puzzleId", "cursorId", "displayName", "position"],
       "additionalProperties": false
+    },
+    "UndoMove": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "puzzleId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "commandId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "targetCommandId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": ["schemaVersion", "puzzleId", "commandId", "targetCommandId"]
+    },
+    "LatestMove": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "puzzleId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "commandId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["schemaVersion", "puzzleId", "commandId"]
     }
   }
 }

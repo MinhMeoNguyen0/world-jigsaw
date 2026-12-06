@@ -1,92 +1,154 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ChatMessage } from '@world-jigsaw/contracts'
 import template from '../../index.html?raw'
-import fixture from '../../../../packages/contracts/v1/fixtures/chat-wire.json'
 import { mountChat } from './chat-view.ts'
+import { t } from '../i18n/translate.ts'
 
-let view: ReturnType<typeof mountChat> | undefined
-const streams: ReadableStreamDefaultController<Uint8Array>[] = []
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+const message = {
+  schemaVersion: 1,
+  messageId: '00000000-0000-4000-8000-000000000002',
+  displayName: 'Player',
+  text: 'hello',
+  sentAt: '2026-11-08T00:00:00Z',
+} satisfies ChatMessage
+
+let mounted: ReturnType<typeof mountChat> | undefined
+let streams: ReadableStreamDefaultController<Uint8Array>[] = []
 
 afterEach(() => {
-  view?.destroy()
-  view = undefined
-  for (const stream of streams.splice(0)) stream.close()
+  mounted?.destroy()
+  mounted = undefined
+  for (const stream of streams) stream.error(new Error('Test finished'))
+  streams = []
   document.body.replaceChildren()
   vi.unstubAllGlobals()
 })
 
-async function mount() {
-  document.body.innerHTML = new DOMParser().parseFromString(template, 'text/html').body.innerHTML
-  const fetcher = vi.fn<typeof fetch>().mockImplementation(() => {
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        streams.push(controller)
-      },
-    })
-    return Promise.resolve(new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }))
+function eventStream() {
+  let stream!: ReadableStreamDefaultController<Uint8Array>
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      stream = controller
+      streams.push(controller)
+    },
   })
+  return {
+    response: new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }),
+    receive(messages: ChatMessage[]) {
+      const data = messages.map((value) => `data: ${JSON.stringify(value)}\n\n`).join('')
+      stream.enqueue(new TextEncoder().encode(data))
+    },
+    close() {
+      stream.close()
+    },
+  }
+}
+
+async function harness() {
+  document.body.innerHTML = new DOMParser().parseFromString(template, 'text/html').body.innerHTML
+  const stream = eventStream()
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(stream.response)
   vi.stubGlobal('fetch', fetcher)
-  view = mountChat()
-  view.ready()
-  await tick()
-  return fetcher
+  mounted = mountChat()
+  mounted.ready()
+  await vi.waitFor(() => {
+    expect(document.getElementById('chat-status')?.textContent).toBe(t('chat.ready'))
+  })
+  return { stream, fetcher }
 }
 
-async function receive(messages: (typeof fixture.sse)[]) {
-  const stream = streams.at(-1)
-  if (!stream) throw new Error('Chat stream did not connect')
-  stream.enqueue(
-    new TextEncoder().encode(
-      messages.map((message) => `data: ${JSON.stringify(message)}\n\n`).join(''),
-    ),
-  )
-  await tick()
+function rows() {
+  return Array.from(document.querySelectorAll('#chat-messages .chat-entry'))
 }
 
-const rows = () => [...document.querySelectorAll('#chat-messages .chat-entry')]
+function texts() {
+  return rows().map((row) => row.querySelector('p')?.textContent)
+}
 
-it('renders every received event with a reused ID, including identical events, and resets on reconnect', async () => {
-  const fetcher = await mount()
-  const other = { ...fixture.sse, displayName: 'Sam', text: 'another message' }
-  await receive([fixture.sse, other, fixture.sse])
-  expect(
-    rows().map((row) => [
-      row.querySelector('strong')?.textContent,
-      row.querySelector('p')?.textContent,
-    ]),
-  ).toEqual([
-    ['Mira', 'hello'],
-    ['Sam', 'another message'],
-    ['Mira', 'hello'],
-  ])
-  expect(document.getElementById('chat-count')?.textContent).toBe('3')
-  streams.pop()?.close()
-  await tick()
-  expect(rows()).toHaveLength(0)
-  expect(document.getElementById('chat-count')?.textContent).toBe('0')
-  document.getElementById('chat-reconnect')?.click()
-  await tick()
-  await receive([fixture.sse])
-  expect(fetcher).toHaveBeenCalledTimes(2)
-  expect(rows()).toHaveLength(1)
-  expect(rows()[0]?.querySelector('p')?.textContent).toBe('hello')
-})
+function count() {
+  return document.getElementById('chat-count')?.textContent
+}
 
-it('evicts the oldest occurrence while retaining the other rows sharing its ID', async () => {
-  await mount()
-  const messages = Array.from({ length: 100 }, (_, index) => ({
-    ...fixture.sse,
-    text: `received ${index}`,
-  }))
-  await receive(messages)
-  const before = rows()
-  expect(before).toHaveLength(100)
-  await receive([{ ...fixture.sse, text: 'received 100' }])
-  expect(rows().map((row) => row.querySelector('p')?.textContent)).toEqual(
-    Array.from({ length: 100 }, (_, index) => `received ${index + 1}`),
-  )
-  expect(rows()[0]).toBe(before[1])
-  expect(before[0]?.isConnected).toBe(false)
-  expect(document.getElementById('chat-count')?.textContent).toBe('100')
+describe('chat message occurrences', () => {
+  it('renders every occurrence in order while retaining existing rows', async () => {
+    const h = await harness()
+    h.stream.receive([message])
+    await vi.waitFor(() => {
+      expect(texts()).toEqual(['hello'])
+    })
+    const first = rows()[0]
+
+    h.stream.receive([message, { ...message, text: 'different', displayName: 'Another player' }])
+    await vi.waitFor(() => {
+      expect(count()).toBe('3')
+    })
+
+    expect(texts()).toEqual(['hello', 'hello', 'different'])
+    expect(rows().map((row) => row.querySelector('strong')?.textContent)).toEqual([
+      'Player',
+      'Player',
+      'Another player',
+    ])
+    expect(rows()[0]).toBe(first)
+    expect(rows()[1]).not.toBe(first)
+  })
+
+  it('expires an old occurrence while retaining a newer one with the same ID', async () => {
+    const h = await harness()
+    h.stream.receive([
+      { ...message, text: 'old' },
+      { ...message, messageId: '00000000-0000-4000-8000-000000000003', text: 'survivor' },
+      { ...message, text: 'new' },
+    ])
+    await vi.waitFor(() => {
+      expect(count()).toBe('3')
+    })
+    const [old, survivor, newer] = rows()
+
+    const following = Array.from({ length: 98 }, (_, index) => ({
+      ...message,
+      messageId: `00000000-0000-4000-8000-${String(index + 4).padStart(12, '0')}`,
+      text: `following ${String(index)}`,
+    }))
+    h.stream.receive(following)
+    await vi.waitFor(() => {
+      expect(count()).toBe('100')
+    })
+
+    expect(texts()).toEqual(['survivor', 'new', ...following.map((value) => value.text)])
+    expect(old?.isConnected).toBe(false)
+    expect(rows()[0]).toBe(survivor)
+    expect(rows()[1]).toBe(newer)
+  })
+
+  it('clears rows on disconnect and displays reused IDs after reconnect', async () => {
+    const h = await harness()
+    h.stream.receive([message, message])
+    await vi.waitFor(() => {
+      expect(count()).toBe('2')
+    })
+    const previous = rows()
+
+    h.stream.close()
+    await vi.waitFor(() => {
+      expect(document.getElementById('chat-status')?.textContent).toBe(t('chat.disconnected'))
+    })
+    expect(rows()).toEqual([])
+    expect(count()).toBe('0')
+    expect(previous.every((row) => !row.isConnected)).toBe(true)
+
+    const next = eventStream()
+    h.fetcher.mockResolvedValueOnce(next.response)
+    document.getElementById('chat-reconnect')?.click()
+    await vi.waitFor(() => {
+      expect(document.getElementById('chat-status')?.textContent).toBe(t('chat.ready'))
+    })
+    next.receive([{ ...message, text: 'fresh' }])
+    await vi.waitFor(() => {
+      expect(texts()).toEqual(['fresh'])
+    })
+    expect(count()).toBe('1')
+    expect(previous).not.toContain(rows()[0])
+  })
 })

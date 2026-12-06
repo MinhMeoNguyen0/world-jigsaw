@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
+import com.worldjigsaw.identity.AnimalNames;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -39,7 +40,8 @@ interface IdentityAdapter {
     return exchange -> {
       String subject = exchange.getRequestHeaders().getFirst("X-Local-Subject");
       return canonicalUuid(subject)
-          ? new Identity(subject, "Player " + subject.substring(0, 8), Long.MAX_VALUE)
+          ? new Identity(
+              subject, AnimalNames.forSubject(java.util.UUID.fromString(subject)), Long.MAX_VALUE)
           : null;
     };
   }

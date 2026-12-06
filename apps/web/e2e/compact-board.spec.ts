@@ -59,7 +59,7 @@ for (const [width, height] of viewports) {
       route.fulfill({
         json: {
           schemaVersion: 1,
-          displayName: 'Player',
+          displayName: 'Calm Otter 392bc041',
           expiresAt: '2030-01-02T00:00:00Z',
         },
       }),
@@ -128,6 +128,8 @@ for (const [width, height] of viewports) {
         })
       })
     })
+    const initialFit = page.getByRole('button', { name: 'Fit whole canvas' })
+    if (await initialFit.isEnabled()) await initialFit.click()
     const canvas = page.locator('canvas.board')
     const box = await canvas.boundingBox()
     expect(box?.width).toBe(width)
@@ -206,8 +208,8 @@ for (const [width, height] of viewports) {
           }
         : null
       invalidate()
-      if (open) await expect(page.locator('#saved-count')).toBeVisible()
-      else await expect(page.locator('#saved-count')).toBeHidden()
+      await expect(page.locator('#dots i')).toHaveCount(5)
+      await expect(page.locator('#confirm')).toHaveCount(0)
       await expect(page.locator('#app')).toHaveAttribute('data-connection', 'ready')
       await expect.poll(() => canvas.boundingBox()).toEqual(box)
       expect(
@@ -232,7 +234,7 @@ for (const [width, height] of viewports) {
         )
       }),
     )
-    expect(controls).toHaveLength(7)
+    expect(controls).toHaveLength(5)
     expect(controls.every(Boolean)).toBe(true)
     expect(turnRequests).toEqual([])
     expect(errors).toEqual([])

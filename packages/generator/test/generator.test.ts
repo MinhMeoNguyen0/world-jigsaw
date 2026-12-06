@@ -71,6 +71,7 @@ test('each contour closes and every shared edge has exact reversed solved geomet
   for (const opts of [
     options,
     { ...options, layout: 'offset-ribbon' as const },
+    { ...options, layout: 'classic' as const },
     {
       ...options,
       layout: 'offset-ribbon' as const,
@@ -372,7 +373,6 @@ function checkScatter(layout: 'compact' | 'offset-ribbon') {
       board.definition.shape.generatorVersion,
       layout === 'compact' ? 'world-jigsaw-grid-9' : 'world-jigsaw-grid-10',
     )
-    if (layout === 'offset-ribbon') assert.deepEqual(board, generate(opts))
     assert.notEqual(board.definition.puzzleId, expanded.definition.puzzleId)
     assert.deepEqual(board, generate({ ...opts, layout }))
     assert.deepEqual(validateBoard(board.definition, board.snapshot), { valid: true, errors: [] })
@@ -444,7 +444,7 @@ for (const layout of ['compact', 'offset-ribbon'] as const)
   test(`${layout} 60-piece boards surround the surface without overlapping contour bounds`, () =>
     checkScatter(layout))
 
-test('the default CLI reproduces the grid-10 authority fixture', () => {
+test('the default CLI uses classic contours and explicit legacy layout reproduces grid-10', () => {
   const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
   const args = [
     '--seed',
@@ -461,12 +461,16 @@ test('the default CLI reproduces the grid-10 authority fixture', () => {
     'fixture://original-landscape',
   ]
   const result = execFileSync(process.execPath, [cli, ...args], { encoding: 'utf8' })
-  assert.equal(result, fixture('offset-fit-4'))
+  assert.equal(JSON.parse(result).definition.shape.generatorVersion, 'world-jigsaw-grid-11')
   assert.equal(
     result,
+    execFileSync(process.execPath, [cli, ...args, '--layout', 'classic'], { encoding: 'utf8' }),
+  )
+  assert.equal(
     execFileSync(process.execPath, [cli, ...args, '--layout', 'offset-ribbon'], {
       encoding: 'utf8',
     }),
+    fixture('offset-fit-4'),
   )
 })
 
@@ -509,4 +513,28 @@ test('issued grid-9 revision uses the fresh B cut with the saved identity and a 
     checksum: undo.definition.checksum,
   })
   assert.notEqual(undo.definition.checksum, issued.checksum)
+})
+
+test('classic tabs are deterministic, bounded and versioned without rewriting existing cuts', () => {
+  for (const dimensions of [
+    { columns: 10, rows: 6, width: 1200000, height: 800000 },
+    { columns: 2, rows: 2, width: 2000, height: 2000 },
+    { columns: 1, rows: 8, width: 1000, height: 1000000 },
+    { columns: 8, rows: 1, width: 1000000, height: 1000 },
+  ]) {
+    const settings = { ...options, ...dimensions, placedPieces: 0, layout: 'classic' as const }
+    const board = generate(settings)
+    assert.deepEqual(board, generate(settings))
+    assert.deepEqual(validateBoard(board.definition, board.snapshot), { valid: true, errors: [] })
+    assert.equal(board.definition.shape.generatorVersion, 'world-jigsaw-grid-11')
+    for (const piece of board.definition.pieces)
+      for (const edge of piece.edges) {
+        assert.equal(edge.segments.length, edge.neighborPieceId ? 6 : 1)
+        if (!edge.neighborPieceId) assert.equal(edge.segments[0].kind, 'line')
+      }
+    assert.notEqual(
+      board.definition.puzzleId,
+      generate({ ...settings, layout: 'compact' }).definition.puzzleId,
+    )
+  }
 })

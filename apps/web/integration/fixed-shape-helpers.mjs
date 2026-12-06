@@ -5,7 +5,7 @@ import {
   ready,
   requireFreshFixture,
   dragPiece,
-  settle,
+  saved,
   watchGame,
   currentGame,
   expectPeerPreviews,
@@ -80,10 +80,9 @@ export async function move(owner, peer, ownerWire, peerWire) {
   await dragPiece(fixture.definition, owner, ownerWire, pieceId, destination)
   // Presence is separate from puzzle artwork; keep the cursor outside the sampled patch.
   await owner.mouse.move(0, 0)
-  await settle(owner, 1)
-  await expectPeerPreviews(peerWire, ownerWire.accepted)
-  assert.equal(ownerWire.accepted.length, 1)
-  const action = structuredClone(ownerWire.accepted[0])
+  const [action] = await saved(owner, ownerWire, 1, 1)
+  await expect.poll(() => peerWire.snapshot.boardVersion).toBe(1)
+  await expectPeerPreviews(peerWire, [])
   assert.deepEqual(action.affectedPieceIds, [pieceId])
   assert.deepEqual(peerWire.pose(pieceId), action.intendedTransform)
   const point = referencePoint(fixture.definition, pieceId, action.intendedTransform)

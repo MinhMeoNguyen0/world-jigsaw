@@ -46,7 +46,7 @@ Retain its certificate trust, databases, schedule and runtime images.
    `WJ_LOCAL_GAME_WEB` and `WJ_LOCAL_GAME_TEMPLATE` paths.
 3. Inspect existing Compose inputs with this overlay **last**. The base can still require `WJ_INVITES`.
 4. During maintenance, stop writers, inventory saved state and recreate gateway/game/chat together.
-   Verify unchanged state, trusted TLS, no Basic challenge, secure cookies, current board, Undo/Confirm,
+   Verify unchanged state, trusted TLS, no Basic challenge, secure cookies, current board, automatic save/Undo,
    allowance after reload, WSS and SSE. Wrong Host, internal identity and management routes stay closed.
 
 Rollback removes the overlay and restores the prior web/config with the same storage/images. Keep
@@ -146,7 +146,7 @@ copyright/abuse contacts and accessibility information. Establish moderation/rep
 implement/test [privacy](#privacy-requirements). Review origin, trusted TLS/renewal, access boundaries,
 abuse limits, capacity, monitoring, independent backup custody and rollback; complete external security review.
 Test the exact configuration on two devices using disposable data: WSS/SSE, five pending actions/sixth
-refusal, Undo, Confirm/reload/unknown replies, recovery, midnight and restart. Enable routing only after
+refusal, Undo, automatic save/reload/unknown replies, recovery, midnight and restart. Enable routing only after
 explicit approval. Monitor saves/rejections, commit latency, board age/future days, rollover, writer
 ownership, connections/resyncs/slow consumers, chat and host resources.
 

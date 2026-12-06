@@ -71,6 +71,17 @@ class ConfirmationJournal {
       JsonNode payload,
       Planner planner,
       java.util.function.Consumer<Instant> admitted) {
+    return execute(subject, puzzle, command, payload, planner, admitted, false);
+  }
+
+  private JsonNode execute(
+      UUID subject,
+      UUID puzzle,
+      UUID command,
+      JsonNode payload,
+      Planner planner,
+      java.util.function.Consumer<Instant> admitted,
+      boolean undo) {
     writer.transactionBarrier(jdbc);
     if (!puzzle.equals(BoardValidator.id(payload, "puzzleId"))
         || !command.equals(BoardValidator.id(payload, "commandId"))) {
@@ -150,7 +161,11 @@ class ConfirmationJournal {
       saveResult(subject, puzzle, command, canonical, result);
       return result;
     }
-    if (plan == null || plan.snapshot == null || plan.charged < 0 || plan.charged > 5 - used) {
+    if (plan == null
+        || plan.snapshot == null
+        || (!undo && plan.charged < 0)
+        || plan.charged < -used
+        || plan.charged > 5 - used) {
       throw new IllegalStateException("invalid trusted plan");
     }
     JsonNode next = plan.snapshot;
@@ -206,8 +221,123 @@ class ConfirmationJournal {
         .put("remaining", 5 - newUsed);
     result.putNull("error");
     saveResult(subject, puzzle, command, canonical, result);
+    if (changed && !undo) {
+      Map<UUID, JsonNode> before = groupsById(current), after = groupsById(next);
+      ArrayNode removed = mapper.createArrayNode(), added = mapper.createArrayNode();
+      before.forEach((id, group) -> {
+        if (!after.containsKey(id) || !sameGroup(group, after.get(id))) removed.add(group);
+      });
+      after.forEach((id, group) -> {
+        if (!before.containsKey(id) || !sameGroup(group, before.get(id))) added.add(group);
+      });
+      jdbc.update(
+          "INSERT INTO game_move_undos(subject_id, command_id, puzzle_id, definition_version,"
+              + " board_version, before_groups, after_groups, charged) VALUES (?, ?, ?, ?, ?,"
+              + " ?::jsonb, ?::jsonb, ?)",
+          subject,
+          command,
+          puzzle,
+          definitionVersion,
+          nextVersion,
+          removed.toString(),
+          added.toString(),
+          plan.charged);
+    }
     // Normalize numeric node types the same way as a JSONB replay after restart.
     return json(result.toString());
+  }
+
+  @Transactional(readOnly = true)
+  public JsonNode latestMove(UUID subject, UUID puzzle) {
+    var rows =
+        jdbc.queryForList(
+            "SELECT u.command_id, u.undone FROM puzzles p JOIN game_boards b ON b.puzzle_id = p.id"
+                + " LEFT JOIN LATERAL (SELECT command_id, undone FROM game_move_undos WHERE"
+                + " subject_id = ? AND puzzle_id = p.id ORDER BY board_version DESC LIMIT 1) u ON"
+                + " TRUE WHERE p.id = ? AND p.puzzle_day = ?",
+            subject,
+            puzzle,
+            clock.instant().atZone(java.time.ZoneOffset.UTC).toLocalDate());
+    if (rows.isEmpty()) throw new PuzzleUnavailable();
+    ObjectNode result =
+        mapper.createObjectNode().put("schemaVersion", 1).put("puzzleId", puzzle.toString());
+    result.putNull("commandId");
+    var row = rows.getFirst();
+    if (row.get("command_id") != null && !Boolean.TRUE.equals(row.get("undone")))
+      result.put("commandId", row.get("command_id").toString());
+    return result;
+  }
+
+  @Transactional(timeout = 30)
+  public JsonNode undoMove(
+      UUID subject, JsonNode payload, java.util.function.Consumer<Set<UUID>> checkLeases) {
+    UUID puzzle = BoardValidator.id(payload, "puzzleId"),
+        command = BoardValidator.id(payload, "commandId");
+    return execute(
+        subject,
+        puzzle,
+        command,
+        payload,
+        (definition, latest, remaining) -> {
+          UUID target = BoardValidator.id(payload, "targetCommandId");
+          var rows =
+              jdbc.queryForList(
+                  "SELECT command_id, definition_version, before_groups::text, after_groups::text,"
+                      + " charged, undone FROM game_move_undos WHERE subject_id = ? AND puzzle_id ="
+                      + " ? ORDER BY board_version DESC LIMIT 1 FOR UPDATE",
+                  subject,
+                  puzzle);
+          if (rows.isEmpty()
+              || !target.equals(rows.getFirst().get("command_id"))
+              || Boolean.TRUE.equals(rows.getFirst().get("undone")))
+            throw new Rejected("STALE_REVISION", "Only your latest saved move can be undone");
+          var row = rows.getFirst();
+          if (((Number) row.get("definition_version")).longValue()
+              != latest.path("definitionVersion").longValue())
+            throw new Rejected("STALE_REVISION", "Puzzle shape changed after this move");
+          Map<UUID, JsonNode> current = groupsById(latest);
+          JsonNode before = json((String) row.get("before_groups")),
+              after = json((String) row.get("after_groups"));
+          Set<UUID> touched = new HashSet<>();
+          for (JsonNode group : after) {
+            UUID id = BoardValidator.id(group, "groupId");
+            touched.add(id);
+            if (!current.containsKey(id) || !sameGroup(group, current.get(id)))
+              throw new Rejected("STALE_REVISION", "These pieces changed after your move");
+          }
+          checkLeases.accept(touched);
+          long version = latest.path("boardVersion").longValue();
+          if (version == MAX_SAFE) throw new Rejected("INVALID_ACTION", "Board revision exhausted");
+          ObjectNode next = latest.deepCopy();
+          next.put("boardVersion", version + 1);
+          ArrayNode groups = next.putArray("groups");
+          current.forEach((id, group) -> {
+            if (!touched.contains(id)) groups.add(group);
+          });
+          for (JsonNode group : before) {
+            ObjectNode restored = group.deepCopy();
+            UUID id = BoardValidator.id(group, "groupId");
+            if (touched.contains(id)) {
+              long revision = current.get(id).path("revision").longValue();
+              if (revision == MAX_SAFE)
+                throw new Rejected("INVALID_ACTION", "Group revision exhausted");
+              restored.put("revision", revision + 1);
+            } else {
+              UUID fresh = UUID.randomUUID();
+              jdbc.update(
+                  "INSERT INTO game_group_ids(puzzle_id, group_id) VALUES (?, ?)", puzzle, fresh);
+              restored.put("groupId", fresh.toString()).put("revision", 0);
+            }
+            groups.add(restored);
+          }
+          jdbc.update(
+              "UPDATE game_move_undos SET undone = TRUE WHERE subject_id = ? AND command_id = ?",
+              subject,
+              target);
+          return new Plan(next, -((Number) row.get("charged")).intValue());
+        },
+        ignored -> {},
+        true);
   }
 
   /** Returns a retained result or null; a different canonical payload yields a conflict result. */

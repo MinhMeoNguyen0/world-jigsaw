@@ -841,6 +841,20 @@ class GameCoordinator {
     return result;
   }
 
+  synchronized JsonNode latestMove(UUID subject, UUID puzzle) {
+    drainLeaseClears();
+    return journal.latestMove(subject, puzzle);
+  }
+
+  synchronized JsonNode undoMove(UUID subject, JsonNode payload) {
+    drainLeaseClears();
+    UUID puzzle = BoardValidator.id(payload, "puzzleId");
+    JsonNode result =
+        journal.undoMove(subject, payload, groups -> leases.requireUnreserved(puzzle, groups));
+    if ("confirmed".equals(result.path("outcome").asText())) forceResyncAll("gap");
+    return result;
+  }
+
   synchronized JsonNode commandStatus(UUID subject, UUID command) {
     drainLeaseClears();
     JsonNode result = journal.find(subject, command);

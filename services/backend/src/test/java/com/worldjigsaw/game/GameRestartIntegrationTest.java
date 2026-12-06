@@ -82,7 +82,7 @@ class GameRestartIntegrationTest {
       confirm = payload;
       // Deliver the complete request and close the HTTP socket without reading its reply.
       sendAndDrop(
-          port, origin, cookie, "/api/v1/game/turns/" + turnId + "/confirm", confirm.toString());
+          port, origin, cookie, "/api/v1/game/turns/" + turnId + "/save", confirm.toString());
       assertThat(listener.next().path("type").asText()).isEqualTo("preview");
       assertThat(listener.next().path("type").asText()).isEqualTo("boardChanged");
       assertThat(listener.next().path("type").asText()).isEqualTo("previewCleared");
@@ -119,7 +119,7 @@ class GameRestartIntegrationTest {
       assertThat(
               post(
                   client,
-                  origin + "/api/v1/game/turns/" + confirm.path("turnId").textValue() + "/confirm",
+                  origin + "/api/v1/game/turns/" + confirm.path("turnId").textValue() + "/save",
                   origin,
                   cookie,
                   confirm))

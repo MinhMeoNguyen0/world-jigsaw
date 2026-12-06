@@ -199,6 +199,7 @@ export class CanvasBoard {
         })
       }
       this.fit()
+      if (this.width < 700) this.zoomBy(1.9)
     }
     const previousImageSource = this.imageSource
     this.loadImage(definition.image)
@@ -628,10 +629,10 @@ export class CanvasBoard {
       play.max.y - play.min.y,
       16000,
     )
-    context.fillStyle = '#d0c8b9'
+    context.fillStyle = '#344b4c'
     context.fill()
-    context.strokeStyle = '#b8ae9d'
-    context.lineWidth = 3000
+    context.strokeStyle = '#72827a'
+    context.lineWidth = 1 / this.scale
     context.stroke()
     if (this.scene?.overlay) {
       context.save()
@@ -720,7 +721,7 @@ export class CanvasBoard {
     context.translate(pose.translation.x, pose.translation.y)
     context.rotate(pose.rotation * RADIAN)
     context.globalAlpha = layer.ghost ? 0.84 : 1
-    context.shadowColor = '#4c554b80'
+    context.shadowColor = '#081c24a0'
     context.shadowOffsetY = (layer.ghost ? 6 : 3) * this.dpr
     context.shadowBlur = (layer.ghost ? 7 : 3) * this.dpr
     context.fillStyle = this.imageReady ? '#e6dfd3' : '#999'
@@ -732,7 +733,7 @@ export class CanvasBoard {
     context.restore()
     context.lineJoin = 'round'
     context.lineWidth = (layer.selected ? 1.8 : 0.8) / this.scale
-    context.strokeStyle = layer.selected ? '#647e6c' : '#514b42'
+    context.strokeStyle = layer.selected ? '#f4c986' : '#f5ebd5'
     context.stroke(layer.geometry.path)
     context.restore()
   }

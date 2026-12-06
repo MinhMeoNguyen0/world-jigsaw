@@ -262,7 +262,7 @@ class GameStreamIntegrationTest {
     ArrayNode actions = confirm.putArray("actions");
     latest.values().forEach(actions::add);
     HttpRequest save =
-        postRequest(origin + "/api/v1/game/turns/" + idB + "/confirm", origin, cookieB, confirm);
+        postRequest(origin + "/api/v1/game/turns/" + idB + "/save", origin, cookieB, confirm);
     var discardedReply = b.sendAsync(save, HttpResponse.BodyHandlers.ofString());
     assertPreview(la.next(), idB);
     assertPreview(lb.next(), idB);
@@ -278,7 +278,7 @@ class GameStreamIntegrationTest {
     assertSchema("CommandResult", saved);
     assertThat(saved.path("outcome").asText()).isEqualTo("confirmed");
     assertThat(saved.path("allowance").path("used").intValue()).isEqualTo(2);
-    assertThat(post(b, origin + "/api/v1/game/turns/" + idB + "/confirm", origin, cookieB, confirm))
+    assertThat(post(b, origin + "/api/v1/game/turns/" + idB + "/save", origin, cookieB, confirm))
         .isEqualTo(saved);
     discardedReply.get(5, TimeUnit.SECONDS);
 
@@ -336,7 +336,7 @@ class GameStreamIntegrationTest {
       var savePlacement =
           a.sendAsync(
               postRequest(
-                  origin + "/api/v1/game/turns/" + turnId + "/confirm", origin, cookieA, placement),
+                  origin + "/api/v1/game/turns/" + turnId + "/save", origin, cookieA, placement),
               HttpResponse.BodyHandlers.ofString());
       assertPreview(la.next(), turnId);
       assertPreview(lb.next(), turnId);
@@ -389,7 +389,7 @@ class GameStreamIntegrationTest {
     var otherSave =
         b.sendAsync(
             postRequest(
-                origin + "/api/v1/game/turns/" + concurrentIdB + "/confirm",
+                origin + "/api/v1/game/turns/" + concurrentIdB + "/save",
                 origin,
                 cookieB,
                 otherConfirm),
@@ -577,8 +577,7 @@ class GameStreamIntegrationTest {
     stale.set("actions", ack.path("actions"));
     var rejected =
         client.send(
-            postRequest(
-                origin + "/api/v1/game/turns/" + turnId + "/confirm", origin, cookie, stale),
+            postRequest(origin + "/api/v1/game/turns/" + turnId + "/save", origin, cookie, stale),
             HttpResponse.BodyHandlers.ofString());
     assertThat(rejected.statusCode()).isEqualTo(409);
     assertThat(mapper.readTree(rejected.body()).path("error").path("code").asText())
@@ -592,16 +591,12 @@ class GameStreamIntegrationTest {
     ObjectNode confirm = stale.deepCopy();
     confirm.put("commandId", UUID.randomUUID().toString()).put("draftRevision", 3);
     JsonNode result =
-        post(client, origin + "/api/v1/game/turns/" + turnId + "/confirm", origin, cookie, confirm);
+        post(client, origin + "/api/v1/game/turns/" + turnId + "/save", origin, cookie, confirm);
     assertThat(result.path("outcome").asText()).isEqualTo("confirmed");
     assertThat(result.path("allowance").path("used").intValue()).isEqualTo(1);
     assertThat(
             post(
-                client,
-                origin + "/api/v1/game/turns/" + turnId + "/confirm",
-                origin,
-                cookie,
-                confirm))
+                client, origin + "/api/v1/game/turns/" + turnId + "/save", origin, cookie, confirm))
         .isEqualTo(result);
     a.sendClose(WebSocket.NORMAL_CLOSURE, "done").get();
     b.sendClose(WebSocket.NORMAL_CLOSURE, "done").get();
@@ -760,7 +755,7 @@ class GameStreamIntegrationTest {
       var staleConfirm =
           client.send(
               postRequest(
-                  origin + "/api/v1/game/turns/" + turnId + "/confirm", origin, cookie, confirm),
+                  origin + "/api/v1/game/turns/" + turnId + "/save", origin, cookie, confirm),
               HttpResponse.BodyHandlers.ofString());
       assertThat(staleConfirm.statusCode()).isEqualTo(409);
       assertThat(
@@ -771,19 +766,14 @@ class GameStreamIntegrationTest {
           .isZero();
       confirm.put("draftRevision", 21).put("commandId", UUID.randomUUID().toString());
       JsonNode result =
-          post(
-              client,
-              origin + "/api/v1/game/turns/" + turnId + "/confirm",
-              origin,
-              cookie,
-              confirm);
+          post(client, origin + "/api/v1/game/turns/" + turnId + "/save", origin, cookie, confirm);
       assertThat(result.path("outcome").asText()).isEqualTo("confirmed");
       assertThat(result.path("allowance").path("limit").intValue()).isEqualTo(5);
       assertThat(result.path("allowance").path("used").intValue()).isEqualTo(1);
       assertThat(
               post(
                   client,
-                  origin + "/api/v1/game/turns/" + turnId + "/confirm",
+                  origin + "/api/v1/game/turns/" + turnId + "/save",
                   origin,
                   cookie,
                   confirm))

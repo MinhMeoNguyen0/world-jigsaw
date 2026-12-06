@@ -49,6 +49,7 @@ export async function watchGame(page) {
     outgoing: [],
     delivered: [],
     receipts: [],
+    saves: [],
     handoff: null,
     snapshot: null,
     route: null,
@@ -97,6 +98,10 @@ export async function watchGame(page) {
     }
     route.send(raw)
   }
+  page.on('response', async (response) => {
+    if (/\/turns\/[^/]+\/save$/.test(new URL(response.url()).pathname))
+      wire.saves.push(await response.json())
+  })
   await page.routeWebSocket('**/api/v1/game/stream', (route) => {
     wire.route = route
     const server = route.connectToServer()
@@ -192,7 +197,7 @@ export async function settled(page, wire, previousReceipts) {
   await expect(page.locator('#app')).toHaveAttribute('data-connection', 'ready', { timeout: 20000 })
   await expect(page.locator('#app')).toHaveAttribute('data-preview-pending', 'false')
   await expect(page.locator('#move-counts')).toHaveAttribute('aria-busy', 'false')
-  await expect(page.getByRole('button', { name: 'Confirm changes', exact: true })).toBeEnabled()
+  await expect(page.locator('#confirm')).toHaveCount(0)
   await frames(page)
 }
 
@@ -265,6 +270,7 @@ export async function expectHolding(page, holding) {
 
 export async function drag(page, wire, pieceId, target, { hold = false, wait = true } = {}) {
   const previous = wire.receipts.length
+  const saves = wire.saves.length
   const result = await points(page, wire, pieceId, target)
   await page.mouse.click(result.start.x, result.start.y)
   await expectHolding(page, true)
@@ -274,7 +280,19 @@ export async function drag(page, wire, pieceId, target, { hold = false, wait = t
     await page.mouse.click(result.end.x, result.end.y)
     await expectHolding(page, false)
   }
-  if (wait) await settled(page, wire, previous)
+  if (wait) {
+    if (hold) {
+      await expect.poll(() => wire.receipts.length, { timeout: 20000 }).toBeGreaterThan(previous)
+      await expect(page.locator('#app')).toHaveAttribute('data-preview-pending', 'false')
+    } else {
+      await settled(page, wire, previous)
+
+      await expect.poll(() => wire.saves.length, { timeout: 20000 }).toBeGreaterThan(saves)
+      expect(wire.saves.at(-1).outcome).toBe('confirmed')
+      await expect(page.locator('#save-status')).toHaveText('Moves save automatically')
+      await expect(page.locator('#app')).toHaveAttribute('data-connection', 'ready')
+    }
+  }
   return result
 }
 

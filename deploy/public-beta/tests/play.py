@@ -49,7 +49,7 @@ def request(method, path, payload=None, status=200):
         http.close()
 
 
-def confirm_move(board, ws):
+def save_move(board, ws):
     puzzle = board["snapshot"]["puzzleId"]
     turn, _ = request("POST", "/api/v1/game/turns", {
         "schemaVersion": 1, "puzzleId": puzzle, "requestId": str(uuid4()),
@@ -69,10 +69,10 @@ def confirm_move(board, ws):
     ws.send(json.dumps({**common, "type": "preview.submit", "sequence": 1, "action": action}))
     preview = json.loads(ws.recv())
     assert preview["type"] == "preview", preview.get("error", {}).get("code")
-    confirm, _ = request("POST", "/api/v1/game/turns/" + turn["turnId"] + "/confirm", {
+    result, _ = request("POST", "/api/v1/game/turns/" + turn["turnId"] + "/save", {
         **common, "turnRevision": 0, "commandId": str(uuid4()), "actions": [preview["action"]],
     })
-    assert confirm["outcome"] == "confirmed"
+    assert result["outcome"] == "confirmed"
 
 
 def check_chat():
@@ -116,7 +116,7 @@ try:
     }))
     assert json.loads(ws.recv())["type"] == "subscribed"
     if mode == "before":
-        confirm_move(board, ws)
+        save_move(board, ws)
         board, _ = request("GET", "/api/v1/game/current")
         assert board["allowance"]["used"] == 1
         state.touch(mode=0o600, exist_ok=False)

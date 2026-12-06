@@ -22,6 +22,7 @@ import type {
   Subscribed,
   Turn,
   UndoV2,
+  UndoMove,
   UndoResult,
   ShapeChange,
   ShapeResult,
@@ -33,6 +34,7 @@ import type {
 
 /** Provisional adapter for the private same-origin v1 service. It does not render a game. */
 export interface LiveGameState {
+  displayName?: string
   connection: 'disconnected' | 'connecting' | 'ready' | 'resyncing'
   puzzleUnavailable: boolean
   game: CurrentGame | null
@@ -47,7 +49,7 @@ export interface LiveGameState {
   previewPending: boolean
   previewRejection: PreviewRejected | null
   cursors: Record<string, CursorPresence>
-  pendingConfirm: Confirm | null
+  pendingSave: Confirm | null
   pendingShape: ShapeChange | null
   unresolvedCommand: { puzzleId: string; commandId: string } | null
   issue: string | null
@@ -169,7 +171,7 @@ export class LiveGame {
     previewPending: false,
     previewRejection: null,
     cursors: {},
-    pendingConfirm: null,
+    pendingSave: null,
     pendingShape: null,
     unresolvedCommand: null,
     issue: null,
@@ -204,7 +206,7 @@ export class LiveGame {
   private cancelRequest: Cancel | null = null
   private undoRequest: UndoV2 | null = null
   private undoBaseProof: DraftProof | null = null
-  private confirmBusy: { payload: Confirm; epoch: number } | null = null
+  private saveBusy: { payload: Confirm; epoch: number } | null = null
   private shapeBusy = false
   private readonly deps: LiveGameDependencies
 
@@ -227,7 +229,7 @@ export class LiveGame {
       this.state.connection !== 'ready' ||
       !this.state.game?.ownTurn ||
       this.uncertainDraft ||
-      this.state.pendingConfirm ||
+      this.state.pendingSave ||
       this.state.pendingShape ||
       this.state.unresolvedCommand ||
       this.undoRequest ||
@@ -463,6 +465,7 @@ export class LiveGame {
         {},
         controller.signal,
       )
+      if (epoch === this.epoch) this.publish({ displayName: session.displayName })
       if (epoch !== this.epoch) return
       const cached = this.state.game
       const turn = cached?.ownTurn
@@ -1331,8 +1334,8 @@ export class LiveGame {
 
   async begin(): Promise<Turn> {
     const game = this.readyGame()
-    if (this.state.pendingConfirm || this.state.pendingShape || this.state.unresolvedCommand)
-      throw new Error('Resolve the pending confirmation first')
+    if (this.state.pendingSave || this.state.pendingShape || this.state.unresolvedCommand)
+      throw new Error('Resolve the pending save first')
     if (game.ownTurn) return structuredClone(game.ownTurn)
     this.beginRequest ??= {
       schemaVersion: 1,
@@ -1375,7 +1378,7 @@ export class LiveGame {
   preview(action: Action) {
     const turn = this.turn()
     if (
-      this.state.pendingConfirm ||
+      this.state.pendingSave ||
       this.state.pendingShape ||
       this.state.unresolvedCommand ||
       this.uncertainDraft ||
@@ -1441,7 +1444,7 @@ export class LiveGame {
 
   async undo(actionId: string): Promise<UndoResult> {
     if (
-      this.state.pendingConfirm ||
+      this.state.pendingSave ||
       this.state.pendingShape ||
       this.state.unresolvedCommand ||
       (this.uncertainDraft && !this.undoRequest) ||
@@ -1540,7 +1543,7 @@ export class LiveGame {
 
   async cancel(): Promise<CancelResult> {
     if (
-      this.state.pendingConfirm ||
+      this.state.pendingSave ||
       this.state.pendingShape ||
       this.state.unresolvedCommand ||
       this.undoRequest
@@ -1617,7 +1620,7 @@ export class LiveGame {
       if (
         !values ||
         game.ownTurn ||
-        this.state.pendingConfirm ||
+        this.state.pendingSave ||
         this.state.unresolvedCommand ||
         this.inFlight ||
         this.cancelRequest ||
@@ -1677,8 +1680,24 @@ export class LiveGame {
     })
   }
 
-  async confirm(): Promise<CommandResult> {
-    if (!this.state.pendingConfirm) {
+  async undoMove(payload: UndoMove): Promise<CommandResult> {
+    if (this.state.pendingSave || this.state.pendingShape || this.inFlight || this.undoRequest)
+      throw new Error('Wait for the current move to finish')
+    checked<UndoMove>('UndoMove', payload)
+    const result = await this.request<CommandResult>(
+      '/api/v1/game/moves/undo',
+      'CommandResult',
+      payload,
+    )
+    if (!sameId(result.commandId, payload.commandId) || !sameId(result.puzzleId, payload.puzzleId))
+      throw new Error('Undo receipt mismatch')
+    if (result.outcome === 'confirmed' && this.state.connection !== 'disconnected')
+      this.resync('Move undone; synchronizing the latest board.', this.state.game, true)
+    return result
+  }
+
+  async save(): Promise<CommandResult> {
+    if (!this.state.pendingSave) {
       this.turn()
       if (
         this.state.unresolvedCommand ||
@@ -1688,8 +1707,8 @@ export class LiveGame {
         this.undoRequest ||
         this.cancelRequest
       )
-        throw new Error('Draft is not ready to confirm')
-      if (!this.acceptedActions.length) throw new Error('No accepted actions to confirm')
+        throw new Error('Draft is not ready to save')
+      if (!this.acceptedActions.length) throw new Error('No accepted actions to save')
       const turn = this.turn()
       if (this.draftRevision === null) throw new Error('Missing draft revision')
       const payload: ConfirmV2 = {
@@ -1702,53 +1721,50 @@ export class LiveGame {
         draftRevision: this.draftRevision,
         actions: structuredClone(this.acceptedActions) as [Action, ...Action[]],
       }
-      this.publish({ pendingConfirm: payload })
+      this.publish({ pendingSave: payload })
       // Listeners run synchronously and may disconnect or replace the pending command.
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-      if (this.state.pendingConfirm !== payload || this.state.connection !== 'ready')
-        throw new Error('Connection changed before confirmation')
+      if (this.state.pendingSave !== payload || this.state.connection !== 'ready')
+        throw new Error('Connection changed before save')
     }
-    const payload = this.state.pendingConfirm
+    const payload = this.state.pendingSave
     const epoch = this.epoch
-    if (this.confirmBusy?.payload === payload && this.confirmBusy.epoch === epoch)
-      throw new Error('Confirmation already in progress')
+    if (this.saveBusy?.payload === payload && this.saveBusy.epoch === epoch)
+      throw new Error('Save already in progress')
     const unresolvedCommand = this.state.unresolvedCommand
     const busy = { payload, epoch }
-    this.confirmBusy = busy
+    this.saveBusy = busy
     try {
       const result = await this.request<CommandResult>(
-        `/api/v1/game/turns/${payload.turnId}/confirm`,
+        `/api/v1/game/turns/${payload.turnId}/save`,
         'CommandResult',
         payload,
       )
       if (epoch !== this.epoch && this.state.connection === 'disconnected') this.requireEpoch(epoch)
       return this.acceptResult(result, payload, epoch, unresolvedCommand)
     } catch (error) {
-      if (
-        this.state.pendingConfirm === payload &&
-        this.state.unresolvedCommand === unresolvedCommand
-      )
+      if (this.state.pendingSave === payload && this.state.unresolvedCommand === unresolvedCommand)
         if (error instanceof GameRequestError && error.definitive) {
           this.uncertainDraft = true
-          this.publish({ pendingConfirm: null, issue: String(error) })
+          this.publish({ pendingSave: null, issue: String(error) })
           if (
             // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-            this.state.pendingConfirm === null &&
+            this.state.pendingSave === null &&
             this.state.unresolvedCommand === unresolvedCommand &&
             this.state.connection === 'ready'
           )
-            this.resync('Confirmation rejected; refreshing the draft.')
+            this.resync('Save rejected; refreshing the draft.')
         } else if (epoch === this.epoch)
-          this.publish({ issue: `Confirmation outcome unknown: ${String(error)}` })
+          this.publish({ issue: `Save outcome unknown: ${String(error)}` })
       throw error
     } finally {
-      if (this.confirmBusy === busy) this.confirmBusy = null
+      if (this.saveBusy === busy) this.saveBusy = null
     }
   }
 
-  async resolveConfirm(): Promise<CommandResult> {
-    const payload = this.state.pendingConfirm
-    if (!payload) throw new Error('No pending confirmation')
+  async resolveSave(): Promise<CommandResult> {
+    const payload = this.state.pendingSave
+    if (!payload) throw new Error('No pending save')
     const epoch = this.epoch
     const unresolvedCommand = this.state.unresolvedCommand
     const result = await this.request<CommandResult>(
@@ -1764,7 +1780,7 @@ export class LiveGame {
     const command = this.state.unresolvedCommand
     if (!command) throw new Error('No command reported by cancel')
     const epoch = this.epoch
-    const pendingConfirm = this.state.pendingConfirm
+    const pendingSave = this.state.pendingSave
     const result = await this.request<CommandResult>(
       `/api/v1/game/commands/${command.commandId}?puzzleId=${encodeURIComponent(command.puzzleId)}`,
       'CommandResult',
@@ -1772,7 +1788,7 @@ export class LiveGame {
     this.requireEpoch(epoch)
     if (!sameId(result.commandId, command.commandId) || !sameId(result.puzzleId, command.puzzleId))
       throw new Error('Command response mismatch')
-    if (this.state.unresolvedCommand !== command || this.state.pendingConfirm !== pendingConfirm)
+    if (this.state.unresolvedCommand !== command || this.state.pendingSave !== pendingSave)
       return result
     if (result.outcome === 'confirmed' || result.outcome === 'rejected') {
       this.publish({ unresolvedCommand: null })
@@ -1781,25 +1797,25 @@ export class LiveGame {
         // publish invokes listeners synchronously; they may replace the command.
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
         this.state.unresolvedCommand === null &&
-        this.state.pendingConfirm === pendingConfirm &&
+        this.state.pendingSave === pendingSave &&
         this.state.connection !== 'disconnected'
       )
         this.resync(
           result.outcome === 'rejected'
-            ? `${result.error?.code ?? 'REJECTED'}: ${result.error?.message ?? 'Confirmation rejected'}`
-            : 'Confirmation confirmed; synchronizing the latest board.',
+            ? `${result.error?.code ?? 'REJECTED'}: ${result.error?.message ?? 'Save rejected'}`
+            : 'Save confirmed; synchronizing the latest board.',
         )
-    } else this.publish({ issue: `Confirmation ${result.outcome}; resolve it before editing.` })
+    } else this.publish({ issue: `Save ${result.outcome}; resolve it before editing.` })
     return result
   }
 
   /** Restore an unresolved payload retained by the integrating application across a reload. */
-  restorePendingConfirm(payload: Confirm) {
+  restorePendingSave(payload: Confirm) {
     if (!validate('ConfirmV2', payload).valid) checked<Confirm>('Confirm', payload)
-    if (this.state.pendingConfirm) throw new Error('A confirmation is already pending')
+    if (this.state.pendingSave) throw new Error('A save is already pending')
     this.publish({
-      pendingConfirm: structuredClone(payload),
-      issue: 'Resolve the restored confirmation before editing.',
+      pendingSave: structuredClone(payload),
+      issue: 'Resolve the restored save before editing.',
     })
   }
 
@@ -1810,33 +1826,33 @@ export class LiveGame {
     unresolvedCommand: LiveGameState['unresolvedCommand'],
   ): CommandResult {
     if (!sameId(result.commandId, payload.commandId) || !sameId(result.puzzleId, payload.puzzleId))
-      throw new Error('Confirmation response mismatch')
-    if (this.state.pendingConfirm !== payload || this.state.unresolvedCommand !== unresolvedCommand)
+      throw new Error('Save response mismatch')
+    if (this.state.pendingSave !== payload || this.state.unresolvedCommand !== unresolvedCommand)
       return result
     if (result.outcome === 'confirmed' || result.outcome === 'rejected') {
       this.publish({
-        pendingConfirm: null,
+        pendingSave: null,
         issue:
           result.outcome === 'rejected'
-            ? `${result.error?.code ?? 'REJECTED'}: ${result.error?.message ?? 'Confirmation rejected'}`
+            ? `${result.error?.code ?? 'REJECTED'}: ${result.error?.message ?? 'Save rejected'}`
             : null,
       })
       if (
         epoch === this.epoch &&
         // publish invokes listeners synchronously; they may replace the command.
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-        this.state.pendingConfirm === null &&
+        this.state.pendingSave === null &&
         this.state.unresolvedCommand === unresolvedCommand &&
         this.state.connection !== 'disconnected'
       )
         this.resync(
           result.outcome === 'rejected'
-            ? `${result.error?.code ?? 'REJECTED'}: ${result.error?.message ?? 'Confirmation rejected'}`
-            : 'Confirmation confirmed; synchronizing the latest board.',
+            ? `${result.error?.code ?? 'REJECTED'}: ${result.error?.message ?? 'Save rejected'}`
+            : 'Save confirmed; synchronizing the latest board.',
         )
     } else
       this.publish({
-        issue: `Confirmation ${result.outcome}; retain the command ID and resolve it before editing.`,
+        issue: `Save ${result.outcome}; retain the command ID and resolve it before editing.`,
       })
     return result
   }

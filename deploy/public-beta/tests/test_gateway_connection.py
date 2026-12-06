@@ -9,9 +9,9 @@ from threading import Thread
 import unittest
 
 
-GatewayConnection = runpy.run_path(
+loopback_https_connection = runpy.run_path(
     str(Path(__file__).with_name("gateway-security.py"))
-)["GatewayConnection"]
+)["loopback_https_connection"]
 
 
 class EchoHost(BaseHTTPRequestHandler):
@@ -28,7 +28,7 @@ class EchoHost(BaseHTTPRequestHandler):
 
 @contextmanager
 def gateway():
-    with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as directory:
+    with tempfile.TemporaryDirectory() as directory:
         fixture = Path(directory)
         cert, key = fixture / "cert", fixture / "key"
         subprocess.run(
@@ -61,8 +61,8 @@ class GatewayConnectionTest(unittest.TestCase):
         with gateway() as (port, cert, server_names):
             context = ssl.create_default_context(cafile=str(cert))
             for http_host in ("gateway-test.invalid", "attacker.invalid"):
-                connection = GatewayConnection(
-                    "gateway-test.invalid", port, context=context, timeout=5
+                connection = loopback_https_connection(
+                    "gateway-test.invalid", port, context=context
                 )
                 try:
                     connection.request("GET", "/", headers={"Host": http_host})
@@ -75,9 +75,9 @@ class GatewayConnectionTest(unittest.TestCase):
 
     def test_rejects_mismatched_certificate_hostname(self):
         with gateway() as (port, cert, _server_names):
-            connection = GatewayConnection(
+            connection = loopback_https_connection(
                 "attacker.invalid", port,
-                context=ssl.create_default_context(cafile=str(cert)), timeout=5,
+                context=ssl.create_default_context(cafile=str(cert)),
             )
             try:
                 with self.assertRaises(ssl.SSLCertVerificationError):
@@ -87,8 +87,8 @@ class GatewayConnectionTest(unittest.TestCase):
 
     def test_rejects_untrusted_certificate(self):
         with gateway() as (port, _cert, _server_names):
-            connection = GatewayConnection(
-                "gateway-test.invalid", port, context=ssl.create_default_context(), timeout=5
+            connection = loopback_https_connection(
+                "gateway-test.invalid", port, context=ssl.create_default_context()
             )
             try:
                 with self.assertRaises(ssl.SSLCertVerificationError):

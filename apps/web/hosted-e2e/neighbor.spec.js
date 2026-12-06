@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test'
 import {
   camera,
-  command,
   currentGame,
   difference,
   drag,
@@ -10,9 +9,9 @@ import {
   expectRetained,
   fixture,
   fitCanvas,
+  frames,
   joinPrecision,
   pixels,
-  previewIds,
   ready,
   referencePoint,
   requireFreshFixture,
@@ -35,6 +34,7 @@ test(`carried Canvas piece respects the turn-base neighbor: ${scenario}`, async 
   const origin = testOrigin(testInfo)
   const peerContext = await browser.newContext({
     viewport: page.viewportSize(),
+    reducedMotion: 'reduce',
     recordVideo: { dir: testInfo.outputPath('peer-video') },
   })
   const peer = await peerContext.newPage()
@@ -74,16 +74,16 @@ test(`carried Canvas piece respects the turn-base neighbor: ${scenario}`, async 
     const retained = await page.locator('canvas#board').elementHandle()
     const identities = await Promise.all(
       [page, peer].map((player) =>
-        player.evaluate(async () => (await fetch('/api/v1/session/identity')).json()),
+        player.evaluate(async () => (await fetch('/api/v1/session', { method: 'POST' })).json()),
       ),
     )
-    expect(identities[0].subject).toBeTruthy()
-    expect(identities[1].subject).toBeTruthy()
-    expect(identities[0].subject).not.toBe(identities[1].subject)
+    expect(identities[0].displayName).toBeTruthy()
+    expect(identities[1].displayName).toBeTruthy()
+    expect(identities[0].displayName).not.toBe(identities[1].displayName)
     const background = (await pixels(page, [{ x: 500000, y: 200000 }]))[0]
     await drag(page, wire, moving, { x: 500000, y: 200000 })
     const base = await currentGame(page)
-    expect(base.ownTurn).toBeTruthy()
+    expect(base.ownTurn).toBeFalsy()
     const before = structuredClone(group(base, neighbor))
     await joinPrecision(page)
     const heldPoint = await drag(
@@ -94,6 +94,17 @@ test(`carried Canvas piece respects the turn-base neighbor: ${scenario}`, async 
       { hold: true, wait: false },
     )
     await expectPainted(page, [referencePoint(moving, heldPoint.transform)], background)
+    // Wait for the final remote pose before picking its neighbor; an in-flight
+    // preview can cross the click point and correctly block selection there.
+    await expect
+      .poll(
+        () =>
+          peerWire.actions().find((action) => action.affectedPieceIds.includes(moving))
+            ?.intendedTransform,
+        { timeout: 20000 },
+      )
+      .toEqual(heldPoint.transform)
+    await frames(peer)
     events.push({
       at: Date.now(),
       marker: 'owner carrying with button released before peer move',
@@ -101,8 +112,8 @@ test(`carried Canvas piece respects the turn-base neighbor: ${scenario}`, async 
     })
     const changed = scenario === 'changed-neighbor' ? neighbor : unrelated
     await drag(peer, peerWire, changed, { x: 800000, y: 600000 })
-    const result = await command(peer, 'Confirm changes', 'confirm')
-    events.push({ at: Date.now(), marker: 'peer confirmation', result })
+    const result = peerWire.saves.at(-1)
+    events.push({ at: Date.now(), marker: 'peer automatic save', result })
     expect(result.outcome).toBe('confirmed')
     // Observe delivery to this client's socket, not just an HTTP read of the newer board.
     await expect
@@ -169,9 +180,7 @@ test(`carried Canvas piece respects the turn-base neighbor: ${scenario}`, async 
     expect(action).toBeTruthy()
     if (scenario === 'changed-neighbor') expect(action.affectedPieceIds).not.toContain(neighbor)
     else expect(action.affectedPieceIds).toContain(neighbor)
-    const expected = [...new Set(last.actions.flatMap((item) => item.affectedPieceIds))].sort()
-    await expect.poll(() => previewIds(wire), { timeout: 20000 }).toEqual(expected)
-    await expect.poll(() => previewIds(peerWire), { timeout: 20000 }).toEqual(expected)
+    await expect.poll(() => wire.saves.length, { timeout: 20000 }).toBe(2)
     // Moving the pointers out after dropping removes cursor decorations from sampled cells.
     await page.mouse.move(1, 1)
     await peer.mouse.move(1, 1)
@@ -185,8 +194,8 @@ test(`carried Canvas piece respects the turn-base neighbor: ${scenario}`, async 
       owner: await pixels(page, renderedPoints),
       peer: await pixels(peer, renderedPoints),
     })
-    const ownResult = await command(page, 'Confirm changes', 'confirm')
-    events.push({ at: Date.now(), marker: 'owner confirmation', ownResult })
+    const ownResult = wire.saves.at(-1)
+    events.push({ at: Date.now(), marker: 'owner automatic save', ownResult })
     expect(ownResult.outcome).toBe('confirmed')
     await expect
       .poll(

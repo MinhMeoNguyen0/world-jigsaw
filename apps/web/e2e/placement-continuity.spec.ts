@@ -59,8 +59,17 @@ async function openBoard(page: Page, hasTurn = true) {
     switch (path) {
       case '/api/v1/session':
         await route.fulfill({
-          json: { schemaVersion: 1, displayName: 'Player', expiresAt: '2030-01-02T00:00:00Z' },
+          json: { schemaVersion: 1, displayName: 'Calm Otter', expiresAt: '2030-01-02T00:00:00Z' },
         })
+        break
+      case '/api/v1/game/moves/latest':
+        await route.fulfill({
+          json: { schemaVersion: 1, puzzleId: turn.puzzleId, commandId: null },
+        })
+        break
+      case `/api/v1/game/turns/${turn.turnId}/save`:
+        // The accepted final pose must remain visible if the durable reply is lost.
+        await route.abort('failed')
         break
       case '/api/v1/game/current':
         if (holdCurrent) handoff = route
@@ -274,7 +283,7 @@ function expectUnchanged(samples: number[][][], expected: number[][]) {
 }
 
 for (const echo of ['missing', 'older']) {
-  test(`click-move-click placement keeps its pixels with a ${echo} preview echo`, async ({
+  test(`unknown automatic save keeps its final pixels with a ${echo} preview echo`, async ({
     page,
   }) => {
     const wire = await openBoard(page)
@@ -305,16 +314,11 @@ for (const echo of ['missing', 'older']) {
     const [source] = await pixels(page, [points.first], 1)
     expect(source?.filter((_, index) => index % 4 === 3)).toEqual(Array<number>(9).fill(0))
 
-    await expect(page.locator('#move-counts')).toHaveAttribute('aria-busy', 'false')
+    await expect(page.locator('#retry-save')).toBeVisible()
+    await expect(page.locator('#undo')).toBeDisabled()
     await page.mouse.click(points.second.x, points.second.y)
-    await expect(page.locator('canvas#board')).toHaveAttribute('data-holding', 'true')
-    await page.clock.runFor(16)
-    const placed = await pixels(page, destinations)
-    await page.mouse.move(points.other.x, points.other.y)
-    const pending = await wire.nextPreview()
-    expect(pending.action.actionId).not.toBe(dropped.action.actionId)
-    await expect(page.locator('#app')).toHaveAttribute('data-preview-pending', 'true')
-    expectUnchanged(await frames(page, destinations), placed)
+    await expect(page.locator('canvas#board')).toHaveAttribute('data-holding', 'false')
+    expectUnchanged(await frames(page, destinations), last)
     expect(wire.unexpected).toEqual([])
     expect(wire.errors).toEqual([])
   })
