@@ -5,15 +5,15 @@ Source, schemas, migrations and tests define the implementation. Setup is in
 
 ## Code map
 
-| Location                                            | Responsibility                                                                      |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| [`apps/web/src`](../apps/web/src)                   | HTML/CSS, TypeScript and Canvas 2D; UI copy in `i18n/locales/en.json` through `t()` |
-| [`services/backend`](../services/backend)           | Spring Boot game authority and PostgreSQL persistence                               |
-| [`services/chat`](../services/chat)                 | Independent Java relay; separate settings DB, temporary messages                    |
-| [`packages/contracts/v1`](../packages/contracts/v1) | JSON schema, generated types, validators and fixtures                               |
-| [`packages/generator`](../packages/generator)       | Deterministic definitions, starting boards and original artwork                     |
-| [`packages/rules`](../packages/rules)               | Pure TypeScript draft calculations; Java counterpart is `DraftRules`                |
-| [`deploy`](../deploy)                               | Containers, TLS packet and Windows connector                                        |
+| Location                                            | Responsibility                                                                                                           |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| [`apps/web`](../apps/web)                           | HTML shell in `index.html`; CSS, TypeScript and Canvas 2D in `src/`; UI copy in `src/i18n/locales/en.json` through `t()` |
+| [`services/backend`](../services/backend)           | Spring Boot game authority and PostgreSQL persistence                                                                    |
+| [`services/chat`](../services/chat)                 | Independent Java relay; separate settings DB, temporary messages                                                         |
+| [`packages/contracts/v1`](../packages/contracts/v1) | JSON schema, generated types, validators and fixtures                                                                    |
+| [`packages/generator`](../packages/generator)       | Deterministic definitions, starting boards and original artwork                                                          |
+| [`packages/rules`](../packages/rules)               | Pure TypeScript draft calculations; Java counterpart is `DraftRules`                                                     |
+| [`deploy`](../deploy)                               | Containers, TLS packet and Windows connector                                                                             |
 
 One browser origin serves HTTP reads/commands, game WebSocket updates and chat SSE. PostgreSQL owns
 saved state; chat failure must not block Confirm. One database supports **one active writer on one
@@ -28,7 +28,8 @@ replacing a live lock or using writers across hosts is unsupported.
   piece/group provisionally costs one move; adjustments and no-effect actions cost no extra move.
   Existing groups count as one action. Joining independent actions preserves their charges;
   moving an unjoined entry back outside turns it into a free sort.
-- Undo removes a selected draft action and reconciles surviving components. Cancel reveals the
+- The Undo API removes the requested draft action and reconciles surviving components. The toolbar
+  targets the last action in the accepted draft, or retries an unresolved Undo. Cancel reveals the
   latest saved board. Only Confirm saves the accepted batch and charges moves.
 - Confirm atomically writes board, quota, version, event and command outcome. It locks the board
   **before** reading server UTC: admission before close may finish later; admission at/after close
@@ -150,7 +151,7 @@ Rooms, emotes, arbitrary rotation and unlimited continuous play are separate fea
 Verify **Finished**/read-only behavior and return-tomorrow messaging, UTC rollover, unavailable days,
 touch/keyboard access and deterministic draw/hit order; future z-order needs a normalized group-ID
 tie-breaker, including initial groups. Finish recovery deadlines above and [public-release work](OPERATIONS.md#before-public-release).
-Targets remain unproven: WCAG 2.2 AA outside Canvas, keyboard Canvas play/non-WebGL fallback,
-60 FPS desktop, graceful 30 FPS on older phones, <250 ms p95 ACK and <300 ms peer updates.
+Accessibility targets remain unproven: WCAG 2.2 AA outside Canvas and full keyboard Canvas play.
+See [Performance](PERFORMANCE.md#verification-and-measurement) for frame-rate and latency targets.
 Measure a single server before adding nodes, Redis or Kubernetes; distinguish durable events from
 throwaway motion/presence in any later fanout or projections.
