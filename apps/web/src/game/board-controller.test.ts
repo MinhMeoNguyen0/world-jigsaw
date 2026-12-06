@@ -28,13 +28,13 @@ vi.mock('./live-game.ts', () => ({
       return mock.state
     }
     provenDraft() {
-      return mock.actions
+      return 'previewPending' in mock.state && mock.state.previewPending ? null : mock.actions
     }
     acknowledgedDraft() {
       return mock.acknowledged ?? mock.actions
     }
     provenDraftRevision() {
-      return 0
+      return this.provenDraft() === null ? null : 0
     }
     recoveredPreviewActionId() {
       return mock.recoveredId
@@ -410,7 +410,7 @@ describe('three-piece group interaction', () => {
         mock.listener?.(next)
       }
       mock.preview.mockImplementation(() => {
-        mock.state = { ...(mock.state as LiveGameState), previewPending: true }
+        emit({ ...(mock.state as LiveGameState), previewPending: true })
       })
       const ready = { ...old, game: { ...requireGame(old), ownTurn: turn } }
       if (kind === 'opening')
@@ -523,7 +523,7 @@ describe('three-piece group interaction', () => {
         mock.listener?.(next)
       }
       mock.preview.mockImplementation(() => {
-        mock.state = { ...(mock.state as LiveGameState), previewPending: true }
+        emit({ ...(mock.state as LiveGameState), previewPending: true })
       })
       board.down(pointer(10, 20), moving)
       board.move(pointer(30, 50))
@@ -612,6 +612,7 @@ describe('three-piece group interaction', () => {
       const old = mock.state as LiveGameState
       mock.preview.mockImplementation(() => {
         mock.state = { ...(mock.state as LiveGameState), previewPending: true }
+        mock.listener?.(mock.state as LiveGameState)
       })
       board.down(pointer(10, 20), moving)
       board.move(pointer(30, 50))
@@ -1547,6 +1548,7 @@ describe('three-piece group interaction', () => {
       const submitted = firstPreview()
       expect(submitted).toBeDefined()
       mock.state = { ...(mock.state as LiveGameState), previewPending: true }
+      mock.listener?.(mock.state as LiveGameState)
       board.abort()
       const old = mock.state as LiveGameState
       const emit = (next: LiveGameState) => {
@@ -1583,13 +1585,13 @@ describe('drag preview pacing', () => {
     const result = setup({ ownTurn: turn })
     vi.stubGlobal('sessionStorage', { getItem: () => null, removeItem: vi.fn(), setItem: vi.fn() })
     const cleanup = mock.start?.()
-    mock.preview.mockImplementation(() => {
-      mock.state = { ...(mock.state as LiveGameState), previewPending: true }
-    })
     const emit = (patch: Partial<LiveGameState>) => {
       mock.state = { ...(mock.state as LiveGameState), ...patch }
       mock.listener?.(mock.state as LiveGameState)
     }
+    mock.preview.mockImplementation(() => {
+      emit({ previewPending: true })
+    })
     const acknowledge = async () => {
       mock.actions = [structuredClone(lastPreview())]
       emit({ previewPending: false })
@@ -1681,13 +1683,19 @@ describe('drag preview pacing', () => {
     cleanup?.()
   })
 
-  it('flushes a held rotation on acknowledgment without overlapping the pending preview', async () => {
+  it('ignores rotation during a pending preview and accepts a fresh rotation after its ACK', async () => {
     const { board, group, acknowledge, cleanup } = pacedDrag()
     await vi.advanceTimersByTimeAsync(10)
-    board.move(pointer(40, 60))
+    const desired = structuredClone(board.getView().pending?.desired)
+    expect(board.getView().proven).toBeNull()
     board.rotate(group)
     expect(mock.preview).toHaveBeenCalledOnce()
+    expect(board.getView().pending?.desired).toEqual(desired)
     await acknowledge()
+    expect(mock.preview).toHaveBeenCalledOnce()
+    expect(board.getView().proven).toEqual([firstPreview()])
+    expect(board.getView().pending?.desired).toEqual(desired)
+    board.rotate(group)
     expect(mock.preview).toHaveBeenCalledTimes(2)
     expect(lastPreview().intendedTransform.rotation).toBe(
       (group.transform.rotation + 90000) % 360000,

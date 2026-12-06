@@ -42,13 +42,13 @@ vi.mock('./game/live-game.ts', () => ({
       return mock.state
     }
     provenDraft() {
-      return mock.pendingUndo ? null : mock.actions
+      return mock.pendingUndo || mock.state.previewPending ? null : mock.actions
     }
     acknowledgedDraft() {
       return mock.pendingUndo ? null : mock.actions
     }
     provenDraftRevision() {
-      return mock.pendingUndo ? null : 0
+      return this.provenDraft() === null ? null : 0
     }
     recoveredPreviewActionId() {
       return null
@@ -261,6 +261,52 @@ describe('click to carry', () => {
     expect(mock.preview.mock.calls.at(-1)?.[0].intendedTransform.rotation).not.toBe(first)
     expect(document.querySelector<HTMLButtonElement>('#zoom-in')?.disabled).toBe(true)
   })
+
+  it.each(['keyboard', 'toolbar'] as const)(
+    'ignores %s rotation while a preview is outstanding and enables it after the ACK',
+    async (input) => {
+      const { canvas, pointer, holding } = await mouseBoard()
+      mock.preview.mockImplementation(() => {
+        mock.state = { ...mock.state, previewPending: true }
+        mock.listener?.(mock.state)
+      })
+      const rotate = document.querySelector<HTMLButtonElement>('#rotate')
+      if (!rotate) throw new Error('Missing Rotate button')
+      const rotateHeld = () => {
+        if (input === 'keyboard')
+          canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }))
+        else rotate.click()
+      }
+      await act(() => {
+        pointer('pointerdown')
+        pointer('pointerup')
+        pointer('pointermove', 30, 50)
+      })
+      expect(mock.preview).toHaveBeenCalledOnce()
+      const sent = mock.preview.mock.calls[0]?.[0]
+      if (!sent) throw new Error('Expected a pending preview')
+      expect(rotate.disabled).toBe(true)
+      await act(rotateHeld)
+      expect(mock.preview).toHaveBeenCalledOnce()
+      expect(holding()).toBe(true)
+
+      await act(() => {
+        mock.actions = [structuredClone(sent)]
+        mock.state = { ...mock.state, previewPending: false }
+        mock.listener?.(mock.state)
+      })
+      await act(() => vi.advanceTimersByTimeAsync(100))
+      expect(mock.preview).toHaveBeenCalledOnce()
+      expect(rotate.disabled).toBe(false)
+      await act(rotateHeld)
+      expect(mock.preview).toHaveBeenCalledTimes(2)
+      expect(mock.preview.mock.calls[1]?.[0].intendedTransform.rotation).toBe(
+        (sent.intendedTransform.rotation + 90000) % 360000,
+      )
+      expect(rotate.disabled).toBe(true)
+      expect(holding()).toBe(true)
+    },
+  )
 
   it.each(['escape', 'blur'] as const)(
     'puts back an unmoved hold on %s and allows another pickup',

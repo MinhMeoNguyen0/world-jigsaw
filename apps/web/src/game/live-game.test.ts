@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import fixture from '../../../../packages/contracts/v1/fixtures/board-and-batch.json'
 import type { Confirm, CurrentGame, Turn } from '@world-jigsaw/contracts'
-import { LiveGame, type LiveGameDependencies } from './live-game'
+import { LiveGame, type LiveGameDependencies, type LiveGameState } from './live-game'
 
 const puzzleId = fixture.snapshot.puzzleId
 const turn: Turn = {
@@ -1085,6 +1085,12 @@ describe('versioned subscription and preview receipts', () => {
     const h = harness()
     const socket = await h.start()
     socket.emit(handoff())
+    const publication = vi.fn((state: LiveGameState) => ({
+      pending: state.previewPending,
+      proof: h.client.provenDraft(),
+      revision: h.client.provenDraftRevision(),
+    }))
+    const unsubscribe = h.client.subscribe(publication)
     h.client.preview(action)
     socket.emit(accepted(0, 1))
     const moved = {
@@ -1101,6 +1107,7 @@ describe('versioned subscription and preview receipts', () => {
     expect(h.client.acknowledgedDraft()).toEqual([action])
     expect(h.client.provenDraft()).toBeNull()
     expect(h.client.provenDraftRevision()).toBeNull()
+    expect(publication).toHaveLastReturnedWith({ pending: true, proof: null, revision: null })
     expect(() => {
       h.client.preview(moved)
     }).toThrow('not ready')
@@ -1109,6 +1116,7 @@ describe('versioned subscription and preview receipts', () => {
     socket.emit({ ...accepted(1, 2), actions: [moved] })
     expect(h.client.acknowledgedDraft()).toEqual([moved])
     expect(h.client.provenDraft()).toEqual([moved])
+    expect(publication).toHaveLastReturnedWith({ pending: false, proof: [moved], revision: 2 })
     expect(h.client.getState().previews).toEqual({})
     h.client.acknowledgedDraft()?.splice(0)
     expect(h.client.acknowledgedDraft()).toEqual([moved])
@@ -1116,6 +1124,7 @@ describe('versioned subscription and preview receipts', () => {
     socket.emit(draftUpdated(3, [moved]))
     expect(h.client.acknowledgedDraft()).toBeNull()
     expect(h.client.provenDraft()).toBeNull()
+    unsubscribe()
     h.client.disconnect()
   })
 
@@ -2190,7 +2199,7 @@ describe('versioned subscription and preview receipts', () => {
     h.client.preview(moved)
     expect(h.client.provenDraft('readonly')).toBeNull()
     expect(h.client.acknowledgedDraft('readonly')).toBe(first)
-    socket.emit(accepted(1, 2, [moved]))
+    socket.emit({ ...accepted(1, 2), actions: [moved] })
     expect(h.client.provenDraft('readonly')).toEqual([moved])
     expect(h.client.provenDraft('readonly')).not.toBe(first)
     expect(first).toEqual([action])

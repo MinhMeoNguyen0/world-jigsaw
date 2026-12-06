@@ -24,8 +24,10 @@ stack is unnecessary. We reference the design, not its code or artwork.
 - Plain HTML, CSS and TypeScript with a persistent Canvas 2D renderer; no React runtime.
 - Mouse click–move–click, with immediate local motion and placement. Mouse release is ignored;
   touch and pen use drag-and-release. Acknowledged local positions remain visible through delayed echoes.
-- Preview positions coalesce at 50 ms intervals. Final placement, rotation and recovery bypass
-  the timer, but still wait for an outstanding preview acknowledgement.
+- Preview positions coalesce at 50 ms intervals. Final placement and recovery bypass the timer
+  once any outstanding preview is acknowledged. Rotation bypasses the timer when editing proof
+  is available; while a preview awaits acknowledgement, keyboard rotation is ignored and the
+  toolbar control is disabled. Rotate again after the acknowledgement; the input is not queued.
 - Remote poses and cursors interpolate over 90 ms. Cached geometry and artwork survive compatible
   recovery; sibling tabs receive incremental `draft.updated` events instead of resyncing on every move.
 - Backend previews read fresh board versions, memberships and allowance in one repeatable-read

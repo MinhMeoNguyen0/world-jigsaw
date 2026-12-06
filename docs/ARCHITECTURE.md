@@ -85,7 +85,9 @@ hold; Escape, blur or hidden document restores/undoes it. Cancel stops local inp
 immediately. Camera controls wait for drop acknowledgement. A held cue never resizes the canvas.
 
 Local motion draws immediately. Keep the latest unsent preview, pace movement at 50 ms and allow
-one outstanding ACK. Drop, rotation and recovery bypass the timer but preserve ACK order.
+one outstanding ACK. Drop and recovery bypass the timer after an outstanding preview is acknowledged.
+Rotation bypasses the timer only with editing proof: keyboard input is ignored and the toolbar is
+disabled while a preview is outstanding. Rotation must be requested again after its ACK.
 Replaceable cursor positions are dropped while the socket buffers outgoing data.
 The renderer caches paths/artwork, caps pixel density at 2, skips offscreen groups and interpolates
 remote poses/cursors over 90 ms using the shortest angular path. These are display choices, not
