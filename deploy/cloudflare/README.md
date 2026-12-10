@@ -88,11 +88,11 @@ for rotation and revocation.
 ## Validate before routing traffic
 
 Use the exact packaged revision, disposable database state and the socket overlay to
-verify Nginx startup, origin TLS, secure cookies, two-client WSS motion, SSE, Confirm and
+verify Nginx startup, origin TLS, secure cookies, two-client WSS motion, SSE, save and
 recovery. Probe forbidden paths with valid beta credentials so an authentication error
 cannot mask an accidentally open route. Confirm no host ports expose game/chat/Postgres.
 Then verify the same behavior through Cloudflare, including visitor-specific rate limits
-and API cache bypass. Record p50/p95 preview ACK, peer update and durable Confirm timings
+and API cache bypass. Record p50/p95 preview ACK, peer update and durable save timings
 separately; an outbound tunnel does not itself guarantee lower latency.
 
 Public launch still needs the existing [release requirements](../../docs/OPERATIONS.md#before-public-release),

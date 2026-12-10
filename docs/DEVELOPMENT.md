@@ -92,8 +92,8 @@ Import each date with the startup arguments above. For scheduled imports, set
 `worldjigsaw.schedule.directory` and atomically rename complete `YYYY-MM-DD.json` files into its
 read-only mount. The writer checks today/tomorrow every minute and preserves existing days.
 The [deployment packet](../deploy/public-beta/README.md#start-and-supply-days) uses `WJ_SCHEDULE_DIR`.
-Legacy fixture layouts (`tray`, `surround`, `balanced`, `expanded`, `compact`) remain in the
-[CLI](../packages/generator/src/cli.ts). Changing an issued cut needs [maintenance](OPERATIONS.md#revise-an-issued-cut).
+Legacy fixture layouts (`tray`, `surround`, `balanced`, `expanded`, `compact`, `offset-ribbon`)
+remain in the [CLI](../packages/generator/src/cli.ts). Changing an issued cut needs [maintenance](OPERATIONS.md#revise-an-issued-cut).
 
 ## Checks
 

@@ -71,7 +71,7 @@ For later dates, set absolute `WJ_SCHEDULE_DIR` and resume. Atomically publish c
 checks today/tomorrow each minute without replacing days. Missing content at midnight makes play unavailable.
 
 Before admission, check trusted TLS/Host, invites, Secure/HttpOnly/SameSite cookies, board/artwork,
-Confirm/reload, WSS/SSE and reconnect. Internal identity, health and private-art paths remain closed.
+save/reload, WSS/SSE and reconnect. Internal identity, health and private-art paths remain closed.
 Verify capacity, moderation/privacy, renewal and restore readiness; bounded queues/rates are not capacity
 proof. Removing Basic login opens anonymous access. Roster revocation affects new requests; stop gateway
 to end streams. After replacing external TLS or roster, `./beta reload-edge` recreates gateway/game/chat.
