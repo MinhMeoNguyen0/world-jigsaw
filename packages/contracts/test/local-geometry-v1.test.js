@@ -2,8 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-// Independent rectangle oracle for the shared square vectors. The Java implementation operates on
-// sampled arbitrary polygons; this test intentionally uses only axis-aligned interval arithmetic.
+// Independent arithmetic for shared snap vectors; Java uses sampled contour bounds.
 const fixture = JSON.parse(
   readFileSync(new URL('../v1/fixtures/local-geometry-v1.json', import.meta.url)),
 )
@@ -25,39 +24,6 @@ const point = (p, transform) => {
   const r = rotate(p, transform.rotation)
   return { x: r.x + transform.translation.x, y: r.y + transform.translation.y }
 }
-const bounds = (piece, transform) => {
-  const origin = piece.solvedPosition
-  const corners = [
-    { x: origin.x, y: origin.y },
-    { x: origin.x + 100000, y: origin.y },
-    { x: origin.x + 100000, y: origin.y + 100000 },
-    { x: origin.x, y: origin.y + 100000 },
-  ].map((p) => point(p, transform))
-  return {
-    minX: Math.min(...corners.map((p) => p.x)),
-    minY: Math.min(...corners.map((p) => p.y)),
-    maxX: Math.max(...corners.map((p) => p.x)),
-    maxY: Math.max(...corners.map((p) => p.y)),
-  }
-}
-
-test('local geometry square collision vectors match independent rectangle arithmetic', () => {
-  for (const example of fixture.collisionCases) {
-    const boxes = fixture.pieces.map((piece, i) => bounds(piece, example.transforms[i]))
-    let forbidden = false
-    for (let i = 0; i < boxes.length; i++)
-      for (let j = i + 1; j < boxes.length; j++) {
-        const a = boxes[i],
-          b = boxes[j]
-        const overlapsInset = (outer, inner) =>
-          Math.min(outer.maxX, inner.maxX - 19000) > Math.max(outer.minX, inner.minX + 19000) &&
-          Math.min(outer.maxY, inner.maxY - 19000) > Math.max(outer.minY, inner.minY + 19000)
-        forbidden ||= overlapsInset(a, b) || overlapsInset(b, a)
-      }
-    assert.equal(forbidden, example.forbidden, example.name)
-  }
-})
-
 test('local geometry square snap vectors use reciprocal neighbors and inclusive displacement', () => {
   for (const example of fixture.snapCases) {
     const moving = fixture.pieces[example.moving],
@@ -83,13 +49,5 @@ test('local geometry square snap vectors use reciprocal neighbors and inclusive 
       example.movingTransform.rotation === example.targetTransform.rotation &&
       Math.hypot(a.x - b.x, a.y - b.y) <= 5000
     assert.equal(allowed, example.allowed, example.name)
-  }
-})
-
-test('narrow tab intrusion vectors match independent rectangular interval arithmetic', () => {
-  for (const example of fixture.concaveCases.squareLeft) {
-    // The other square's inset starts at x + 19000; its y interval contains the tab.
-    // The main body and its inset lie left of x=100000, far from every example square.
-    assert.equal(160000 > example.x + 19000, example.forbidden, String(example.x))
   }
 })

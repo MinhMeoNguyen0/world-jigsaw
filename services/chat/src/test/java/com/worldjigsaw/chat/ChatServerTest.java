@@ -83,7 +83,7 @@ class ChatServerTest {
       assertEquals(202, response.statusCode());
       JsonNode first = event(a), second = event(b);
       assertEquals("é 👩‍👩‍👧‍👦", first.path("text").asText());
-      assertEquals("Player 12345678", first.path("displayName").asText());
+      assertEquals("Keen Gecko", first.path("displayName").asText());
       assertFalse(first.has("type"));
       assertEquals(id, first.path("messageId").asText());
       assertEquals(first, second);
@@ -226,7 +226,7 @@ class ChatServerTest {
       assertEquals(fixtures.path("sse").path("schemaVersion"), message.path("schemaVersion"));
       assertEquals(fixtures.path("sse").path("messageId"), message.path("messageId"));
       assertEquals(fixtures.path("sse").path("text"), message.path("text"));
-      assertEquals("Player 12345678", message.path("displayName").asText());
+      assertEquals("Keen Gecko", message.path("displayName").asText());
       assertNotNull(java.time.Instant.parse(message.path("sentAt").asText()));
       var duplicateKeys =
           "{\"schemaVersion\":1,\"messageId\":\"00000000-0000-4000-8000-000000000700\",\"text\":\"a\",\"text\":\"b\"}";
@@ -267,6 +267,41 @@ class ChatServerTest {
   }
 
   @Test
+  void oneIdentityCannotOccupyAllStreamSlots() throws Exception {
+    java.util.List<BufferedReader> streams = new java.util.ArrayList<>();
+    try {
+      for (int i = 0; i < 3; i++) streams.add(subscribe(subject));
+      var refused =
+          client.send(
+              request("/api/v1/chat/stream").header("X-Local-Subject", subject).GET().build(),
+              HttpResponse.BodyHandlers.ofString());
+      assertEquals(503, refused.statusCode());
+      assertEquals(
+          "CHAT_UNAVAILABLE", json.readTree(refused.body()).path("error").path("code").asText());
+      streams.add(subscribe("87654321-1234-1234-1234-123456789abc"));
+      assertEquals(202, send(UUID.randomUUID().toString(), "available").statusCode());
+      for (var stream : streams) assertEquals("available", event(stream).path("text").asText());
+    } finally {
+      for (var stream : streams) stream.close();
+    }
+  }
+
+  @Test
+  void shutdownClosesAdmittedStreams() throws Exception {
+    try (var stream = subscribe(subject)) {
+      server.close();
+      assertTimeoutPreemptively(
+          Duration.ofSeconds(3),
+          () -> {
+            try {
+              assertNull(stream.readLine());
+            } catch (java.io.IOException closedConnection) {
+            }
+          });
+    }
+  }
+
+  @Test
   void stalledStreamsAreEvictedAndReleaseWorkers() throws Exception {
     java.util.List<java.net.Socket> stalled = new java.util.ArrayList<>();
     java.util.List<BufferedReader> replacements = new java.util.ArrayList<>();
@@ -281,7 +316,7 @@ class ChatServerTest {
             .write(
                 ("GET /api/v1/chat/stream HTTP/1.1\r\n"
                         + "Host: 127.0.0.1\r\nX-Local-Subject: "
-                        + subject
+                        + new UUID(0, i + 1)
                         + "\r\n\r\n")
                     .getBytes(StandardCharsets.US_ASCII));
         var in =
@@ -297,7 +332,7 @@ class ChatServerTest {
         status = send(UUID.randomUUID().toString(), large).statusCode();
       }
       assertEquals(503, status);
-      for (int i = 0; i < 16; i++) replacements.add(subscribe(subject));
+      for (int i = 0; i < 16; i++) replacements.add(subscribe(new UUID(0, i + 1).toString()));
       assertEquals(202, send(UUID.randomUUID().toString(), "available").statusCode());
       assertEquals("available", event(replacements.get(0)).path("text").asText());
     } finally {

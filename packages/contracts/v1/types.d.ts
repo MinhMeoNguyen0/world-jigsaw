@@ -63,9 +63,12 @@ export interface ContractTypes {
   SubscribeV2: SubscribeV2
   SubscribedV2: SubscribedV2
   PreviewAcceptedV2: PreviewAcceptedV2
+  DraftUpdated: DraftUpdated
   ConfirmV2: ConfirmV2
   CursorUpdate: CursorUpdate
   CursorPresence: CursorPresence
+  UndoMove: UndoMove
+  LatestMove: LatestMove
 }
 export interface Point {
   x: number
@@ -521,6 +524,7 @@ export interface SubscribeV2 {
   type: 'subscribe.v2'
   puzzleId: string
   includeTurnBase?: boolean
+  includeDraftUpdates?: boolean
   afterBoardVersion: number | null
 }
 export interface SubscribedV2 {
@@ -557,6 +561,25 @@ export interface PreviewAcceptedV2 {
   actions: Action[]
   draftRevision: number
 }
+/**
+ * Negotiated notification that another socket changed this identity's draft. It revokes local command proof and is never a preview acknowledgement.
+ */
+export interface DraftUpdated {
+  schemaVersion: 1
+  type: 'draft.updated'
+  puzzleId: string
+  turnId: string
+  generation: number
+  turnRevision: number
+  draftRevision: number
+  nextSequence: number
+  /**
+   * @minItems 1
+   * @maxItems 80
+   */
+  actions: [Action, ...Action[]]
+  lastSubmissionId?: string
+}
 export interface ConfirmV2 {
   schemaVersion: 1
   puzzleId: string
@@ -583,4 +606,15 @@ export interface CursorPresence {
   cursorId: string
   displayName: string
   position: Point | null
+}
+export interface UndoMove {
+  schemaVersion: 1
+  puzzleId: string
+  commandId: string
+  targetCommandId: string
+}
+export interface LatestMove {
+  schemaVersion: 1
+  puzzleId: string
+  commandId: string | null
 }

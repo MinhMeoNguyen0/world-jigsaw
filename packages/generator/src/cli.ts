@@ -1,7 +1,7 @@
 import { generate, type Options } from './generator.ts'
 
 const usage =
-  'Usage: node src/cli.ts --seed TEXT --columns N --rows N --width N --height N --image URI [--definition-version N] [--placed-pieces N] [--layout tray|surround|balanced|expanded|compact|offset-ribbon]'
+  'Usage: node src/cli.ts --seed TEXT --columns N --rows N --width N --height N --image URI [--definition-version N] [--placed-pieces N] [--layout tray|surround|balanced|expanded|compact|offset-ribbon|classic]'
 try {
   const args = process.argv.slice(2)
   if (args.length === 1 && args[0] === '--help') {
@@ -39,11 +39,13 @@ try {
   }
   if (
     values.layout &&
-    !['tray', 'surround', 'balanced', 'expanded', 'compact', 'offset-ribbon'].includes(
+    !['tray', 'surround', 'balanced', 'expanded', 'compact', 'offset-ribbon', 'classic'].includes(
       values.layout,
     )
   )
-    throw new Error('layout must be tray, surround, balanced, expanded, compact or offset-ribbon')
+    throw new Error(
+      'layout must be tray, surround, balanced, expanded, compact, offset-ribbon or classic',
+    )
   const board = generate({
     seed: values.seed,
     columns: number('columns'),

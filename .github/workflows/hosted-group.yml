@@ -23,7 +23,16 @@ jobs:
       fail-fast: false
       matrix:
         scenario:
-          [continuity, cancel, undo, expiry, failed-recovery, changed-neighbor, unrelated-change]
+          [
+            continuity,
+            cancel,
+            undo,
+            expiry,
+            failed-recovery,
+            rotation,
+            changed-neighbor,
+            unrelated-change,
+          ]
     services:
       postgres:
         image: postgres:18-alpine

@@ -27,8 +27,7 @@ changes = {
     real_ip_header CF-Connecting-IP;
     real_ip_recursive off;
     if ($wj_method_ok = 0) { return 405; }
-    if ($wj_browser_origin_ok = 0) { return 403; }
-    add_header Cache-Control "private, no-store" always;""",
+    if ($wj_browser_origin_ok = 0) { return 403; }""",
 }
 for old, new in changes.items():
     if template.splitlines().count(old) != 1:

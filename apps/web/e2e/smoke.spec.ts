@@ -1,5 +1,12 @@
 import { expect, test } from '@playwright/test'
 
+// Unhandled reads and mutations stay inside the fixture, never the local services.
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/**', async (route) => {
+    await route.fulfill({ status: 503, body: '' })
+  })
+})
+
 test('the app shell loads and shows the product name', async ({ page }) => {
   const pageErrors: Error[] = []
   page.on('pageerror', (error) => pageErrors.push(error))

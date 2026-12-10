@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { imageSource } from './use-live-board'
+import { imageSource } from './image-source'
 
 describe('puzzle image sources', () => {
   const origin = 'http://127.0.0.1:5173'

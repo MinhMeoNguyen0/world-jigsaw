@@ -34,6 +34,8 @@ import javax.net.ssl.SSLContext;
 
 /** Loopback chat relay. No message body is persisted or replayed. */
 public final class ChatServer implements AutoCloseable {
+  private static final int MAX_STREAMS_PER_SUBJECT = 3;
+
   static {
     System.setProperty("sun.net.httpserver.drainAmount", "0");
   }
@@ -51,9 +53,14 @@ public final class ChatServer implements AutoCloseable {
   private final ScheduledExecutorService expiry = Executors.newSingleThreadScheduledExecutor();
 
   private static final class Subscriber {
+    final String subject;
     final ArrayBlockingQueue<String> queue = new ArrayBlockingQueue<>(16);
     final Thread worker = Thread.currentThread();
     private boolean active = true;
+
+    Subscriber(String subject) {
+      this.subject = subject;
+    }
 
     synchronized void terminate() {
       if (active) worker.interrupt();
@@ -229,24 +236,30 @@ public final class ChatServer implements AutoCloseable {
   }
 
   private void stream(HttpExchange e, IdentityAdapter.Identity identity) throws IOException {
-    Subscriber subscriber = new Subscriber();
+    Subscriber subscriber = new Subscriber(identity.subject());
     boolean accepted;
     synchronized (this) {
-      accepted = subscribers.size() < 16;
+      // Count only the bounded active set: removal releases both limits exactly once,
+      // including when slow-consumer eviction precedes the stream's finally block.
+      accepted =
+          subscribers.size() < 16
+              && subscribers.stream().filter(s -> s.subject.equals(identity.subject())).count()
+                  < MAX_STREAMS_PER_SUBJECT;
       if (accepted) subscribers.add(subscriber);
     }
     if (!accepted) {
       error(e, 503, "CHAT_UNAVAILABLE");
       return;
     }
-    ScheduledFuture<?> deadline =
-        identity.expiresAt() == Long.MAX_VALUE
-            ? null
-            : expiry.schedule(
+    ScheduledFuture<?> deadline = null;
+    try {
+      // Scheduling can fail during shutdown, after admission has reserved a slot.
+      if (identity.expiresAt() != Long.MAX_VALUE)
+        deadline =
+            expiry.schedule(
                 subscriber::terminate,
                 Math.max(0, identity.expiresAt() * 1000 - System.currentTimeMillis()),
                 TimeUnit.MILLISECONDS);
-    try {
       e.getResponseHeaders().set("Content-Type", "text/event-stream; charset=utf-8");
       e.getResponseHeaders().set("Cache-Control", "no-store");
       e.sendResponseHeaders(200, 0);

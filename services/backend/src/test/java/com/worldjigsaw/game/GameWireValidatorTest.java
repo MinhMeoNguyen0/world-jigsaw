@@ -19,6 +19,47 @@ class GameWireValidatorTest {
   GameWireValidatorTest() throws Exception {}
 
   @Test
+  void streamDispatchValidatesTheSameDocumentAndRejectsAmbiguousFrames() throws Exception {
+    String id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    ObjectNode subscribe =
+        mapper
+            .createObjectNode()
+            .put("schemaVersion", 1)
+            .put("type", "subscribe.v2")
+            .put("puzzleId", id)
+            .put("includeDraftUpdates", true)
+            .putNull("afterBoardVersion");
+    assertThat(wire.parseStream(subscribe.toString())).isEqualTo(subscribe);
+    ObjectNode cursor =
+        mapper
+            .createObjectNode()
+            .put("schemaVersion", 1)
+            .put("type", "cursor.update")
+            .put("puzzleId", id);
+    cursor.putNull("position");
+    assertThat(wire.parseStream(cursor.toString())).isEqualTo(cursor);
+    for (String raw :
+        new String[] {
+          subscribe + " {}",
+          subscribe.deepCopy().without("afterBoardVersion").toString(),
+          subscribe + " null",
+          "{\"type\":\"heartbeat\"," + subscribe.toString().substring(1),
+          subscribe.deepCopy().put("includeDraftUpdates", "yes").toString(),
+          subscribe.deepCopy().put("unexpected", true).toString(),
+          subscribe.deepCopy().put("type", "unknown").toString(),
+          "null",
+          "[]",
+          ""
+        }) {
+      assertThatThrownBy(() -> wire.parseStream(raw)).isInstanceOf(IllegalArgumentException.class);
+    }
+    ObjectNode begin =
+        mapper.createObjectNode().put("schemaVersion", 1).put("puzzleId", id).put("requestId", id);
+    assertThatThrownBy(() -> wire.parse("BeginTurn", begin + " {}"))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
   void rejectsDuplicateKeysInAnOtherwiseValidCommand() throws Exception {
     String id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     ObjectNode begin =

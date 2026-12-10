@@ -53,7 +53,7 @@ jobs:
           done
           echo 'Fixture import did not become available' >&2
           exit 1
-      - name: Exercise two clients, confirmation and chat
+      - name: Exercise two clients, automatic saving, Undo and chat
         run: pnpm --filter @world-jigsaw/web test:integration
       - name: Check persistence and chat outage isolation
         run: |

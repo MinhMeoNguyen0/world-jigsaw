@@ -70,7 +70,18 @@ class GameCommandController {
     return response(game.draftSummary(subject(request, false), turnId));
   }
 
-  @PostMapping("/api/v1/game/turns/{turnId}/confirm")
+  @GetMapping("/api/v1/game/moves/latest")
+  ResponseEntity<Map<?, ?>> latestMove(@RequestParam UUID puzzleId, HttpServletRequest request) {
+    return response(game.latestMove(subject(request, false), puzzleId));
+  }
+
+  @PostMapping("/api/v1/game/moves/undo")
+  ResponseEntity<Map<?, ?>> undoMove(HttpServletRequest request) throws IOException {
+    UUID subject = subject(request, true);
+    return response(game.undoMove(subject, wire.parse("UndoMove", body(request))));
+  }
+
+  @PostMapping("/api/v1/game/turns/{turnId}/save")
   ResponseEntity<Map<?, ?>> confirm(@PathVariable UUID turnId, HttpServletRequest request)
       throws IOException {
     UUID subject = subject(request, true);

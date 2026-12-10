@@ -6,7 +6,185 @@
     <title>World Jigsaw</title>
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <main id="app" class="app" data-connection="connecting" data-preview-pending="false">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"
+            ><svg viewBox="0 0 32 32" width="32" height="32" fill="currentColor">
+              <rect x="3" y="3" width="11" height="11" rx="3" />
+              <rect x="18" y="3" width="11" height="11" rx="3" />
+              <rect x="3" y="18" width="11" height="11" rx="3" />
+              <rect x="18" y="18" width="11" height="11" rx="3" /></svg
+          ></span>
+          <div>
+            <h1 data-i18n="app.name"></h1>
+            <span id="caption" data-i18n="live.local"></span>
+          </div>
+        </div>
+        <div class="top-right">
+          <span id="tally" class="piece-tally" data-testid="live-tally"></span>
+          <span id="progress" class="progress-count"></span>
+          <span class="timer-group"
+            ><span class="timer-label" data-i18n="home.nextPuzzle"></span
+            ><span id="countdown" class="timer"></span
+          ></span>
+          <button id="picture" class="overlay-toggle" type="button" aria-pressed="true">
+            <span aria-hidden="true" data-i18n="symbol.overlay"></span
+            ><span id="picture-label" data-i18n="home.pictureOn"></span>
+          </button>
+          <button
+            id="reference-toggle"
+            class="header-action"
+            type="button"
+            aria-pressed="false"
+            data-i18n-label="home.showReference"
+            data-i18n="home.view"
+          ></button>
+        </div>
+      </header>
+      <section class="workspace">
+        <div class="board-wrap">
+          <canvas
+            id="board"
+            class="board"
+            role="img"
+            data-i18n-label="live.board"
+            aria-describedby="canvas-help"
+            tabindex="0"
+          ></canvas>
+          <nav class="table-nav" data-i18n-label="home.exploreTable">
+            <button id="pieces-left" type="button" data-i18n="home.piecesLeft"></button>
+            <button id="puzzle-center" type="button" data-i18n="home.puzzleCenter"></button>
+            <button id="pieces-right" type="button" data-i18n="home.piecesRight"></button>
+          </nav>
+          <p id="hold-hint" class="hold-hint" role="status" hidden></p>
+          <aside id="reference" class="reference-card" hidden>
+            <img id="reference-image" alt="" /><span id="reference-caption"></span>
+          </aside>
+        </div>
+        <div id="feedback" class="feedback" aria-live="polite" role="status">
+          <span id="feedback-text"></span>
+        </div>
+      </section>
+      <p id="canvas-help" class="visually-hidden" data-i18n="home.canvasHelp"></p>
+      <button
+        id="reconnect"
+        class="reconnect"
+        type="button"
+        data-i18n="probe.reconnect"
+        hidden
+      ></button>
+      <button
+        id="retry-summary"
+        class="reconnect"
+        type="button"
+        data-i18n="game.retrySummary"
+        hidden
+      ></button>
+      <div class="board-controls" role="group" data-i18n-label="home.movePill">
+        <div class="canvas-controls" role="group" data-i18n-label="home.canvasControls">
+          <button
+            id="rotate"
+            type="button"
+            data-i18n-label="home.rotate"
+            data-i18n="symbol.rotate"
+            disabled
+          ></button>
+          <button
+            id="zoom-in"
+            type="button"
+            data-i18n-label="home.zoomIn"
+            data-i18n="symbol.zoomIn"
+          ></button>
+          <button
+            id="zoom-out"
+            type="button"
+            data-i18n-label="home.zoomOut"
+            data-i18n="symbol.zoomOut"
+            disabled
+          ></button>
+          <button
+            id="fit"
+            type="button"
+            data-i18n-label="home.fitCanvas"
+            data-i18n="symbol.fitCanvas"
+            disabled
+          ></button>
+        </div>
+        <div class="move-actions">
+          <div id="move-counts" class="pill-count" aria-busy="true">
+            <strong id="remaining"></strong>
+            <div id="dots" class="dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+            <span id="save-status" role="status"></span>
+          </div>
+          <button id="undo" class="pill-action" type="button" data-i18n-label="home.undo" disabled>
+            <span class="action-icon" aria-hidden="true" data-i18n="symbol.undo"></span
+            ><span class="action-label" data-i18n="home.undoLabel"></span>
+          </button>
+        </div>
+      </div>
+      <div id="recovery-controls" class="recovery-controls" hidden>
+        <button id="retry-save" type="button" data-i18n="game.saveRetry"></button
+        ><button id="resolve-command" type="button" data-i18n="game.resolve"></button>
+      </div>
+      <footer class="footer">
+        <span id="self-name" class="self-name"></span>
+        <div id="players" class="players" data-i18n-label="presence.label">
+          <div id="avatars" class="avatars"></div>
+          <span id="online" data-i18n="presence.connecting"></span>
+        </div>
+        <p class="play-guide">
+          <span class="mouse-guide" data-i18n="home.mouseGuide"></span
+          ><span class="touch-guide" data-i18n="home.touchGuide"></span>
+        </p>
+        <button id="chat-toggle" class="chat-trigger" type="button" aria-expanded="false">
+          <span aria-hidden="true" data-i18n="symbol.chat"></span
+          ><span data-i18n="chat.title"></span><span id="chat-count" class="chat-count">0</span>
+        </button>
+      </footer>
+      <section id="chat-panel" class="chat-panel" data-i18n-label="chat.title" hidden>
+        <div class="chat-panel-head">
+          <div>
+            <strong data-i18n="chat.title"></strong
+            ><span id="chat-status" data-i18n="chat.disconnected"></span>
+          </div>
+          <div class="chat-panel-actions">
+            <button
+              id="chat-reconnect"
+              class="chat-reconnect"
+              type="button"
+              data-i18n="chat.reconnect"
+            ></button
+            ><button
+              id="chat-close"
+              class="chat-close"
+              type="button"
+              data-i18n-label="chat.close"
+              data-i18n="symbol.close"
+            ></button>
+          </div>
+        </div>
+        <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
+        <p id="chat-notice" class="chat-pending-note" role="status" hidden></p>
+        <form id="chat-form" class="chat-compose">
+          <input id="chat-input" data-i18n-label="chat.input" autocomplete="off" /><button
+            id="chat-send"
+            type="submit"
+            data-i18n="chat.send"
+            disabled
+          ></button>
+        </form>
+      </section>
+    </main>
+    <section id="preparing" class="preparing-screen" hidden>
+      <div class="preparing-card" role="status" aria-live="polite">
+        <span class="preparing-mark" aria-hidden="true" data-i18n="symbol.brand"></span>
+        <p class="preparing-brand" data-i18n="app.name"></p>
+        <h1 data-i18n="game.preparingTitle"></h1>
+        <p data-i18n="game.preparingMessage"></p>
+        <button id="preparing-retry" type="button" data-i18n="game.preparingRetry"></button>
+      </div>
+    </section>
+    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

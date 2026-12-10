@@ -1,75 +1,75 @@
-import { origin, requireFreshFixture } from './board-helpers.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-const fixture = JSON.parse(
-  await readFile(
-    new URL('../../../packages/generator/fixtures/hoi-an-balanced-60.json', import.meta.url),
-    'utf8',
-  ),
-)
-await requireFreshFixture(fixture)
-const base = origin.origin
-async function session() {
-  let r = await fetch(base + '/api/v1/session', {
-    method: 'POST',
-    headers: { origin: base, 'content-type': 'application/json' },
-    body: '{}',
+import { expect } from '@playwright/test'
+import { currentGame, origin, referencePoint } from './board-helpers.mjs'
+import {
+  checkBoard,
+  expectPixels,
+  fixture,
+  patch,
+  pieceId,
+  source,
+  withPlayers,
+} from './fixed-shape-helpers.mjs'
+
+async function post(page, path, payload) {
+  const response = await page.request.post(new URL(path, origin).href, {
+    headers: { origin: origin.origin },
+    data: payload,
   })
-  assert.equal(r.status, 200)
-  return r.headers.get('set-cookie').split(';')[0]
-}
-async function get(cookie) {
-  let r = await fetch(base + '/api/v1/game/current', { headers: { cookie } })
-  assert.equal(r.status, 200)
-  return r.json()
-}
-async function post(cookie, path, payload) {
-  let r = await fetch(base + path, {
-    method: 'POST',
-    headers: { origin: base, cookie, 'content-type': 'application/json' },
-    body: JSON.stringify(payload),
-  })
-  return { status: r.status, body: r.ok ? await r.json() : await r.text() }
-}
-const a = await session(),
-  b = await session()
-for (let i = 0; i < 10; i++) {
-  const before = await get(a),
-    id = before.snapshot.puzzleId,
-    shape = before.definition.shape
-  const req = {
-    schemaVersion: 1,
-    puzzleId: id,
-    requestId: randomUUID(),
-    definitionVersion: before.definition.definitionVersion,
-    tabDepthPermille: shape.tabDepthPermille === 130 ? 140 : 130,
-    tabWidthPermille: shape.tabWidthPermille,
-    edgeWavePermille: shape.edgeWavePermille,
+  return {
+    status: response.status(),
+    body: response.ok() ? await response.json() : await response.text(),
   }
-  const begin = { schemaVersion: 1, puzzleId: id, requestId: randomUUID() }
-  const [s, t] = await Promise.all([
-    post(a, '/api/v1/game/shape', req),
-    post(b, '/api/v1/game/turns', begin),
-  ])
-  assert.equal(t.status, 200, JSON.stringify(t))
-  assert.equal(s.status, 404, 'The player shape route stays retired during turn admission')
-  const now = await get(b)
-  assert.equal(now.ownTurn.turnId, t.body.turnId)
-  assert.deepEqual(now.definition, before.definition)
-  assert.deepEqual(now.snapshot, before.snapshot)
-  const cancel = {
-    schemaVersion: 1,
-    puzzleId: id,
-    turnId: t.body.turnId,
-    requestId: randomUUID(),
-    turnRevision: t.body.turnRevision,
-    generation: t.body.generation,
-  }
-  const c = await post(b, `/api/v1/game/turns/${t.body.turnId}/cancel`, cancel)
-  assert.equal(c.status, 200, JSON.stringify(c))
 }
-assert.equal((await get(b)).ownTurn, null)
-console.log(
-  'Ten concurrent retired-route requests returned 404 and preserved admitted turns and fixed definitions',
-)
+
+await withPlayers(async (owner, peer, _ownerWire, peerWire) => {
+  const initial = await checkBoard(peer)
+  const point = referencePoint(fixture.definition, pieceId, source.transform)
+  const pixels = await patch(peer, point)
+  for (let iteration = 0; iteration < 10; iteration++) {
+    const before = await currentGame(owner)
+    const puzzleId = before.snapshot.puzzleId
+    const shape = before.definition.shape
+    const request = {
+      schemaVersion: 1,
+      puzzleId,
+      requestId: randomUUID(),
+      definitionVersion: before.definition.definitionVersion,
+      tabDepthPermille: shape.tabDepthPermille === 130 ? 140 : 130,
+      tabWidthPermille: shape.tabWidthPermille,
+      edgeWavePermille: shape.edgeWavePermille,
+    }
+    const [shapeReply, admitted] = await Promise.all([
+      post(owner, '/api/v1/game/shape', request),
+      post(peer, '/api/v1/game/turns', { schemaVersion: 1, puzzleId, requestId: randomUUID() }),
+    ])
+    assert.equal(admitted.status, 200, JSON.stringify(admitted))
+    assert.equal(shapeReply.status, 404, 'The player shape route stays retired during admission')
+    await expect.poll(() => peerWire.handoff?.ownTurn?.turnId).toBe(admitted.body.turnId)
+    const current = await currentGame(peer)
+    assert.equal(current.ownTurn.turnId, admitted.body.turnId)
+    assert.deepEqual(current.definition, fixture.definition)
+    assert.deepEqual(current.snapshot, initial)
+    assert.deepEqual(current.allowance, { limit: 5, used: 0, remaining: 5 })
+    const canceled = await post(peer, `/api/v1/game/turns/${admitted.body.turnId}/cancel`, {
+      schemaVersion: 1,
+      puzzleId,
+      turnId: admitted.body.turnId,
+      requestId: randomUUID(),
+      turnRevision: admitted.body.turnRevision,
+      generation: admitted.body.generation,
+    })
+    assert.equal(canceled.status, 200, JSON.stringify(canceled))
+    assert.equal(canceled.body.outcome, 'canceled')
+    assert.deepEqual(canceled.body.allowance, { limit: 5, used: 0, remaining: 5 })
+    await expect.poll(() => peerWire.handoff?.ownTurn).toBeNull()
+  }
+  assert.equal((await currentGame(peer)).ownTurn, null)
+  assert.deepEqual(await checkBoard(owner), initial)
+  assert.deepEqual(await checkBoard(peer), initial)
+  await expectPixels(peer, point, pixels)
+  console.log(
+    'Ten retired-route races preserved admitted turns, quota, fixed definition and Canvas pixels',
+  )
+})

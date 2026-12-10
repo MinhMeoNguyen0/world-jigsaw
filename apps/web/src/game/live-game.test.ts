@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import fixture from '../../../../packages/contracts/v1/fixtures/board-and-batch.json'
-import type { Confirm, CurrentGame, Turn } from '@world-jigsaw/contracts'
+import type { Confirm, ConfirmV2, CurrentGame, Turn } from '@world-jigsaw/contracts'
 import { LiveGame, type LiveGameDependencies } from './live-game'
+import { createBoardController } from './board-controller'
 
 const puzzleId = fixture.snapshot.puzzleId
 const turn: Turn = {
@@ -25,6 +26,7 @@ const current: CurrentGame = {
 }
 
 class TestSocket {
+  bufferedAmount = 0
   onopen: WebSocket['onopen'] = null
   onmessage: WebSocket['onmessage'] = null
   onclose: WebSocket['onclose'] = null
@@ -91,7 +93,7 @@ function harness() {
       if (!cancelReply) throw new Error('Missing cancel response')
       return cancelReply
     }
-    if (path.includes('/commands/') || path.endsWith('/confirm')) {
+    if (path.includes('/commands/') || path.endsWith('/save')) {
       if (!commandReply) throw new Error('Missing command response')
       return commandReply
     }
@@ -201,7 +203,7 @@ describe('live game adapter', () => {
       const h = harness()
       const late = deferred<Response>()
       try {
-        h.client.restorePendingConfirm(fixture.confirm as Confirm)
+        h.client.restorePendingSave(fixture.confirm as Confirm)
         if (phase !== 'session headers')
           h.fetcher.mockResolvedValueOnce(
             new Response(
@@ -222,7 +224,7 @@ describe('live game adapter', () => {
         await vi.advanceTimersByTimeAsync(20_000)
         await rejected
         expect(h.client.getState().connection).toBe('disconnected')
-        expect(h.client.getState().pendingConfirm).toEqual(fixture.confirm)
+        expect(h.client.getState().pendingSave).toEqual(fixture.confirm)
         expect(h.fetcher.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true)
         const socket = await h.start()
         socket.emit({
@@ -272,7 +274,7 @@ describe('live game adapter', () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       const h = harness()
       try {
-        h.client.restorePendingConfirm(fixture.confirm as Confirm)
+        h.client.restorePendingSave(fixture.confirm as Confirm)
         await h.client.connect()
         const socket = socketAt(h.sockets, 0)
         if (phase === 'subscribing') socket.open()
@@ -280,7 +282,7 @@ describe('live game adapter', () => {
         vi.advanceTimersByTime(10_000)
         expect(h.client.getState().connection).toBe('disconnected')
         expect(h.client.getState().issue).toContain('timed out')
-        expect(h.client.getState().pendingConfirm).toEqual(fixture.confirm)
+        expect(h.client.getState().pendingSave).toEqual(fixture.confirm)
         expect(close).toHaveBeenCalledOnce()
       } finally {
         h.client.disconnect()
@@ -456,7 +458,7 @@ describe('live game adapter', () => {
     await h.client.changeShape()
     expect(h.shapeBodies).toEqual([pending, pending])
     expect(h.client.getState().pendingShape).toBeNull()
-    expect(h.client.getState().connection).toBe('connecting')
+    expect(h.client.getState().connection).toBe('resyncing')
   })
 
   it('refuses to change shape while the player has a draft', async () => {
@@ -500,7 +502,7 @@ describe('live game adapter', () => {
       expect(h.client.getState().connection).toBe('resyncing')
       expect(h.client.getState().issue).toContain('identity state')
       await expect(h.client.begin()).rejects.toThrow('not synchronized')
-      await expect(h.client.confirm()).rejects.toThrow('not synchronized')
+      await expect(h.client.save()).rejects.toThrow('not synchronized')
       expect(socket.sent).toHaveLength(1)
     },
   )
@@ -597,12 +599,12 @@ describe('live game adapter', () => {
       const h = harness()
       const socket = await h.start()
       h.subscribe(socket)
-      h.client.restorePendingConfirm(fixture.confirm as Confirm)
+      h.client.restorePendingSave(fixture.confirm as Confirm)
       h.setCurrentUnavailable(true)
       socket.emit({ schemaVersion: 1, type: 'puzzleChanged', puzzleId: nextId, available, day })
       expect(h.client.getState().game).toBeNull()
       expect(h.client.getState().previews).toEqual({})
-      expect(h.client.getState().pendingConfirm).toEqual(fixture.confirm)
+      expect(h.client.getState().pendingSave).toEqual(fixture.confirm)
       await vi.waitFor(() => {
         expect(h.client.getState().connection).toBe('disconnected')
       })
@@ -676,23 +678,23 @@ describe('live game adapter', () => {
       const h = harness()
       const commandA = fixture.confirm as Confirm
       const commandB = { ...commandA, commandId: '00000000-0000-4000-8000-000000000501' }
-      h.client.restorePendingConfirm(commandA)
+      h.client.restorePendingSave(commandA)
       const first = deferred<Response>()
       h.setCommandReply(first.promise)
-      const old = h.client.confirm()
-      await expect(h.client.confirm()).rejects.toThrow('already in progress')
+      const old = h.client.save()
+      await expect(h.client.save()).rejects.toThrow('already in progress')
       if (scenario === 'new command') {
         h.setCommandReply(Promise.resolve(confirmed()))
-        await h.client.resolveConfirm()
-        h.client.restorePendingConfirm(commandB)
+        await h.client.resolveSave()
+        h.client.restorePendingSave(commandB)
       } else h.client.disconnect()
       const second = deferred<Response>()
       h.setCommandReply(second.promise)
-      const active = h.client.confirm()
+      const active = h.client.save()
       first.resolve(confirmed())
       if (scenario === 'new connection') await expect(old).rejects.toThrow('Connection changed')
       else await old
-      await expect(h.client.confirm()).rejects.toThrow('already in progress')
+      await expect(h.client.save()).rejects.toThrow('already in progress')
       second.resolve(
         new Response(
           JSON.stringify({
@@ -702,7 +704,7 @@ describe('live game adapter', () => {
         ),
       )
       await active
-      expect(h.client.getState().pendingConfirm).toBeNull()
+      expect(h.client.getState().pendingSave).toBeNull()
     },
   )
 
@@ -711,10 +713,10 @@ describe('live game adapter', () => {
     async (operation) => {
       const h = harness()
       await h.start()
-      h.client.restorePendingConfirm(fixture.confirm as Confirm)
+      h.client.restorePendingSave(fixture.confirm as Confirm)
       const response = deferred<Response>()
       h.setCommandReply(response.promise)
-      const pending = operation === 'confirm' ? h.client.confirm() : h.client.resolveConfirm()
+      const pending = operation === 'confirm' ? h.client.save() : h.client.resolveSave()
       h.client.disconnect()
       const state = h.client.getState()
       response.resolve(confirmed())
@@ -727,10 +729,10 @@ describe('live game adapter', () => {
   it('does not let a delayed failed confirmation overwrite a newer connection', async () => {
     const h = harness()
     await h.start()
-    h.client.restorePendingConfirm(fixture.confirm as Confirm)
+    h.client.restorePendingSave(fixture.confirm as Confirm)
     const response = deferred<Response>()
     h.setCommandReply(response.promise)
-    const pending = h.client.confirm()
+    const pending = h.client.save()
     const next = await h.start()
     h.subscribe(next)
     const state = h.client.getState()
@@ -742,10 +744,10 @@ describe('live game adapter', () => {
   it('fences a pending lookup when the socket closes', async () => {
     const h = harness()
     const socket = await h.start()
-    h.client.restorePendingConfirm(fixture.confirm as Confirm)
+    h.client.restorePendingSave(fixture.confirm as Confirm)
     const response = deferred<Response>()
     h.setCommandReply(response.promise)
-    const pending = h.client.resolveConfirm()
+    const pending = h.client.resolveSave()
     socket.drop()
     const state = h.client.getState()
     response.resolve(confirmed())
@@ -766,13 +768,13 @@ describe('live game adapter', () => {
       const h = harness()
       const commandA = fixture.confirm as Confirm
       const commandB = { ...commandA, commandId: '00000000-0000-4000-8000-000000000501' }
-      h.client.restorePendingConfirm(commandA)
+      h.client.restorePendingSave(commandA)
       const delayed = deferred<Response>()
       h.setCommandReply(delayed.promise)
-      const stale = operation === 'confirm' ? h.client.confirm() : h.client.resolveConfirm()
+      const stale = operation === 'confirm' ? h.client.save() : h.client.resolveSave()
       h.setCommandReply(Promise.resolve(confirmed()))
-      await h.client.resolveConfirm()
-      h.client.restorePendingConfirm(commandB)
+      await h.client.resolveSave()
+      h.client.restorePendingSave(commandB)
       const state = h.client.getState()
       if (outcome === 'failure') {
         delayed.reject(new TypeError('lost response'))
@@ -812,7 +814,7 @@ describe('live game adapter', () => {
         await stale
       }
       expect(h.client.getState()).toEqual(state)
-      expect(h.client.getState().pendingConfirm).toEqual(commandB)
+      expect(h.client.getState().pendingSave).toEqual(commandB)
     },
   )
 
@@ -822,27 +824,27 @@ describe('live game adapter', () => {
     h.subscribe(socket)
     const commandA = fixture.confirm as Confirm
     const commandB = { ...commandA, commandId: '00000000-0000-4000-8000-000000000501' }
-    h.client.restorePendingConfirm(commandA)
+    h.client.restorePendingSave(commandA)
     let restored = false
     h.client.subscribe((state) => {
-      if (!restored && state.pendingConfirm === null) {
+      if (!restored && state.pendingSave === null) {
         restored = true
-        h.client.restorePendingConfirm(commandB)
+        h.client.restorePendingSave(commandB)
       }
     })
     h.setCommandReply(Promise.resolve(confirmed()))
-    await h.client.resolveConfirm()
-    expect(h.client.getState().pendingConfirm).toEqual(commandB)
+    await h.client.resolveSave()
+    expect(h.client.getState().pendingSave).toEqual(commandB)
     expect(h.client.getState().issue).toContain('restored')
     expect(h.calls.filter((path) => path === '/api/v1/session')).toHaveLength(1)
   })
 
   it('resolves a retained confirmation without reconnecting a disposed adapter', async () => {
     const h = harness()
-    h.client.restorePendingConfirm(fixture.confirm as Confirm)
+    h.client.restorePendingSave(fixture.confirm as Confirm)
     h.setCommandReply(Promise.resolve(confirmed()))
-    await h.client.resolveConfirm()
-    expect(h.client.getState().pendingConfirm).toBeNull()
+    await h.client.resolveSave()
+    expect(h.client.getState().pendingSave).toBeNull()
     expect(h.client.getState().connection).toBe('disconnected')
     expect(h.sockets).toHaveLength(0)
   })
@@ -926,6 +928,454 @@ describe('versioned subscription and preview receipts', () => {
     actions: [action],
   })
 
+  const draftUpdated = (draftRevision: number, actions = [action]) => ({
+    schemaVersion: 1,
+    type: 'draft.updated',
+    puzzleId,
+    turnId: turn.turnId,
+    generation: turn.generation,
+    turnRevision: turn.turnRevision,
+    draftRevision,
+    nextSequence: draftRevision,
+    actions,
+    lastSubmissionId: '00000000-0000-4000-8000-000000000098',
+  })
+
+  const subscriptionError = (message = 'Invalid message', retryable = false) => ({
+    schemaVersion: 1,
+    type: 'error',
+    error: {
+      code: 'INVALID_REQUEST',
+      message,
+      requestId: '00000000-0000-4000-8000-000000000099',
+      retryable,
+    },
+  })
+
+  it.each(['receipt', 'foreign draft', 'disconnect'] as const)(
+    'retains held rotation with real pending proof and respects %s',
+    async (completion) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+      vi.stubGlobal('window', { setTimeout, clearTimeout, setInterval, clearInterval })
+      vi.stubGlobal('sessionStorage', {
+        getItem: () => null,
+        setItem: vi.fn(),
+        removeItem: vi.fn(),
+      })
+      vi.stubGlobal('fetch', () =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              schemaVersion: 1,
+              puzzleId,
+              turnId: turn.turnId,
+              generation: turn.generation,
+              draftRevision: 0,
+              pendingMoves: 0,
+              chargedActionIds: [],
+              movementCosts: [],
+            }),
+          ),
+        ),
+      )
+      const h = harness()
+      const previews = vi.spyOn(h.client, 'preview')
+      const connecting = vi.spyOn(h.client, 'connect')
+      const board = createBoardController({ client: h.client, screenToWorld: (x, y) => ({ x, y }) })
+      try {
+        board.start()
+        const connection = connecting.mock.results[0]
+        if (connection?.type !== 'return') throw new Error('Board did not connect')
+        await connection.value
+        const socket = socketAt(h.sockets, 0)
+        socket.open()
+        socket.emit(handoff())
+        const group = current.snapshot.groups[0]
+        const other = current.snapshot.groups[1]
+        if (!other) throw new Error('Missing fixture groups')
+        await vi.waitFor(() => {
+          expect(board.canMove(group)).toBe(true)
+        })
+        const pointer = (x: number, y: number) =>
+          Object.assign(new Event('pointermove'), {
+            button: 0,
+            clientX: x,
+            clientY: y,
+          }) as PointerEvent
+        board.down(pointer(10, 20), group)
+        board.move(pointer(30, 50))
+        expect(previews).toHaveBeenCalledOnce()
+        expect(h.client.getState().previewPending).toBe(true)
+        expect(h.client.provenDraft()).toBeNull()
+        expect(board.getView().proven).toBeNull()
+        expect(board.canRotate(other)).toBe(false)
+        board.rotate(other)
+        board.rotate(group)
+        expect(board.getView().ghost?.transform.rotation).toBe(121500)
+        board.rotate(group)
+        expect(board.getView().ghost?.transform.rotation).toBe(211500)
+        expect(previews).toHaveBeenCalledOnce()
+        const first = previews.mock.calls[0]?.[0]
+        if (!first) throw new Error('Missing movement preview')
+        const receipt = {
+          schemaVersion: 1,
+          type: 'preview.accepted',
+          puzzleId,
+          turnId: turn.turnId,
+          generation: turn.generation,
+          sequence: 0,
+          actionId: first.actionId,
+          draftRevision: 1,
+          actions: [first],
+        }
+        if (completion === 'foreign draft') socket.emit(draftUpdated(1, [first]))
+        if (completion === 'disconnect') socket.drop()
+        socket.emit(receipt)
+        await vi.advanceTimersByTimeAsync(0)
+        if (completion === 'receipt') {
+          expect(previews).toHaveBeenCalledTimes(2)
+          const rotated = previews.mock.calls[1]?.[0]
+          if (!rotated) throw new Error('Missing retained rotation preview')
+          expect(rotated.intendedTransform.rotation).toBe(211500)
+          expect(socket.sent).toContainEqual(
+            expect.objectContaining({ type: 'preview.submit', action: rotated }),
+          )
+          expect(h.client.provenDraft()).toBeNull()
+          socket.emit({ ...receipt, sequence: 1, draftRevision: 2, actions: [rotated] })
+          await vi.advanceTimersByTimeAsync(0)
+          expect(h.client.provenDraft()).toEqual([rotated])
+          expect(board.getView().ghost?.transform.rotation).toBe(211500)
+        } else {
+          expect(board.getView().activeGroup).toBeNull()
+          expect(board.getView().ghost).toBeNull()
+          expect(board.canRotate(group)).toBe(false)
+          board.rotate(group)
+          expect(previews).toHaveBeenCalledOnce()
+          expect(h.client.provenDraft()).toBeNull()
+        }
+      } finally {
+        board.destroy()
+        vi.restoreAllMocks()
+        vi.unstubAllGlobals()
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it.each(['Invalid message', 'Unsupported message'])(
+    'falls back once on an old service subscription rejection: %s',
+    async (message) => {
+      const h = harness()
+      const socket = await h.start()
+      expect(socket.sent[0]).toMatchObject({
+        type: 'subscribe.v2',
+        includeTurnBase: true,
+        includeDraftUpdates: true,
+      })
+      const calls = [...h.calls]
+      socket.emit(subscriptionError(message))
+      expect(socket.sent).toHaveLength(2)
+      expect(socket.sent[1]).toEqual({
+        schemaVersion: 1,
+        type: 'subscribe.v2',
+        puzzleId,
+        afterBoardVersion: null,
+        includeTurnBase: true,
+      })
+      expect(h.calls).toEqual(calls)
+      socket.emit(handoff())
+      expect(h.client.getState().connection).toBe('ready')
+      expect(h.client.provenDraft()).toEqual([])
+      socket.emit(subscriptionError(message))
+      expect(socket.sent).toHaveLength(2)
+      expect(h.client.getState().issue).toContain('INVALID_REQUEST')
+      h.client.disconnect()
+    },
+  )
+
+  it('keeps the original handoff deadline and never repeatedly negotiates with an old service', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const h = harness()
+    try {
+      const socket = await h.start()
+      await vi.advanceTimersByTimeAsync(9000)
+      socket.emit(subscriptionError())
+      expect(socket.sent).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(h.client.getState().connection).toBe('disconnected')
+      expect(h.client.getState().issue).toContain('timed out')
+      const replacement = await h.start()
+      replacement.emit(subscriptionError())
+      replacement.emit(subscriptionError())
+      expect(replacement.sent).toHaveLength(2)
+      expect(h.client.getState().connection).toBe('disconnected')
+      expect(h.client.getState().issue).toContain('INVALID_REQUEST')
+    } finally {
+      h.client.disconnect()
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not reinterpret retryable subscription failures as an unsupported capability', async () => {
+    const h = harness()
+    const socket = await h.start()
+    socket.emit(subscriptionError('Invalid message', true))
+    expect(socket.sent).toHaveLength(1)
+    expect(h.client.getState().connection).toBe('disconnected')
+    expect(h.client.getState().issue).toContain('INVALID_REQUEST')
+    h.client.disconnect()
+  })
+
+  it('streams repeated same-identity drags without reconnecting or authorizing the observer', async () => {
+    const h = harness()
+    const socket = await h.start()
+    socket.emit(handoff())
+    const calls = [...h.calls]
+    const board = h.client.getState('readonly').game?.snapshot
+    for (let revision = 1; revision <= 60; revision++) {
+      const moved = {
+        ...action,
+        intendedTransform: { ...action.intendedTransform, translation: { x: revision, y: 0 } },
+      }
+      socket.emit(draftUpdated(revision, [moved]))
+      expect(h.client.provenDraft()).toBeNull()
+      socket.emit({
+        ...fixture.preview,
+        turnId: turn.turnId,
+        generation: turn.generation,
+        sequence: revision * 3,
+        action: moved,
+      })
+      const state = h.client.getState('readonly')
+      expect(state.connection).toBe('ready')
+      expect(state.game?.snapshot).toBe(board)
+      expect(state.game?.allowance).toEqual({ limit: 5, used: 0, remaining: 5 })
+      expect(state.previews[turn.turnId]?.actions[action.actionId]).toEqual(moved)
+      expect(state.issue).toContain('another tab')
+    }
+    expect(h.calls).toEqual(calls)
+    expect(h.sockets).toHaveLength(1)
+    expect(() => {
+      h.client.preview(action)
+    }).toThrow('not ready')
+    await expect(h.client.save()).rejects.toThrow('not ready')
+    await expect(h.client.undo(action.actionId)).rejects.toThrow('not ready')
+    socket.emit({ schemaVersion: 1, type: 'resyncRequired', puzzleId, reason: 'gap' })
+    expect(h.client.getState().connection).not.toBe('ready')
+    await vi.waitFor(() => {
+      expect(h.sockets).toHaveLength(2)
+    })
+    h.client.disconnect()
+  })
+
+  it('fences an identical foreign pose revision but leaves heartbeat echoes editable', async () => {
+    const h = harness()
+    const socket = await h.start()
+    socket.emit(handoff())
+    h.client.preview(action)
+    socket.emit(accepted(0, 1))
+    socket.emit({
+      ...fixture.preview,
+      turnId: turn.turnId,
+      generation: turn.generation,
+      sequence: 50,
+      action,
+    })
+    expect(h.client.provenDraft()).toEqual([action])
+    expect(h.client.provenDraftRevision()).toBe(1)
+    socket.emit(draftUpdated(2))
+    expect(h.client.provenDraft()).toBeNull()
+    expect(h.client.provenDraftRevision()).toBeNull()
+    expect(h.client.getState().previews[turn.turnId]?.actions[action.actionId]).toEqual(action)
+    expect(h.client.getState().connection).toBe('ready')
+    expect(h.sockets).toHaveLength(1)
+    h.client.disconnect()
+  })
+
+  it('keeps acknowledged poses available for drawing without permitting edits during a preview', async () => {
+    const h = harness()
+    const socket = await h.start()
+    socket.emit(handoff())
+    h.client.preview(action)
+    socket.emit(accepted(0, 1))
+    const moved = {
+      ...action,
+      intendedTransform: {
+        ...action.intendedTransform,
+        translation: {
+          ...action.intendedTransform.translation,
+          x: action.intendedTransform.translation.x + 1000,
+        },
+      },
+    }
+    h.client.preview(moved)
+    expect(h.client.acknowledgedDraft()).toEqual([action])
+    expect(h.client.provenDraft()).toBeNull()
+    expect(h.client.provenDraftRevision()).toBeNull()
+    expect(() => {
+      h.client.preview(moved)
+    }).toThrow('not ready')
+    await expect(h.client.save()).rejects.toThrow('not ready')
+
+    socket.emit({ ...accepted(1, 2), actions: [moved] })
+    expect(h.client.acknowledgedDraft()).toEqual([moved])
+    expect(h.client.provenDraft()).toEqual([moved])
+    expect(h.client.getState().previews).toEqual({})
+    h.client.acknowledgedDraft()?.splice(0)
+    expect(h.client.acknowledgedDraft()).toEqual([moved])
+
+    socket.emit(draftUpdated(3, [moved]))
+    expect(h.client.acknowledgedDraft()).toBeNull()
+    expect(h.client.provenDraft()).toBeNull()
+    h.client.disconnect()
+  })
+
+  it('never treats a shared update or a crossed local receipt as acceptance', async () => {
+    const h = harness()
+    const socket = await h.start()
+    socket.emit(handoff())
+    h.client.preview(action)
+    const submitted = socket.sent.at(-1) as { submissionId: string }
+    h.client.recoverInterruptedPreview()
+    socket.emit({ ...draftUpdated(1), lastSubmissionId: submitted.submissionId })
+    socket.emit(accepted(0, 1))
+    expect(h.client.getState().connection).toBe('ready')
+    expect(h.client.getState().previewPending).toBe(false)
+    expect(h.client.provenDraft()).toBeNull()
+    expect(h.client.recoveredPreviewActionId()).toBeNull()
+    await h.client.connect()
+    const next = socketAt(h.sockets, 1)
+    next.open()
+    next.emit({ ...handoff([action], 1), lastSubmissionId: submitted.submissionId })
+    expect(h.client.provenDraft()).toBeNull()
+    await expect(h.client.save()).rejects.toThrow('not ready')
+    h.client.disconnect()
+  })
+
+  it('retains an unknown Confirm payload across a sibling draft update', async () => {
+    const h = harness()
+    const socket = await h.start()
+    socket.emit(handoff())
+    h.client.preview(action)
+    socket.emit(accepted(0, 1))
+    const response = deferred<Response>()
+    h.setCommandReply(response.promise)
+    const pending = h.client.save()
+    const payload = h.client.getState().pendingSave
+    socket.emit(draftUpdated(2))
+    expect(h.client.getState().pendingSave).toEqual(payload)
+    response.resolve(
+      new Response(
+        JSON.stringify({
+          ...fixture.commandResult,
+          commandId: payload?.commandId,
+          outcome: 'unknown',
+          boardVersion: null,
+          allowance: null,
+        }),
+      ),
+    )
+    await pending
+    expect(h.client.getState().pendingSave).toEqual(payload)
+    expect(h.client.provenDraft()).toBeNull()
+    expect(h.sockets).toHaveLength(1)
+    await expect(h.client.cancel()).rejects.toThrow('pending operation')
+    h.client.disconnect()
+  })
+
+  it('can cancel an observed shared draft using the original turn fence without charging a move', async () => {
+    const h = harness()
+    const socket = await h.start()
+    socket.emit(handoff())
+    socket.emit(draftUpdated(2))
+    h.setCancelReply(
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            schemaVersion: 1,
+            puzzleId,
+            turnId: turn.turnId,
+            requestId: '00000000-0000-4000-8000-000000000001',
+            outcome: 'canceled',
+            boardVersion: current.snapshot.boardVersion,
+            allowance: current.allowance,
+            commandId: null,
+          }),
+        ),
+      ),
+    )
+    await h.client.cancel()
+    const [, request] =
+      h.fetcher.mock.calls.find(([path]) => typeof path === 'string' && path.endsWith('/cancel')) ??
+      []
+    if (typeof request?.body !== 'string') throw new Error('Missing cancellation payload')
+    expect(JSON.parse(request.body)).toMatchObject({
+      turnId: turn.turnId,
+      generation: turn.generation,
+      turnRevision: turn.turnRevision,
+    })
+    await vi.waitFor(() => {
+      expect(h.sockets).toHaveLength(2)
+    })
+    const next = socketAt(h.sockets, 1)
+    next.open()
+    next.emit({ ...handoff(), ownTurn: null, draftRevision: null })
+    expect(h.client.getState().connection).toBe('ready')
+    expect(h.client.getState().game?.allowance).toEqual({ limit: 5, used: 0, remaining: 5 })
+    expect(h.client.getState().game?.ownTurn).toBeNull()
+    h.client.disconnect()
+  })
+
+  it('ignores duplicate and older shared revisions without restoring edit proof', async () => {
+    const h = harness()
+    const socket = await h.start()
+    socket.emit(handoff())
+    socket.emit(draftUpdated(3))
+    const notify = vi.fn()
+    const unsubscribe = h.client.subscribe(notify)
+    notify.mockClear()
+    socket.emit(draftUpdated(3))
+    socket.emit(draftUpdated(2))
+    expect(notify).not.toHaveBeenCalled()
+    expect(h.client.provenDraft()).toBeNull()
+    expect(h.sockets).toHaveLength(1)
+    unsubscribe()
+    h.client.disconnect()
+  })
+
+  it.each([
+    'unnegotiated',
+    'puzzle',
+    'turn',
+    'generation',
+    'turn revision',
+    'revision conflict',
+    'duplicate actions',
+  ] as const)('still resynchronizes on an incompatible shared update: %s', async (problem) => {
+    const h = harness()
+    const socket = await h.start()
+    if (problem === 'unnegotiated') socket.emit(subscriptionError())
+    socket.emit(handoff())
+    if (problem === 'revision conflict') socket.emit(draftUpdated(1))
+    socket.emit({
+      ...draftUpdated(1),
+      ...(problem === 'puzzle' ? { puzzleId: '00000000-0000-4000-8000-000000000097' } : {}),
+      ...(problem === 'turn' ? { turnId: '00000000-0000-4000-8000-000000000097' } : {}),
+      ...(problem === 'generation' ? { generation: turn.generation + 1 } : {}),
+      ...(problem === 'turn revision' ? { turnRevision: turn.turnRevision + 1 } : {}),
+      ...(problem === 'duplicate actions' ? { actions: [action, action] } : {}),
+      ...(problem === 'revision conflict'
+        ? { actions: [{ ...action, targetId: action.actionId }] }
+        : {}),
+    })
+    expect(h.client.getState().connection).not.toBe('ready')
+    expect(h.client.provenDraft()).toBeNull()
+    await vi.waitFor(() => {
+      expect(h.sockets).toHaveLength(2)
+    })
+    h.client.disconnect()
+  })
+
   const mergedGroup = (fixture.mergedSnapshot as CurrentGame['snapshot']).groups[0]
   const revisions = fixture.snapshot.groups.map(({ groupId, revision }) => ({ groupId, revision }))
   const firstRevision = revisions.shift()
@@ -964,6 +1414,140 @@ describe('versioned subscription and preview receipts', () => {
     sequence: 0,
     action: peerAction,
     expiresAt,
+  })
+
+  it('keeps single-piece overlays visible through every resync publication without proving them', async () => {
+    const h = harness()
+    h.setGame({ ...current, ownTurn: turn })
+    const socket = await h.start()
+    const own = { ...peerPreview(turn.turnId), generation: turn.generation, action }
+    const peer = { ...peerPreview(), action: { ...action, actionId: peerAction.actionId } }
+    socket.emit({ ...handoff([action], 1), previews: [own, peer] })
+    const states: ReturnType<typeof h.client.getState>[] = []
+    const unsubscribe = h.client.subscribe((state) => states.push(state))
+    socket.emit({ schemaVersion: 1, type: 'resyncRequired', puzzleId, reason: 'gap' })
+    await vi.waitFor(() => {
+      expect(h.sockets).toHaveLength(2)
+    })
+    for (const state of states.slice(1)) {
+      expect(state.recoveryView?.actions).toEqual([action])
+      expect(state.peerRecoveryViews[peerTurnId]?.actions).toEqual([peer.action])
+      expect(state.connection).toBe('resyncing')
+    }
+    expect(h.client.provenDraft()).toBeNull()
+    const next = socketAt(h.sockets, 1)
+    next.open()
+    next.emit({ ...handoff([action], 1), previews: [own, peer] })
+    expect(h.client.getState().recoveryView).toBeNull()
+    expect(h.client.getState().peerRecoveryViews).toEqual({})
+    expect(h.client.provenDraft()).toBeNull()
+    await expect(h.client.save()).rejects.toThrow('not ready')
+    unsubscribe()
+    h.client.disconnect()
+  })
+
+  it('does not publish duplicate, stale, or closed-generation peer previews', async () => {
+    const h = harness()
+    const socket = await h.start()
+    socket.emit(handoff())
+    const latest = { ...peerPreview(), sequence: 9 }
+    socket.emit(latest)
+    const notify = vi.fn()
+    const unsubscribe = h.client.subscribe(notify, 'readonly')
+    notify.mockClear()
+    socket.emit(latest)
+    socket.emit({ ...latest, sequence: 8 })
+    socket.emit({ ...latest, generation: 0, sequence: 100 })
+    expect(notify).not.toHaveBeenCalled()
+    socket.emit({ ...fixture.previewCleared, turnId: peerTurnId, generation: 1 })
+    notify.mockClear()
+    socket.emit({ ...latest, sequence: 10 })
+    expect(notify).not.toHaveBeenCalled()
+    expect(h.client.getState().previews[peerTurnId]?.closed).toBe(true)
+    expect(h.sockets).toHaveLength(1)
+    unsubscribe()
+    h.client.disconnect()
+  })
+
+  it('applies peer drag broadcast sequences independently of client submission sequences', async () => {
+    const h = harness()
+    const socket = await h.start()
+    socket.emit(handoff())
+    const calls = [...h.calls]
+    for (const sequence of [3, 7, 12, 20]) {
+      const moved = {
+        ...peerAction,
+        intendedTransform: { ...peerAction.intendedTransform, translation: { x: sequence, y: 0 } },
+      }
+      socket.emit({ ...peerPreview(), sequence, action: moved })
+      expect(h.client.getState().previews[peerTurnId]?.actions[peerAction.actionId]).toEqual(moved)
+      expect(h.client.getState().connection).toBe('ready')
+      expect(h.client.provenDraft()).toEqual([])
+    }
+    expect(h.calls).toEqual(calls)
+    expect(h.sockets).toHaveLength(1)
+    h.client.disconnect()
+  })
+
+  it('fences the old socket before publishing a resync to reentrant listeners', async () => {
+    const h = harness()
+    const socket = await h.start()
+    socket.emit(handoff())
+    const oldHandler = socket.onmessage
+    const states: ReturnType<typeof h.client.getState>[] = []
+    let injected = false
+    const unsubscribe = h.client.subscribe((state) => {
+      states.push(state)
+      if (state.connection === 'resyncing' && !injected) {
+        injected = true
+        oldHandler?.call(
+          socket as unknown as WebSocket,
+          new MessageEvent('message', { data: JSON.stringify(handoff()) }),
+        )
+      }
+    })
+    socket.emit({ schemaVersion: 1, type: 'resyncRequired', puzzleId, reason: 'gap' })
+    expect(injected).toBe(true)
+    expect(states.slice(1).every((state) => state.connection !== 'ready')).toBe(true)
+    await vi.waitFor(() => {
+      expect(h.sockets).toHaveLength(2)
+    })
+    const next = socketAt(h.sockets, 1)
+    next.open()
+    next.emit(handoff())
+    expect(h.client.getState().connection).toBe('ready')
+    unsubscribe()
+    h.client.disconnect()
+  })
+
+  it('does not display an older HTTP board while waiting for the replacement handoff', async () => {
+    const h = harness()
+    const socket = await h.start()
+    socket.emit(handoff())
+    const states: ReturnType<typeof h.client.getState>[] = []
+    const unsubscribe = h.client.subscribe((state) => states.push(state))
+    socket.emit(fixture.boardChanged)
+    await vi.waitFor(() => {
+      expect(h.sockets).toHaveLength(2)
+    })
+    for (const state of states.slice(1)) {
+      expect(state.game?.snapshot.boardVersion).toBe(fixture.confirmedSnapshot.boardVersion)
+      expect(state.connection).not.toBe('ready')
+    }
+    const next = socketAt(h.sockets, 1)
+    next.open()
+    next.emit({
+      ...handoff(),
+      snapshot: fixture.confirmedSnapshot,
+      watermark: fixture.confirmedSnapshot.boardVersion,
+      allowance: { limit: 5, used: 1, remaining: 4 },
+      ownTurn: null,
+      draftRevision: null,
+    })
+    expect(h.client.getState().game?.allowance).toEqual({ limit: 5, used: 1, remaining: 4 })
+    expect(h.client.getState().connection).toBe('ready')
+    unsubscribe()
+    h.client.disconnect()
   })
 
   it.each(['disconnect', 'board change'] as const)(
@@ -1262,7 +1846,7 @@ describe('versioned subscription and preview receipts', () => {
       expect(() => {
         h.client.preview(submitted)
       }).toThrow('not ready')
-      await expect(h.client.confirm()).rejects.toThrow('not ready')
+      await expect(h.client.save()).rejects.toThrow('not ready')
     },
   )
 
@@ -1316,7 +1900,7 @@ describe('versioned subscription and preview receipts', () => {
         expect(h.client.recoveredPreviewActionId()).toBe(action.actionId)
       } else {
         expect(h.client.provenDraft()).toBeNull()
-        await expect(h.client.confirm()).rejects.toThrow('not ready')
+        await expect(h.client.save()).rejects.toThrow('not ready')
       }
     },
   )
@@ -1423,7 +2007,7 @@ describe('versioned subscription and preview receipts', () => {
       } else {
         expect(h.client.provenDraft()).toBeNull()
         expect(h.client.recoveredPreviewActionId()).toBeNull()
-        await expect(h.client.confirm()).rejects.toThrow('not ready')
+        await expect(h.client.save()).rejects.toThrow('not ready')
       }
     },
   )
@@ -1459,7 +2043,7 @@ describe('versioned subscription and preview receipts', () => {
     next.open()
     next.emit(handoff([moved], 2))
     expect(h.client.provenDraft()).toBeNull()
-    await expect(h.client.confirm()).rejects.toThrow('not ready')
+    await expect(h.client.save()).rejects.toThrow('not ready')
   })
 
   it('confirms only the latest correlated receipt and retains its exact action and revision', async () => {
@@ -1469,16 +2053,16 @@ describe('versioned subscription and preview receipts', () => {
     expect(h.client.getState().connection).toBe('ready')
     h.client.preview(action)
     socket.emit(accepted(1, 1))
-    await expect(h.client.confirm()).rejects.toThrow('not ready')
+    await expect(h.client.save()).rejects.toThrow('not ready')
     socket.emit(accepted(0, 1))
     h.client.preview(action)
     socket.emit(accepted(0, 1))
-    await expect(h.client.confirm()).rejects.toThrow('not ready')
+    await expect(h.client.save()).rejects.toThrow('not ready')
     socket.emit(accepted(1, 2))
     const pending = deferred<Response>()
     h.setCommandReply(pending.promise)
-    const result = h.client.confirm()
-    expect(h.client.getState().pendingConfirm).toMatchObject({
+    const result = h.client.save()
+    expect(h.client.getState().pendingSave).toMatchObject({
       draftRevision: 2,
       actions: [action],
       turnRevision: turn.turnRevision,
@@ -1487,24 +2071,139 @@ describe('versioned subscription and preview receipts', () => {
       new Response(
         JSON.stringify({
           ...fixture.commandResult,
-          commandId: h.client.getState().pendingConfirm?.commandId,
+          commandId: h.client.getState().pendingSave?.commandId,
         }),
       ),
     )
     await result
   })
 
-  it('requires cancellation for a recovered draft and does not trust duplicate handoffs', async () => {
+  it('leaves a recovered draft unproven and does not trust duplicate handoffs', async () => {
     const h = harness()
     const socket = await h.start()
     socket.emit(handoff([action], 1))
     expect(() => {
       h.client.preview(action)
     }).toThrow('not ready')
-    await expect(h.client.confirm()).rejects.toThrow('not ready')
+    await expect(h.client.save()).rejects.toThrow('not ready')
     socket.emit(handoff())
     expect(h.client.getState().connection).not.toBe('ready')
   })
+
+  it('stops renewing after reload loses the proof for an acknowledged unsaved draft', async () => {
+    const owner = harness()
+    const ownerSocket = await owner.start()
+    ownerSocket.emit(handoff())
+    owner.client.preview(action)
+    ownerSocket.emit(accepted(0, 1))
+    expect(owner.client.provenDraft()).toEqual([action])
+    expect(owner.client.getState().pendingSave).toBeNull()
+    owner.client.disconnect()
+
+    const reloaded = harness()
+    reloaded.setGame({ ...current, ownTurn: turn })
+    const socket = await reloaded.start()
+    socket.emit(handoff([action], 1))
+    const sent = [...socket.sent]
+    for (let tick = 0; tick < 8; tick++) reloaded.client.heartbeat()
+    expect(socket.sent).toEqual(sent)
+    expect(reloaded.client.provenDraft()).toBeNull()
+    await expect(reloaded.client.save()).rejects.toThrow('not ready')
+
+    reloaded.setGame(current)
+    socket.emit({
+      schemaVersion: 1,
+      type: 'previewCleared',
+      puzzleId,
+      turnId: turn.turnId,
+      generation: turn.generation,
+      reason: 'expired',
+    })
+    await vi.waitFor(() => {
+      expect(reloaded.sockets).toHaveLength(2)
+    })
+    const next = socketAt(reloaded.sockets, 1)
+    next.open()
+    next.emit({ ...handoff(), ownTurn: null, draftRevision: null })
+    expect(reloaded.client.getState().game?.ownTurn).toBeNull()
+    expect(reloaded.client.getState().issue).toBeNull()
+    expect(reloaded.client.getState().game?.allowance).toEqual(current.allowance)
+    reloaded.client.disconnect()
+  })
+
+  it('renews an initializing and active owner while a sibling remains an observer', async () => {
+    const owner = harness()
+    const sibling = harness()
+    const ownerSocket = await owner.start()
+    const siblingSocket = await sibling.start()
+    ownerSocket.emit(handoff())
+    siblingSocket.emit(handoff())
+    const heartbeat = {
+      schemaVersion: 1,
+      type: 'heartbeat',
+      puzzleId,
+      turnId: turn.turnId,
+      generation: turn.generation,
+    }
+    owner.client.heartbeat()
+    expect(ownerSocket.sent.at(-1)).toEqual(heartbeat)
+    owner.client.preview(action)
+    owner.client.heartbeat()
+    expect(ownerSocket.sent.at(-1)).toEqual(heartbeat)
+    ownerSocket.emit(accepted(0, 1))
+    siblingSocket.emit(draftUpdated(1))
+    const observerSent = [...siblingSocket.sent]
+    for (let tick = 0; tick < 8; tick++) {
+      const sent = ownerSocket.sent.length
+      owner.client.heartbeat()
+      sibling.client.heartbeat()
+      expect(ownerSocket.sent).toHaveLength(sent + 1)
+      expect(ownerSocket.sent.at(-1)).toEqual(heartbeat)
+    }
+    expect(siblingSocket.sent).toEqual(observerSent)
+    expect(owner.client.provenDraft()).toEqual([action])
+    expect(sibling.client.provenDraft()).toBeNull()
+    owner.client.disconnect()
+    sibling.client.disconnect()
+  })
+
+  it.each(['same turn', 'puzzle', 'turn', 'generation', 'turn revision'] as const)(
+    'renews a restored pending save only for its own lease: %s',
+    async (match) => {
+      const h = harness()
+      const pending: ConfirmV2 = {
+        ...fixture.confirm,
+        schemaVersion: 1,
+        draftRevision: 1,
+        actions: [action],
+      }
+      const otherId = '00000000-0000-4000-8000-000000000099'
+      if (match === 'puzzle') pending.puzzleId = otherId
+      if (match === 'turn') pending.turnId = otherId
+      if (match === 'generation') pending.generation++
+      if (match === 'turn revision') pending.turnRevision++
+      h.client.restorePendingSave(pending)
+      const socket = await h.start()
+      socket.emit(handoff([action], 1))
+      expect(h.client.provenDraft()).toBeNull()
+      const sent = socket.sent.length
+      h.client.heartbeat()
+      expect(socket.sent).toHaveLength(sent + (match === 'same turn' ? 1 : 0))
+      expect(h.client.getState().pendingSave).toEqual(pending)
+      if (match === 'same turn') {
+        expect(socket.sent.at(-1)).toMatchObject({ type: 'heartbeat', turnId: turn.turnId })
+        h.setCommandReply(Promise.resolve(confirmed()))
+        await expect(h.client.save()).resolves.toMatchObject({ outcome: 'confirmed' })
+        const request = h.fetcher.mock.calls.find(
+          ([path]) => typeof path === 'string' && path.endsWith(`/turns/${turn.turnId}/save`),
+        )
+        const body = request?.[1]?.body
+        if (typeof body !== 'string') throw new Error('Missing save payload')
+        expect(JSON.parse(body)).toEqual(pending)
+      }
+      h.client.disconnect()
+    },
+  )
 
   it('resynchronizes on a receipt that reveals another tab changed the draft', async () => {
     const h = harness()
@@ -1513,7 +2212,7 @@ describe('versioned subscription and preview receipts', () => {
     h.client.preview(action)
     socket.emit(accepted(0, 2))
     expect(h.client.getState().connection).not.toBe('ready')
-    await expect(h.client.confirm()).rejects.toThrow()
+    await expect(h.client.save()).rejects.toThrow()
   })
 
   it('never treats a lost receipt or an old socket as acceptance', async () => {
@@ -1528,7 +2227,7 @@ describe('versioned subscription and preview receipts', () => {
     replacement.open()
     replacement.emit(handoff([action], 1))
     socket.emit(accepted(0, 1))
-    await expect(h.client.confirm()).rejects.toThrow('not ready')
+    await expect(h.client.save()).rejects.toThrow('not ready')
     expect(() => {
       h.client.preview(action)
     }).toThrow('not ready')
@@ -1561,8 +2260,8 @@ describe('versioned subscription and preview receipts', () => {
     expect(h.client.getState().issue).toBeNull()
     const response = deferred<Response>()
     h.setCommandReply(response.promise)
-    const pending = h.client.confirm()
-    expect(h.client.getState().pendingConfirm).toMatchObject({
+    const pending = h.client.save()
+    expect(h.client.getState().pendingSave).toMatchObject({
       draftRevision: 1,
       actions: [action],
     })
@@ -1570,7 +2269,7 @@ describe('versioned subscription and preview receipts', () => {
       new Response(
         JSON.stringify({
           ...fixture.commandResult,
-          commandId: h.client.getState().pendingConfirm?.commandId,
+          commandId: h.client.getState().pendingSave?.commandId,
         }),
       ),
     )
@@ -1610,7 +2309,6 @@ describe('versioned subscription and preview receipts', () => {
   })
 
   it.each([
-    'Forbidden piece overlap',
     'Group outside workspace',
     'Cannot join selected groups',
     'Not adjacent or outside snap tolerance',
@@ -1651,7 +2349,8 @@ describe('versioned subscription and preview receipts', () => {
     socket.emit(handoff())
     h.client.preview(action)
     socket.emit(accepted(0, 1))
-    h.client.preview(action, true)
+    h.client.preview(action)
+    h.client.recoverInterruptedPreview()
     socket.emit({
       schemaVersion: 1,
       type: 'preview.rejected',
@@ -1662,7 +2361,7 @@ describe('versioned subscription and preview receipts', () => {
       actionId: action.actionId,
       error: {
         code: 'INVALID_ACTION',
-        message: 'Forbidden piece overlap',
+        message: 'Group outside workspace',
         requestId: action.actionId,
         retryable: false,
       },
@@ -1671,6 +2370,57 @@ describe('versioned subscription and preview receipts', () => {
     await vi.waitFor(() => {
       expect(h.sockets).toHaveLength(2)
     })
+  })
+
+  it('drops buffered cursor samples while preserving previews and cursor departure', async () => {
+    const h = harness()
+    const socket = await h.start()
+    socket.emit(handoff())
+    socket.sent = []
+    socket.bufferedAmount = 1
+    h.client.sendCursor({ x: 12, y: 34 })
+    expect(socket.sent).toEqual([])
+    h.client.preview(action)
+    expect(socket.sent).toEqual([expect.objectContaining({ type: 'preview.submit' })])
+    h.client.sendCursor(null)
+    expect(socket.sent.at(-1)).toMatchObject({ type: 'cursor.update', position: null })
+    socket.bufferedAmount = 0
+    h.client.sendCursor({ x: 56, y: 78 })
+    expect(socket.sent.at(-1)).toMatchObject({
+      type: 'cursor.update',
+      position: { x: 56, y: 78 },
+    })
+    h.client.disconnect()
+  })
+
+  it('reuses immutable draft views without exposing changes to a later receipt', async () => {
+    const h = harness()
+    const socket = await h.start()
+    socket.emit(handoff())
+    h.client.preview(action)
+    socket.emit(accepted(0, 1))
+    const first = h.client.provenDraft('readonly')
+    expect(first).toEqual([action])
+    expect(h.client.provenDraft('readonly')).toBe(first)
+    expect(h.client.acknowledgedDraft('readonly')).toBe(first)
+    expect(Object.isFrozen(first)).toBe(true)
+    expect(Object.isFrozen(first?.[0]?.intendedTransform.translation)).toBe(true)
+    expect(() => first?.splice(0)).toThrow()
+    const copy = h.client.provenDraft()
+    copy?.splice(0)
+    expect(h.client.provenDraft('readonly')).toBe(first)
+    const moved = {
+      ...action,
+      intendedTransform: { ...action.intendedTransform, translation: { x: 100, y: 0 } },
+    }
+    h.client.preview(moved)
+    expect(h.client.provenDraft('readonly')).toBeNull()
+    expect(h.client.acknowledgedDraft('readonly')).toBe(first)
+    socket.emit({ ...accepted(1, 2), actions: [moved] })
+    expect(h.client.provenDraft('readonly')).toEqual([moved])
+    expect(h.client.provenDraft('readonly')).not.toBe(first)
+    expect(first).toEqual([action])
+    h.client.disconnect()
   })
 
   it('shows and clears scoped remote cursor presence without touching the draft', async () => {
@@ -1720,7 +2470,7 @@ describe('versioned subscription and preview receipts', () => {
         ),
       ),
     )
-    await expect(h.client.confirm()).rejects.toThrow('INVALID_ACTION')
+    await expect(h.client.save()).rejects.toThrow('INVALID_ACTION')
     await vi.waitFor(() => {
       expect(h.sockets).toHaveLength(2)
     })
@@ -1741,7 +2491,7 @@ describe('versioned subscription and preview receipts', () => {
       socket.emit(accepted(0, 1))
       const response = deferred<Response>()
       h.setCommandReply(response.promise)
-      const pending = h.client.confirm()
+      const pending = h.client.save()
       const changedGroup = fixture.boardChanged.groups[0]
       const unchangedGroup = current.snapshot.groups[1]
       if (!changedGroup || !unchangedGroup) throw new Error('Missing fixture group')
@@ -1776,7 +2526,7 @@ describe('versioned subscription and preview receipts', () => {
         ),
       )
       await expect(pending).rejects.toThrow('STALE_REVISION')
-      expect(h.client.getState().pendingConfirm).toBeNull()
+      expect(h.client.getState().pendingSave).toBeNull()
       if (order === 'before handoff') next.emit(recovered)
       else {
         await vi.waitFor(() => {
@@ -1800,7 +2550,7 @@ describe('versioned subscription and preview receipts', () => {
     socket.emit(accepted(0, 1))
     const response = deferred<Response>()
     h.setCommandReply(response.promise)
-    const pending = h.client.confirm()
+    const pending = h.client.save()
     socket.emit({ schemaVersion: 1, type: 'resyncRequired', puzzleId, reason: 'gap' })
     await vi.waitFor(() => {
       expect(h.sockets).toHaveLength(2)
@@ -1810,7 +2560,7 @@ describe('versioned subscription and preview receipts', () => {
     next.emit(handoff([action], 1))
     response.reject(new TypeError('connection lost'))
     await expect(pending).rejects.toThrow('connection lost')
-    expect(h.client.getState().pendingConfirm).not.toBeNull()
+    expect(h.client.getState().pendingSave).not.toBeNull()
     expect(() => {
       h.client.preview(action)
     }).toThrow('not ready')
@@ -2186,7 +2936,7 @@ describe('versioned subscription and preview receipts', () => {
       expect(() => {
         h.client.preview(action)
       }).toThrow('not ready')
-      await expect(h.client.confirm()).rejects.toThrow('not ready')
+      await expect(h.client.save()).rejects.toThrow('not ready')
     },
   )
 })

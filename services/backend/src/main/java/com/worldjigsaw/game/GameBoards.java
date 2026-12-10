@@ -111,17 +111,34 @@ public class GameBoards {
   /** The caller supplies an authenticated subject; quota and board use one database snapshot. */
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public Map<String, Object> currentFor(UUID subject) {
+    return readCurrent(subject, true);
+  }
+
+  /**
+   * Preview already owns its verified turn definition. Read fresh versions, memberships and quota
+   * in one snapshot without fetching/parsing that large immutable document. A definition change
+   * increments definition_version in the database; draft validation still checks that fence.
+   */
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+  public Map<String, Object> currentStateFor(UUID subject) {
+    return readCurrent(subject, false);
+  }
+
+  private Map<String, Object> readCurrent(UUID subject, boolean includeDefinition) {
     Instant now = clock.instant();
     LocalDate day = now.atZone(ZoneOffset.UTC).toLocalDate();
     var boards =
         jdbc.query(
-            "SELECT p.id, b.definition::text, b.definition_version, b.board_version, b.closes_at"
+            "SELECT p.id, b.definition_version, b.board_version, b.closes_at"
+                + (includeDefinition ? ", b.definition::text" : "")
                 + " FROM puzzles p JOIN game_boards b ON b.puzzle_id = p.id WHERE p.puzzle_day = ?",
             (rs, row) -> {
               try {
                 return new Board(
                     rs.getObject("id", UUID.class),
-                    mapper.readValue(rs.getString("definition"), Map.class),
+                    includeDefinition
+                        ? mapper.readValue(rs.getString("definition"), Map.class)
+                        : null,
                     rs.getLong("definition_version"),
                     rs.getLong("board_version"),
                     rs.getTimestamp("closes_at").toInstant());
@@ -178,7 +195,7 @@ public class GameBoards {
     result.put("day", day.toString());
     result.put("serverTime", now.toString());
     result.put("endsAt", board.closesAt().toString());
-    result.put("definition", board.definition());
+    if (includeDefinition) result.put("definition", board.definition());
     result.put("snapshot", snapshot);
     if (subject == null) {
       result.put("allowance", null);

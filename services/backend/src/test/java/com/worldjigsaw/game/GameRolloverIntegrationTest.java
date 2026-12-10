@@ -127,7 +127,7 @@ class GameRolloverIntegrationTest {
       NOW.set(Instant.parse("2026-11-07T23:59:45Z"));
       var pending =
           a.sendAsync(
-              postRequest(origin, cookieA, "/api/v1/game/turns/" + turnA + "/confirm", confirmA),
+              postRequest(origin, cookieA, "/api/v1/game/turns/" + turnA + "/save", confirmA),
               HttpResponse.BodyHandlers.ofString());
       JsonNode pinnedA = la.next(), pinnedB = lb.next();
       assertThat(pinnedA).isEqualTo(pinnedB);
@@ -177,7 +177,7 @@ class GameRolloverIntegrationTest {
     assertThat(changedA).isEqualTo(changedB);
     assertThat(changedA.path("available").booleanValue()).isTrue();
     assertThat(changedA.path("puzzleId").asText()).isEqualTo(nextPuzzle);
-    JsonNode late = post(b, origin, cookieB, "/api/v1/game/turns/" + turnB + "/confirm", confirmB);
+    JsonNode late = post(b, origin, cookieB, "/api/v1/game/turns/" + turnB + "/save", confirmB);
     assertThat(late.path("outcome").asText()).isEqualTo("rejected");
     assertThat(late.path("error").path("code").asText()).isEqualTo("PUZZLE_CLOSED");
     assertThat(

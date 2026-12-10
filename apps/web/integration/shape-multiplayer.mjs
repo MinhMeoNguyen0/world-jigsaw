@@ -1,17 +1,25 @@
 import assert from 'node:assert/strict'
 import { expect } from '@playwright/test'
-import { confirm, svgTransform } from './board-helpers.mjs'
-import { checkBoard, move, source, withPlayers } from './fixed-shape-helpers.mjs'
+import { expectPeerPreviews, ready } from './board-helpers.mjs'
+import {
+  checkBoard,
+  expectPixels,
+  move,
+  pieceId,
+  source,
+  withPlayers,
+} from './fixed-shape-helpers.mjs'
 
-await withPlayers(async (owner, peer) => {
+await withPlayers(async (owner, peer, ownerWire, peerWire) => {
   const before = await checkBoard(owner)
   assert.deepEqual(await checkBoard(peer), before)
-  await move(owner, peer)
-  const [action] = await confirm(owner, 1, 1)
-  await expect(peer.locator(`[data-group-id="${source.groupId}"]`)).toHaveAttribute(
-    'transform',
-    svgTransform(action.intendedTransform),
-  )
+  const preview = await move(owner, peer, ownerWire, peerWire)
+  const action = preview.action
+  await expect.poll(() => peerWire.snapshot?.boardVersion).toBe(before.boardVersion + 1)
+  await expectPeerPreviews(peerWire, [])
+  await ready(peer, false)
+  assert.deepEqual(peerWire.pose(pieceId), action.intendedTransform)
+  await expectPixels(peer, preview.point, preview.pixels)
   const after = await checkBoard(peer)
   assert.equal(after.boardVersion, before.boardVersion + 1)
   assert.deepEqual(
@@ -19,5 +27,7 @@ await withPlayers(async (owner, peer) => {
     action.intendedTransform,
   )
   assert.deepEqual(await checkBoard(owner), after)
-  console.log('Both players retained all imported outlines through preview and confirmation')
+  console.log(
+    'Both Canvas players retained the fixed definition and visible piece pose through motion and automatic saving',
+  )
 })

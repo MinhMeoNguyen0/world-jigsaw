@@ -1,3 +1,4 @@
+import { classicSeam } from './classic-tab.ts'
 import { ribbonJunction, ribbonSeam } from './offset-ribbon.ts'
 import { createHash } from 'node:crypto'
 import type {
@@ -20,7 +21,7 @@ export interface Options {
   image: string
   definitionVersion?: number
   placedPieces?: number
-  layout?: 'tray' | 'surround' | 'balanced' | 'expanded' | 'compact' | 'offset-ribbon'
+  layout?: 'tray' | 'surround' | 'balanced' | 'expanded' | 'compact' | 'offset-ribbon' | 'classic'
 }
 export interface GeneratedBoard {
   definition: Definition
@@ -122,9 +123,10 @@ function localSegments(segments: ContourSegment[], origin: Point): Edge['segment
 
 export function generate(options: Options): GeneratedBoard {
   const { seed, columns, rows, width, height, image } = options
-  const layout = options.layout ?? 'offset-ribbon'
+  const layout = options.layout ?? 'classic'
   const ribbon = layout === 'offset-ribbon'
-  const compact = layout === 'compact' || ribbon
+  const classic = layout === 'classic'
+  const compact = layout === 'compact' || ribbon || classic
   const expanded = layout === 'expanded'
   const surroundLayout = layout !== 'tray'
   const generatorVersion = {
@@ -134,6 +136,7 @@ export function generate(options: Options): GeneratedBoard {
     expanded: EXPANDED_VERSION,
     compact: COMPACT_VERSION,
     'offset-ribbon': 'world-jigsaw-grid-10',
+    classic: 'world-jigsaw-grid-11',
   }[layout]
   const version = options.definitionVersion ?? (ribbon ? 2 : 1),
     placed = options.placedPieces ?? 0
@@ -221,12 +224,14 @@ export function generate(options: Options): GeneratedBoard {
         if (!segments) {
           segments = !inside
             ? [{ kind: 'line', to: end }]
-            : ribbon
-              ? ribbonSeam(start, end, key, [reference, center(nr, nc)])
-              : seam(start, end, key, depth)
+            : classic
+              ? classicSeam(start, end, key, [reference, center(nr, nc)])
+              : ribbon
+                ? ribbonSeam(start, end, key, [reference, center(nr, nc)])
+                : seam(start, end, key, depth)
           if (inside) shared.set(key, segments)
         }
-        if (ribbon) {
+        if (ribbon || classic) {
           // At any quarter turn the entire cubic fits within this control hull.
           for (const segment of segments) {
             const hull =
@@ -271,14 +276,28 @@ export function generate(options: Options): GeneratedBoard {
       (2 * maxRadius + 2) / 0.88,
     ),
   )
-  // Match the reviewed inset picture: a separate central play surface surrounds it.
-  const marginX = Math.round(width * (expanded ? 0.65 : 0.35)),
-    marginY = Math.round(height * (expanded ? 0.65 : 0.3666666667))
+  // Classic boards keep only a narrow working margin around the image.
+  const marginX = Math.round(width * (classic ? 0.04 : expanded ? 0.65 : 0.35)),
+    marginY = Math.round(height * (classic ? 0.04 : expanded ? 0.65 : 0.3666666667))
   const halfX = Math.ceil((width / 2 + marginX) / step),
     halfY = Math.max(
       Math.ceil((height / 2 + marginY) / step),
       layout === 'balanced' || expanded ? halfX : 0,
     )
+  if (classic) {
+    const spacing = Math.ceil(Math.max(width / columns, height / rows) * 1.35)
+    for (let i = 0; i < pieces.length; i++) {
+      const slot = Math.floor(i / 2),
+        row = slot % rows,
+        column = Math.floor(slot / rows)
+      surround.push(
+        point(
+          Math.round(i % 2 === 0 ? -spacing * (column + 0.75) : width + spacing * (column + 0.75)),
+          Math.round(height / 2 + (((row + 0.5 - rows / 2) * height) / rows) * 1.24),
+        ),
+      )
+    }
+  }
   let ring = 1
   while (surround.length < pieces.length) {
     const x = halfX + ring,
@@ -313,15 +332,16 @@ export function generate(options: Options): GeneratedBoard {
         }
     ring++
   }
+  const workspacePadding = classic ? Math.ceil(maxRadius + cellSize * 0.12) : step
   const workspace = surroundLayout
     ? {
         min: point(
-          Math.min(0, ...surround.map((p) => p.x)) - step,
-          Math.min(0, ...surround.map((p) => p.y)) - step,
+          Math.min(0, ...surround.map((p) => p.x)) - workspacePadding,
+          Math.min(0, ...surround.map((p) => p.y)) - workspacePadding,
         ),
         max: point(
-          Math.max(width, ...surround.map((p) => p.x)) + step,
-          Math.max(height, ...surround.map((p) => p.y)) + step,
+          Math.max(width, ...surround.map((p) => p.x)) + workspacePadding,
+          Math.max(height, ...surround.map((p) => p.y)) + workspacePadding,
         ),
       }
     : {

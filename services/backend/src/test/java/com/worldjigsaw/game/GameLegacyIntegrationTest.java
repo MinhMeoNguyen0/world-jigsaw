@@ -150,7 +150,7 @@ class GameLegacyIntegrationTest {
             .put("generation", 0);
     confirm.putArray("actions").add(action);
     JsonNode unsupported =
-        post(client, origin, cookie, "/api/v1/game/turns/" + turnId + "/confirm", confirm, 400);
+        post(client, origin, cookie, "/api/v1/game/turns/" + turnId + "/save", confirm, 400);
     assertThat(unsupported.path("error").path("message").asText())
         .isEqualTo("UNSUPPORTED_LEGACY_ORIENTATION");
     JsonNode after = get(client, origin, cookie);

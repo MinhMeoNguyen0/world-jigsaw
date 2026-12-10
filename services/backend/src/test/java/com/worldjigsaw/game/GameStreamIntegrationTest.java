@@ -262,7 +262,7 @@ class GameStreamIntegrationTest {
     ArrayNode actions = confirm.putArray("actions");
     latest.values().forEach(actions::add);
     HttpRequest save =
-        postRequest(origin + "/api/v1/game/turns/" + idB + "/confirm", origin, cookieB, confirm);
+        postRequest(origin + "/api/v1/game/turns/" + idB + "/save", origin, cookieB, confirm);
     var discardedReply = b.sendAsync(save, HttpResponse.BodyHandlers.ofString());
     assertPreview(la.next(), idB);
     assertPreview(lb.next(), idB);
@@ -278,7 +278,7 @@ class GameStreamIntegrationTest {
     assertSchema("CommandResult", saved);
     assertThat(saved.path("outcome").asText()).isEqualTo("confirmed");
     assertThat(saved.path("allowance").path("used").intValue()).isEqualTo(2);
-    assertThat(post(b, origin + "/api/v1/game/turns/" + idB + "/confirm", origin, cookieB, confirm))
+    assertThat(post(b, origin + "/api/v1/game/turns/" + idB + "/save", origin, cookieB, confirm))
         .isEqualTo(saved);
     discardedReply.get(5, TimeUnit.SECONDS);
 
@@ -336,7 +336,7 @@ class GameStreamIntegrationTest {
       var savePlacement =
           a.sendAsync(
               postRequest(
-                  origin + "/api/v1/game/turns/" + turnId + "/confirm", origin, cookieA, placement),
+                  origin + "/api/v1/game/turns/" + turnId + "/save", origin, cookieA, placement),
               HttpResponse.BodyHandlers.ofString());
       assertPreview(la.next(), turnId);
       assertPreview(lb.next(), turnId);
@@ -389,7 +389,7 @@ class GameStreamIntegrationTest {
     var otherSave =
         b.sendAsync(
             postRequest(
-                origin + "/api/v1/game/turns/" + concurrentIdB + "/confirm",
+                origin + "/api/v1/game/turns/" + concurrentIdB + "/save",
                 origin,
                 cookieB,
                 otherConfirm),
@@ -436,6 +436,8 @@ class GameStreamIntegrationTest {
     assertThat(recovered.path("snapshot")).isEqualTo(after.path("snapshot"));
     assertThat(recovered.path("previews")).isEmpty();
     versionedSameSessionFence(origin, puzzle, after.path("snapshot"));
+    streamedSameIdentityDrafts(
+        origin, puzzle, get(a, origin + "/api/v1/game/current", cookieA).path("snapshot"));
     sa.sendClose(WebSocket.NORMAL_CLOSURE, "done").get();
     sc.sendClose(WebSocket.NORMAL_CLOSURE, "done").get();
   }
@@ -575,8 +577,7 @@ class GameStreamIntegrationTest {
     stale.set("actions", ack.path("actions"));
     var rejected =
         client.send(
-            postRequest(
-                origin + "/api/v1/game/turns/" + turnId + "/confirm", origin, cookie, stale),
+            postRequest(origin + "/api/v1/game/turns/" + turnId + "/save", origin, cookie, stale),
             HttpResponse.BodyHandlers.ofString());
     assertThat(rejected.statusCode()).isEqualTo(409);
     assertThat(mapper.readTree(rejected.body()).path("error").path("code").asText())
@@ -590,19 +591,206 @@ class GameStreamIntegrationTest {
     ObjectNode confirm = stale.deepCopy();
     confirm.put("commandId", UUID.randomUUID().toString()).put("draftRevision", 3);
     JsonNode result =
-        post(client, origin + "/api/v1/game/turns/" + turnId + "/confirm", origin, cookie, confirm);
+        post(client, origin + "/api/v1/game/turns/" + turnId + "/save", origin, cookie, confirm);
     assertThat(result.path("outcome").asText()).isEqualTo("confirmed");
     assertThat(result.path("allowance").path("used").intValue()).isEqualTo(1);
     assertThat(
             post(
-                client,
-                origin + "/api/v1/game/turns/" + turnId + "/confirm",
-                origin,
-                cookie,
-                confirm))
+                client, origin + "/api/v1/game/turns/" + turnId + "/save", origin, cookie, confirm))
         .isEqualTo(result);
     a.sendClose(WebSocket.NORMAL_CLOSURE, "done").get();
     b.sendClose(WebSocket.NORMAL_CLOSURE, "done").get();
+  }
+
+  private void streamedSameIdentityDrafts(String origin, String puzzle, JsonNode snapshot)
+      throws Exception {
+    HttpClient client = HttpClient.newHttpClient();
+    String cookie = cookie(client, URI.create(origin + "/api/v1/session"), origin);
+    String otherCookie = cookie(client, URI.create(origin + "/api/v1/session"), origin);
+    JsonNode turn = post(client, origin + "/api/v1/game/turns", origin, cookie, begin(puzzle));
+    String turnId = turn.path("turnId").asText();
+    URI uri = URI.create("ws://127.0.0.1:" + port + "/api/v1/game/stream");
+    Listener first = new Listener(),
+        second = new Listener(),
+        legacy = new Listener(),
+        other = new Listener();
+    WebSocket a =
+        client
+            .newWebSocketBuilder()
+            .header("Origin", origin)
+            .header("Cookie", cookie)
+            .buildAsync(uri, first)
+            .get();
+    WebSocket b =
+        client
+            .newWebSocketBuilder()
+            .header("Origin", origin)
+            .header("Cookie", cookie)
+            .buildAsync(uri, second)
+            .get();
+    WebSocket old =
+        client
+            .newWebSocketBuilder()
+            .header("Origin", origin)
+            .header("Cookie", cookie)
+            .buildAsync(uri, legacy)
+            .get();
+    WebSocket outside =
+        client
+            .newWebSocketBuilder()
+            .header("Origin", origin)
+            .header("Cookie", otherCookie)
+            .buildAsync(uri, other)
+            .get();
+    try {
+      ObjectNode subscribe =
+          mapper
+              .createObjectNode()
+              .put("schemaVersion", 1)
+              .put("type", "subscribe.v2")
+              .put("puzzleId", puzzle)
+              .putNull("afterBoardVersion");
+      ObjectNode capable = subscribe.deepCopy().put("includeDraftUpdates", true);
+      send(a, capable);
+      send(b, capable);
+      send(old, subscribe);
+      send(outside, capable);
+      assertThat(first.next().path("ownTurn").path("turnId").asText()).isEqualTo(turnId);
+      assertThat(second.next().path("ownTurn").path("turnId").asText()).isEqualTo(turnId);
+      legacy.next();
+      assertThat(other.next().path("ownTurn").isNull()).isTrue();
+
+      JsonNode group = null;
+      for (JsonNode candidate : snapshot.path("groups"))
+        if (candidate.path("pieceIds").size() == 1
+            && !candidate.path("finalPosition").asBoolean()) {
+          group = candidate;
+          break;
+        }
+      assertThat(group).isNotNull();
+      String actionId = UUID.randomUUID().toString();
+      for (int sequence = 0; sequence < 20; sequence++) {
+        String submissionId = UUID.randomUUID().toString();
+        ObjectNode submission =
+            preview(puzzle, turnId, 0, sequence, action(actionId, group, sequence + 1, 0));
+        if (sequence != 19) submission.put("submissionId", submissionId);
+        send(a, submission);
+        assertPreview(first.next(), turnId);
+        JsonNode ack = first.next();
+        assertSchema("PreviewAcceptedV2", ack);
+        assertThat(ack.path("sequence").intValue()).isEqualTo(sequence);
+        JsonNode update = second.next();
+        assertSchema("DraftUpdated", update);
+        assertThat(update.path("type").asText()).isEqualTo("draft.updated");
+        assertThat(update.path("turnId").asText()).isEqualTo(turnId);
+        assertThat(update.path("generation").intValue()).isZero();
+        assertThat(update.path("turnRevision").intValue()).isZero();
+        assertThat(update.path("draftRevision").intValue()).isEqualTo(sequence + 1);
+        assertThat(update.path("nextSequence").intValue()).isEqualTo(sequence + 1);
+        assertThat(update.path("actions")).isEqualTo(ack.path("actions"));
+        if (sequence != 19)
+          assertThat(update.path("lastSubmissionId").asText()).isEqualTo(submissionId);
+        else assertThat(update.has("lastSubmissionId")).isFalse();
+        assertPreview(second.next(), turnId);
+        assertPreview(other.next(), turnId);
+        if (sequence == 0)
+          assertThat(legacy.next().path("type").asText()).isEqualTo("resyncRequired");
+      }
+
+      // Atomic handoffs match the last notification; another identity gets no private draft event.
+      send(b, capable);
+      JsonNode handoff = second.next();
+      assertSchema("SubscribedV2", handoff);
+      assertThat(handoff.path("draftRevision").intValue()).isEqualTo(20);
+      assertThat(handoff.path("nextSequence").intValue()).isEqualTo(20);
+      assertThat(handoff.has("lastSubmissionId")).isFalse();
+      send(outside, capable);
+      assertSchema("SubscribedV2", other.next());
+      send(old, subscribe);
+      assertThat(legacy.next().path("draftRevision").intValue()).isEqualTo(20);
+
+      // Both sockets share the turn's sequence fence even while neither is forced to reconnect.
+      send(b, preview(puzzle, turnId, 0, 19, action(actionId, group, 0, 0)));
+      JsonNode stale = second.next();
+      assertThat(stale.path("type").asText()).isEqualTo("preview.rejected");
+      assertThat(stale.path("error").path("code").asText()).isEqualTo("INVALID_ACTION");
+      String submissionId = UUID.randomUUID().toString();
+      send(
+          b,
+          preview(puzzle, turnId, 0, 20, action(actionId, group, 0, 0))
+              .put("submissionId", submissionId));
+      assertPreview(second.next(), turnId);
+      JsonNode accepted = second.next();
+      assertSchema("PreviewAcceptedV2", accepted);
+      JsonNode update = first.next();
+      assertSchema("DraftUpdated", update);
+      assertThat(update.path("lastSubmissionId").asText()).isEqualTo(submissionId);
+      assertThat(update.path("actions")).isEqualTo(accepted.path("actions"));
+      assertThat(update.path("draftRevision").intValue()).isEqualTo(21);
+      assertThat(update.path("nextSequence").intValue()).isEqualTo(21);
+      assertPreview(first.next(), turnId);
+      assertThat(legacy.next().path("type").asText()).isEqualTo("resyncRequired");
+      assertPreview(other.next(), turnId);
+
+      ObjectNode undo =
+          request(puzzle, turnId, 0, 0).put("actionId", actionId).put("draftRevision", 20);
+      var staleUndo =
+          client.send(
+              postRequest(origin + "/api/v1/game/turns/" + turnId + "/undo", origin, cookie, undo),
+              HttpResponse.BodyHandlers.ofString());
+      assertThat(staleUndo.statusCode()).isEqualTo(409);
+      assertThat(mapper.readTree(staleUndo.body()).path("error").path("code").asText())
+          .isEqualTo("STALE_REVISION");
+      ObjectNode confirm =
+          mapper
+              .createObjectNode()
+              .put("schemaVersion", 1)
+              .put("puzzleId", puzzle)
+              .put("turnId", turnId)
+              .put("generation", 0)
+              .put("turnRevision", 0)
+              .put("draftRevision", 20)
+              .put("commandId", UUID.randomUUID().toString());
+      confirm.set("actions", accepted.path("actions"));
+      var staleConfirm =
+          client.send(
+              postRequest(
+                  origin + "/api/v1/game/turns/" + turnId + "/save", origin, cookie, confirm),
+              HttpResponse.BodyHandlers.ofString());
+      assertThat(staleConfirm.statusCode()).isEqualTo(409);
+      assertThat(
+              get(client, origin + "/api/v1/game/current", cookie)
+                  .path("allowance")
+                  .path("used")
+                  .intValue())
+          .isZero();
+      confirm.put("draftRevision", 21).put("commandId", UUID.randomUUID().toString());
+      JsonNode result =
+          post(client, origin + "/api/v1/game/turns/" + turnId + "/save", origin, cookie, confirm);
+      assertThat(result.path("outcome").asText()).isEqualTo("confirmed");
+      assertThat(result.path("allowance").path("limit").intValue()).isEqualTo(5);
+      assertThat(result.path("allowance").path("used").intValue()).isEqualTo(1);
+      assertThat(
+              post(
+                  client,
+                  origin + "/api/v1/game/turns/" + turnId + "/save",
+                  origin,
+                  cookie,
+                  confirm))
+          .isEqualTo(result);
+      assertPreview(first.next(), turnId);
+      assertThat(first.next().path("type").asText()).isEqualTo("boardChanged");
+      assertThat(first.next().path("type").asText()).isEqualTo("resyncRequired");
+      assertPreview(second.next(), turnId);
+      assertThat(second.next().path("type").asText()).isEqualTo("boardChanged");
+      assertThat(second.next().path("type").asText()).isEqualTo("resyncRequired");
+      assertPreview(other.next(), turnId);
+      assertThat(other.next().path("type").asText()).isEqualTo("boardChanged");
+      assertClear(other.next(), turnId, "confirmed");
+    } finally {
+      for (WebSocket socket : java.util.List.of(a, b, old, outside))
+        socket.sendClose(WebSocket.NORMAL_CLOSURE, "done").get();
+    }
   }
 
   private JsonNode findGroup(JsonNode snapshot, String id) {

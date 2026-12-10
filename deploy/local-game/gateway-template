@@ -6,7 +6,7 @@ import sys
 
 template = (Path(__file__).resolve().parents[1] / "public-beta/nginx.conf.template").read_text()
 admission = '    auth_basic "World Jigsaw beta";\n    auth_basic_user_file /run/secrets/invites;\n'
-if template.count(admission) != 1 or template.count("${WJ_PUBLIC_HOST}") != 2:
+if template.count(admission) != 1 or template.count("${WJ_PUBLIC_HOST}") != 3:
     sys.exit("Gateway template changed; review the local rendering before installation.")
 
 # Keep the route allowlist, TLS checks, header filtering and resource limits.

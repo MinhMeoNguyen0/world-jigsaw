@@ -56,6 +56,7 @@ test('offset ribbon preserves the study profile and straight frame on a daily bo
     width: 1200000,
     height: 800000,
     seed: 'ribbon-proof',
+    layout: 'offset-ribbon',
     image: 'fixture://original-landscape',
   })
   assert.equal(definition.definitionVersion, 2)

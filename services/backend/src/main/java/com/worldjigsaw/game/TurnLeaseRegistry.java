@@ -116,6 +116,13 @@ class TurnLeaseRegistry {
     return info(turn);
   }
 
+  synchronized void requireUnreserved(UUID puzzle, Set<UUID> groups) {
+    sweep();
+    for (UUID group : groups)
+      if (groupOwners.containsKey(new Key(puzzle, group)))
+        throw error("PIECE_BUSY", "Someone is moving these pieces");
+  }
+
   /** Releases only newly acquired groups not referenced by any accepted action. */
   synchronized Info releaseUnused(UUID subject, UUID turnId, long generation, Set<UUID> groups) {
     Turn turn = active(subject, turnId, generation);

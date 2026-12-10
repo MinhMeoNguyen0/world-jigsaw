@@ -1,18 +1,10 @@
 # Development
 
-[Start here](../README.md) · [Architecture](ARCHITECTURE.md) · [Operations](OPERATIONS.md)
-
-## Prerequisites
-
-- Node and pnpm at the versions pinned in [`.nvmrc`](../.nvmrc) and
-  [`package.json`](../package.json); JDK 21 for both Java services.
-- Docker with Compose for PostgreSQL and integration tests. Existing PostgreSQL instances
-  also work if game and chat use separate databases and credentials.
-- A POSIX shell and `curl`; on Windows, use WSL. The development browser runs on the same computer.
+Use Node/pnpm from [`.nvmrc`](../.nvmrc) and [`package.json`](../package.json), JDK 21 and Docker
+with Compose. Gradle downloads the pinned Java dependencies; no Spring Boot installation is needed.
+Commands start at the repository root and use a POSIX shell unless marked PowerShell.
 
 ## Start the game
-
-From the repository root:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -20,8 +12,8 @@ docker compose up -d postgres chat-postgres
 docker compose ps
 ```
 
-Wait for both databases to become healthy. On a **new game database**, generate an original-landscape
-board for today and start the game in terminal 1:
+Wait for both databases to be healthy. On a **new game database**, generate today's board and start
+the backend in terminal 1:
 
 ```sh
 BOARD_DAY=$(date -u +%F)
@@ -32,37 +24,47 @@ cd services/backend
 ./gradlew bootRun --args="--game-import-day=$BOARD_DAY --game-import-file=/tmp/world-jigsaw-board.json"
 ```
 
-For a normal restart, run `./gradlew bootRun` without import arguments.
-Import refuses an existing date or conflicting puzzle ID. Never reset an existing board to get past
-that refusal. Every later UTC day needs a new board; see [Daily boards](#daily-boards).
+For an existing database, use `./gradlew bootRun` without import arguments. Import refuses an existing
+date or conflicting puzzle ID; preserve that board. Each later UTC day needs a [new board](#daily-boards).
 
-In terminal 2, from the repository root:
+Start chat in terminal 2, then the web app in terminal 3, each from the repository root:
 
 ```sh
 cd services/chat
 ./gradlew run
 ```
 
-In terminal 3, from the repository root:
-
 ```sh
 pnpm dev
 ```
 
-Open **http://127.0.0.1:5173**. Keep the same hostname throughout the session because the cookie is
-host-only. Vite forwards game HTTP/WebSocket requests to port 8080 and chat HTTP/SSE to port 8081.
-Separate browser profiles provide separate local identities; separate installations have separate data.
+Open **http://127.0.0.1:5173** on the same computer. Keep that hostname: cookies are host-only.
+Vite proxies game HTTP/WebSocket to 8080 and chat HTTP/SSE to 8081. Separate browser profiles have
+separate identities; separate installations have separate data.
 
-## Configuration and recovery
+On Windows, after starting the databases, normal restarts use three PowerShell terminals:
 
-| Service           | Defaults                                                            | Overrides                                                                           |
-| ----------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Game database     | `localhost:5432/worldjigsaw`, user/password `worldjigsaw`           | `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` |
-| Chat database     | `localhost:5433/worldjigsaw_chat`, user/password `worldjigsaw_chat` | `CHAT_DATABASE_URL`, `CHAT_DATABASE_USER`, `CHAT_DATABASE_PASSWORD`                 |
-| Game / chat ports | `8080` / `8081`                                                     | `SERVER_PORT` / `CHAT_PORT`; also set chat's `GAME_PORT` if game moves              |
+```powershell
+.\services\backend\gradlew.bat -p services/backend bootRun
+.\services\chat\gradlew.bat -p services/chat run
+pnpm.cmd dev
+```
 
-Database URLs use the `jdbc:postgresql://` prefix. These credentials are local examples only.
-Changing ports also requires updating the corresponding local proxy targets.
+These reuse today's imported board. Stop apps with Ctrl+C and databases with `docker compose stop`.
+Saved moves and durable Undo receipts survive; drafts, cursors and chat do not. `down -v` deletes database volumes.
+Keep one game writer per database and preserve its lock; see [Operations](OPERATIONS.md).
+
+## Configuration and troubleshooting
+
+| Service     | Local defaults                                                      | Environment overrides                                                               |
+| ----------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Game DB     | `localhost:5432/worldjigsaw`; user/password `worldjigsaw`           | `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` |
+| Chat DB     | `localhost:5433/worldjigsaw_chat`; user/password `worldjigsaw_chat` | `CHAT_DATABASE_URL`, `CHAT_DATABASE_USER`, `CHAT_DATABASE_PASSWORD`                 |
+| Game / chat | Ports `8080` / `8081`                                               | `SERVER_PORT` / `CHAT_PORT`; chat also needs `GAME_PORT` if game moves              |
+
+Database URLs begin `jdbc:postgresql://`. Existing PostgreSQL also works with separate game/chat
+databases and credentials. Changed ports need matching [Vite proxy targets](../apps/web/vite.config.ts).
+These defaults are local only.
 
 ```sh
 curl -fsS http://127.0.0.1:8080/actuator/health
@@ -71,60 +73,53 @@ curl -fsS http://127.0.0.1:8081/api/v1/chat/config
 curl -fsS http://127.0.0.1:5173/api/v1/game/current
 ```
 
-If a service fails, check its terminal output, database health and port conflicts. If the page has no
-puzzle, check today's **UTC** date and import status. `PUZZLE_UNAVAILABLE` is expected without today's
-board. If chat fails, check both Java services and reconnect. Health alone does not prove gameplay.
-
-Stop each application with Ctrl+C; `docker compose stop` stops the development databases.
-Normal restart preserves confirmed moves. Drafts, cursors and chat messages are temporary.
-Never use `down -v` on data you need. One game database needs one active writer on one host; keep
-its local writer lock intact and stop the old process before replacing it.
+Check service output, database health and port conflicts first. `PUZZLE_UNAVAILABLE` means today's
+UTC board is missing. Chat needs both Java services; reconnect after fixing them. Health is not a
+gameplay check.
 
 ## Daily boards
 
-The generator emits `{ definition, snapshot }` JSON. The same inputs and generator version produce
-the same IDs and geometry. Use a unique day-specific seed for each new day and retain the output.
-The default is the Offset ribbon cut; dimensions are integer thousandths of puzzle units, not pixels.
-Use 60 pieces normally, at most 80. `--placed-pieces` changes the starting snapshot, not puzzle identity.
+The generator emits `{ definition, snapshot }`; identical inputs/version give identical IDs and
+geometry. Use a distinct day-specific seed, retain the output and do not overwrite checked-in fixtures.
+Use 48–60 pieces (maximum 80). The default classic layout uses grid-11 contours, close side trays and a smaller board margin. Explicit legacy layouts still reproduce issued puzzles.
+Dimensions are integer thousandths of puzzle units; `--placed-pieces` changes placement, not identity.
 
-The start command above generates an original landscape board with all pieces outside the surface.
-`fixture://original-landscape` maps to the bundled SVG. Legacy `fixture://hoi-an-generated` maps to
-Sao Beach and requires the [asset rights review](../apps/web/public/hoi-an-generated.NOTICE.md).
-Do not overwrite checked-in fixture JSON to provision a day.
+`fixture://original-landscape` uses the bundled SVG. The legacy `fixture://hoi-an-generated` resolves
+to Sao Beach; review that asset's rights separately. The [Hoi An notice](../apps/web/public/hoi-an-generated.NOTICE.md)
+continues to apply to `hoi-an-generated.png`.
 
-Import a new board with the same startup arguments and its own UTC date. Alternatively, configure
-`worldjigsaw.schedule.directory`: publish complete `YYYY-MM-DD.json` files by atomic rename into a
-read-only mounted schedule. The writer checks today and tomorrow every minute and preserves existing
-days. The packet's equivalent setting is `WJ_SCHEDULE_DIR`.
-
-Legacy layout flags remain for fixtures: `tray`, `surround`, `balanced`, `expanded`, `compact`;
-`offset-ribbon` is the current default. See [generator source](../packages/generator/src/cli.ts) and
-[fixtures](../packages/generator/fixtures). Issued geometry needs the separate
-[maintenance procedure](OPERATIONS.md#revise-an-issued-cut), not a new import.
+Import each date with the startup arguments above. For scheduled imports, set
+`worldjigsaw.schedule.directory` and atomically rename complete `YYYY-MM-DD.json` files into its
+read-only mount. The writer checks today/tomorrow every minute and preserves existing days.
+The [deployment packet](../deploy/public-beta/README.md#start-and-supply-days) uses `WJ_SCHEDULE_DIR`.
+Legacy fixture layouts (`tray`, `surround`, `balanced`, `expanded`, `compact`, `offset-ribbon`)
+remain in the [CLI](../packages/generator/src/cli.ts). Changing an issued cut needs [maintenance](OPERATIONS.md#revise-an-issued-cut).
 
 ## Checks
 
-Run from the repository root:
+| Command from repository root                         | Coverage                                                         |
+| ---------------------------------------------------- | ---------------------------------------------------------------- |
+| `pnpm typecheck` / `pnpm lint`                       | TypeScript / web lint                                            |
+| `pnpm format:check`                                  | Formatting (`pnpm format` rewrites files)                        |
+| `pnpm test` / `pnpm build`                           | Contract, generator, rules and web unit tests / production build |
+| `pnpm test:e2e` / `pnpm check`                       | Build + browser smoke tests / all preceding JS checks            |
+| `services/backend/gradlew -p services/backend build` | Backend formatting and tests                                     |
+| `services/chat/gradlew -p services/chat build`       | Chat formatting and tests                                        |
 
-| Command                                              | Purpose                                                     |
-| ---------------------------------------------------- | ----------------------------------------------------------- |
-| `pnpm typecheck` / `pnpm lint`                       | TypeScript / web lint                                       |
-| `pnpm format:check`                                  | Formatting; `pnpm format` rewrites files                    |
-| `pnpm test`                                          | Contract, generator, rules and web unit tests               |
-| `pnpm build`                                         | Web production build                                        |
-| `pnpm test:e2e`                                      | Build and Playwright smoke tests                            |
-| `pnpm check`                                         | Typecheck, lint, format, unit tests and browser smoke tests |
-| `services/backend/gradlew -p services/backend build` | Game formatting and tests                                   |
-| `services/chat/gradlew -p services/chat build`       | Chat formatting and tests                                   |
+Install Chromium with `pnpm --filter @world-jigsaw/web exec playwright install chromium`.
+Use `gradlew.bat` on Windows and `spotlessApply` for Java formatting. Backend Testcontainers tests need
+Docker; run heavy JVM/browser jobs sequentially on small machines.
 
-Install Chromium for browser tests with `pnpm --filter @world-jigsaw/web exec playwright install chromium`.
-Java database tests use Testcontainers and need Docker. Run heavy JVM/browser jobs one at a time on
-small machines. For Java formatting, replace `build` with `spotlessApply`.
+`pnpm --filter @world-jigsaw/web test:integration` changes the board and spends test moves. Start a
+**disposable** game/chat/web stack with `hoi-an-expanded-60.json` at board version zero. Set
+`WORLD_JIGSAW_TEST_ORIGIN` to its loopback frontend (default `http://127.0.0.1:5183`); the harness
+rejects live ports 5173/8080/8081. Proxies must target the disposable services. Optional
+`WORLD_JIGSAW_TEST_ARTIFACTS` selects the screenshot/trace/JSON output directory.
+The [Compose workflow](../.github/workflows/compose-integration.yml) supplies that stack on 8088;
+the [group workflow](../.github/workflows/hosted-group.yml) isolates each recovery/race scenario.
+CI also covers Java and secret scanning. Current tests, not historical demos or counts, define coverage.
 
-The live multiplayer test (`pnpm --filter @world-jigsaw/web test:integration`) expects the expanded
-Hoi An fixture; the collision test (`test:collision-integration` in the same package) expects the
-surround fixture. Import each into its own disposable database and start all services first.
-Both tests change the board. CI also checks Java services and leaked secrets; a local demo is not a CI result.
-
-For a historical illustration, [this two-player recording](demo/two-player-local.webm) shows two
-isolated browser sessions on one computer. Its old UI/artwork and timing are not current acceptance evidence.
+For the touch regression, import a fresh `--layout classic` fixture into a separate disposable stack.
+Run `node apps/web/integration/classic-mobile.mjs` with `WORLD_JIGSAW_TEST_ORIGIN` and
+`WORLD_JIGSAW_TEST_ARTIFACTS`. It checks a real 390px touch drag from an outer tray through edge
+panning, exactly one charged automatic save, peer delivery and lost-response Undo recovery after reload.

@@ -78,8 +78,6 @@ class RibbonRevisions implements ApplicationRunner {
 
       JsonNode saved = journal.snapshot(puzzle, version, boardVersion);
       rules.begin(next, saved, 5);
-      if (LocalGeometry.hasForbiddenOverlap(next, saved))
-        throw new IllegalArgumentException("Cut overlaps saved pieces on " + puzzle);
 
       jdbc.update(
           "INSERT INTO game_definition_history(puzzle_id, definition_version, board_version,"

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { validateBoard, isInsideSurface } from '@world-jigsaw/contracts'
 import type { ContourSegment, Point } from '../../contracts/v1/index.js'
@@ -18,7 +19,7 @@ const options = {
   layout: 'tray' as const,
 }
 const fixture = (name: string) =>
-  readFileSync(new URL(`../fixtures/${name}.json`, import.meta.url), 'utf8')
+  readFileSync(new URL(`../fixtures/${name}.json`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 const globalPoint = (p: Point, origin: Point) => ({ x: p.x + origin.x, y: p.y + origin.y })
 const globalPath = (start: Point, segments: ContourSegment[], origin: Point) => ({
   start: globalPoint(start, origin),
@@ -70,6 +71,7 @@ test('each contour closes and every shared edge has exact reversed solved geomet
   for (const opts of [
     options,
     { ...options, layout: 'offset-ribbon' as const },
+    { ...options, layout: 'classic' as const },
     {
       ...options,
       layout: 'offset-ribbon' as const,
@@ -199,7 +201,7 @@ test('canonical JSON and SHA-256 match a worked example', () => {
   )
 })
 test('CLI produces fixture and rejects invalid inputs', () => {
-  const cli = new URL('../src/cli.ts', import.meta.url).pathname
+  const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
   const args = [
     '--seed',
     'review-60',
@@ -371,7 +373,6 @@ function checkScatter(layout: 'compact' | 'offset-ribbon') {
       board.definition.shape.generatorVersion,
       layout === 'compact' ? 'world-jigsaw-grid-9' : 'world-jigsaw-grid-10',
     )
-    if (layout === 'offset-ribbon') assert.deepEqual(board, generate(opts))
     assert.notEqual(board.definition.puzzleId, expanded.definition.puzzleId)
     assert.deepEqual(board, generate({ ...opts, layout }))
     assert.deepEqual(validateBoard(board.definition, board.snapshot), { valid: true, errors: [] })
@@ -443,8 +444,8 @@ for (const layout of ['compact', 'offset-ribbon'] as const)
   test(`${layout} 60-piece boards surround the surface without overlapping contour bounds`, () =>
     checkScatter(layout))
 
-test('the default CLI reproduces the grid-10 authority fixture', () => {
-  const cli = new URL('../src/cli.ts', import.meta.url).pathname
+test('the default CLI uses classic contours and explicit legacy layout reproduces grid-10', () => {
+  const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
   const args = [
     '--seed',
     'offset-fit',
@@ -460,12 +461,16 @@ test('the default CLI reproduces the grid-10 authority fixture', () => {
     'fixture://original-landscape',
   ]
   const result = execFileSync(process.execPath, [cli, ...args], { encoding: 'utf8' })
-  assert.equal(result, fixture('offset-fit-4'))
+  assert.equal(JSON.parse(result).definition.shape.generatorVersion, 'world-jigsaw-grid-11')
   assert.equal(
     result,
+    execFileSync(process.execPath, [cli, ...args, '--layout', 'classic'], { encoding: 'utf8' }),
+  )
+  assert.equal(
     execFileSync(process.execPath, [cli, ...args, '--layout', 'offset-ribbon'], {
       encoding: 'utf8',
     }),
+    fixture('offset-fit-4'),
   )
 })
 
@@ -473,7 +478,7 @@ test('issued grid-9 revision uses the fresh B cut with the saved identity and a 
   const opts = { ...options, columns: 3, rows: 2 }
   const { definition: issued, snapshot } = generate({ ...opts, layout: 'compact' })
   const { definition: fresh } = generate({ ...opts, layout: 'offset-ribbon' })
-  const cli = new URL('../src/ribbon-revisions.ts', import.meta.url).pathname
+  const cli = fileURLToPath(new URL('../src/ribbon-revisions.ts', import.meta.url))
   const prepare = (...args: string[]) => {
     const input = JSON.stringify([issued])
     const [revision] = JSON.parse(
@@ -508,4 +513,28 @@ test('issued grid-9 revision uses the fresh B cut with the saved identity and a 
     checksum: undo.definition.checksum,
   })
   assert.notEqual(undo.definition.checksum, issued.checksum)
+})
+
+test('classic tabs are deterministic, bounded and versioned without rewriting existing cuts', () => {
+  for (const dimensions of [
+    { columns: 10, rows: 6, width: 1200000, height: 800000 },
+    { columns: 2, rows: 2, width: 2000, height: 2000 },
+    { columns: 1, rows: 8, width: 1000, height: 1000000 },
+    { columns: 8, rows: 1, width: 1000000, height: 1000 },
+  ]) {
+    const settings = { ...options, ...dimensions, placedPieces: 0, layout: 'classic' as const }
+    const board = generate(settings)
+    assert.deepEqual(board, generate(settings))
+    assert.deepEqual(validateBoard(board.definition, board.snapshot), { valid: true, errors: [] })
+    assert.equal(board.definition.shape.generatorVersion, 'world-jigsaw-grid-11')
+    for (const piece of board.definition.pieces)
+      for (const edge of piece.edges) {
+        assert.equal(edge.segments.length, edge.neighborPieceId ? 6 : 1)
+        if (!edge.neighborPieceId) assert.equal(edge.segments[0].kind, 'line')
+      }
+    assert.notEqual(
+      board.definition.puzzleId,
+      generate({ ...settings, layout: 'compact' }).definition.puzzleId,
+    )
+  }
 })
