@@ -2,6 +2,7 @@ import type { Action, CurrentGame, Group, Point, Rect, Transform } from '@world-
 import type { LiveGameState } from './live-game.ts'
 import { outline } from './piece-outline.ts'
 import { imageSource } from './image-source.ts'
+import { presentDisplayName } from '../identity/display-name.ts'
 import { t } from '../i18n/translate.ts'
 
 export interface CanvasScene {
@@ -311,8 +312,9 @@ export class CanvasBoard {
         { translation: cursor.position, rotation: 0 },
         now,
       )
-      if (previous?.name !== cursor.displayName || previous.motion !== motion) pictureChanged = true
-      cursors.set(cursor.cursorId, { name: cursor.displayName, motion })
+      const name = presentDisplayName(cursor.displayName) || t('presence.unnamed')
+      if (previous?.name !== name || previous.motion !== motion) pictureChanged = true
+      cursors.set(cursor.cursorId, { name, motion })
     }
     if (cursors.size !== this.cursors.size) pictureChanged = true
     this.cursors = cursors
