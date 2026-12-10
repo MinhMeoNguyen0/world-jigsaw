@@ -2119,7 +2119,9 @@ describe('versioned subscription and preview receipts', () => {
       generation: turn.generation,
       reason: 'expired',
     })
-    await vi.waitFor(() => expect(reloaded.sockets).toHaveLength(2))
+    await vi.waitFor(() => {
+      expect(reloaded.sockets).toHaveLength(2)
+    })
     const next = socketAt(reloaded.sockets, 1)
     next.open()
     next.emit({ ...handoff(), ownTurn: null, draftRevision: null })
@@ -2192,10 +2194,12 @@ describe('versioned subscription and preview receipts', () => {
         expect(socket.sent.at(-1)).toMatchObject({ type: 'heartbeat', turnId: turn.turnId })
         h.setCommandReply(Promise.resolve(confirmed()))
         await expect(h.client.save()).resolves.toMatchObject({ outcome: 'confirmed' })
-        const request = h.fetcher.mock.calls.find(([path]) =>
-          String(path).endsWith(`/turns/${turn.turnId}/save`),
+        const request = h.fetcher.mock.calls.find(
+          ([path]) => typeof path === 'string' && path.endsWith(`/turns/${turn.turnId}/save`),
         )
-        expect(JSON.parse(String(request?.[1]?.body))).toEqual(pending)
+        const body = request?.[1]?.body
+        if (typeof body !== 'string') throw new Error('Missing save payload')
+        expect(JSON.parse(body)).toEqual(pending)
       }
       h.client.disconnect()
     },
