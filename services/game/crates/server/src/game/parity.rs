@@ -1,7 +1,7 @@
 //! Database-backed checks for move undo, save and public names.
 //!
 //! Each test resets a throwaway Postgres database and drives the game in-process with a fixed
-//! clock. The database name must contain `test`, so a real database cannot be reset by mistake.
+//! clock. The database name must end with `_test`, so a real database cannot be reset by mistake.
 //! Run with `TEST_DATABASE_URL=postgres://… cargo test -- --ignored --test-threads=1`.
 
 use chrono::{TimeZone, Utc};
@@ -30,8 +30,8 @@ async fn fresh() -> (Game, Store, WriterLock) {
     let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL is required");
     let options: PgConnectOptions = url.parse().expect("TEST_DATABASE_URL");
     assert!(
-        options.get_database().unwrap_or_default().contains("test"),
-        "refusing to reset a database whose name does not contain `test`"
+        options.get_database().unwrap_or_default().ends_with("_test"),
+        "refusing to reset a database whose name does not end with `_test`"
     );
     let mut admin = PgConnection::connect_with(&options).await.unwrap();
     sqlx::query("DROP SCHEMA public CASCADE")
