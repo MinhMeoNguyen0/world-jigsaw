@@ -31,8 +31,9 @@ replacing a live lock or using writers across hosts is unsupported.
 - Each completed gesture saves automatically after its exact final pose is acknowledged. Five
   visible ticks show the authoritative daily allowance; free sorting does not spend a tick.
 - Undo restores the latest own saved move, including a join, and refunds its original charge once.
-  It rejects if any affected group's membership, pose, revision, final state or definition changed,
-  or if an active gesture owns those groups. Other groups are preserved. Undo is available at zero
+  It rejects if any affected group is neither still at its moved membership, pose and final state
+  nor back at its pre-move ones (revisions are ignored), if the puzzle definition changed, or if an
+  active gesture owns those groups. Other groups are preserved. Undo is available at zero
   remaining moves. It does not walk a stack of older moves. Escape still abandons a held gesture;
   the internal draft undo/cancel operations remain for interruption and recovery.
 - Saving atomically writes board, quota, version, event, command outcome and touched-group Undo
