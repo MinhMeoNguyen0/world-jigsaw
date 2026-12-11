@@ -58,8 +58,8 @@ remove validation, database work or acknowledgement waits.
 
 ## Next latency work
 
-1. Continue profiling [the game coordinator](../services/game/crates/server/src/game.rs)
-   and (preview and board loading in the same file).
+1. Continue profiling the [game coordinator](../services/game/crates/server/src/game.rs),
+   especially its preview and board-loading paths.
    Previews still make three fresh mutable-state reads under the coordinator's shared lock; they
    omit definition loading and reuse verified definition checks. Separate lock wait, database
    reads, snapshot validation and broadcast cost before changing the protocol.

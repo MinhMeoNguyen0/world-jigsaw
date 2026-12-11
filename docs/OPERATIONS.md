@@ -59,7 +59,7 @@ Public exposure requires [release readiness](#before-public-release); the packag
 > has no ribbon-revision maintenance command yet; do not run the steps below until it does.
 
 For an open grid-9 edition only, this changes the cut to Offset ribbon while preserving moves.
-Use matching generator/backend revisions and retain issued definitions plus forward/rollback manifests.
+Use matching generator and game-server revisions and retain issued definitions plus forward/rollback manifests.
 Export to `issued.json` through a read-only `psql -XqAt -v ON_ERROR_STOP=1` connection:
 
 ```sql
@@ -90,7 +90,7 @@ regular writer, verify active checksum and reconnect/reload clients before admis
 
 ## Before public release
 
-The intended first beta is one server, unannounced; the packet is tooling, not launch approval.
+The intended first beta is one server, unannounced; deployment tooling is not launch approval.
 Resolve **C7** below, **C9** [identity/moderation](ARCHITECTURE.md#product-decisions-and-remaining-work), and
 **C8**: artwork curation, rights/attribution, license categories, disputed places and takedown/reserve
 behavior. Online availability is not reuse permission. Never silently replace an issued board or
@@ -122,7 +122,7 @@ These are approved requirements, **not implemented retention/deletion capabiliti
   30 days; necessary identity tombstones have no profile/activity links.
 - **Anonymize all restored names and linked activity before public exposure**, even if under 30 days,
   across every projection/cache/queue. Verify anonymous rebuild/replay; do not keep a long-lived
-  deletion ledger to recover named activity. The packet launcher does not implement this policy.
+  deletion ledger to recover named activity.
 
 Test concurrent projection, delayed cleanup, two identities sharing a command ID, anonymous replay
 and restore after deletion. **C7 remains open:** operator legal identity/jurisdiction, minimum age,

@@ -66,8 +66,8 @@ Keep one game writer per database and preserve its lock; see [Operations](OPERAT
 | Chat DB     | `localhost:5433/worldjigsaw_chat`; user/password `worldjigsaw_chat` | `CHAT_DATABASE_URL`, `CHAT_DATABASE_USER`, `CHAT_DATABASE_PASSWORD`    |
 | Game / chat | Ports `8080` / `8081`                                               | `SERVER_PORT` / `CHAT_PORT`; chat also needs `GAME_PORT` if game moves |
 
-Database URLs begin `jdbc:postgresql://`. Existing PostgreSQL also works with separate game/chat
-databases and credentials. Changed ports need matching [Vite proxy targets](../apps/web/vite.config.ts).
+`DATABASE_URL` takes a `postgres://` URL; `CHAT_DATABASE_URL` takes a `jdbc:postgresql://` URL.
+Existing PostgreSQL also works with separate game/chat databases and credentials. Changed ports need matching [Vite proxy targets](../apps/web/vite.config.ts).
 These defaults are local only.
 
 ```sh
@@ -78,7 +78,7 @@ curl -fsS http://127.0.0.1:5173/api/v1/game/current
 ```
 
 Check service output, database health and port conflicts first. `PUZZLE_UNAVAILABLE` means today's
-UTC board is missing. Chat needs both Java services; reconnect after fixing them. Health is not a
+UTC board is missing. Chat needs the game server as well as its own database; reconnect after fixing them. Health is not a
 gameplay check.
 
 ## Daily boards
@@ -93,22 +93,23 @@ to Sao Beach; review that asset's rights separately. The [Hoi An notice](../apps
 continues to apply to `hoi-an-generated.png`.
 
 Import each date with the startup arguments above. For scheduled imports, set
-`worldjigsaw.schedule.directory` and atomically rename complete `YYYY-MM-DD.json` files into its
+`WORLDJIGSAW_SCHEDULE_DIRECTORY` (an absolute path) and atomically rename complete `YYYY-MM-DD.json` files into its
 read-only mount. The writer checks today/tomorrow every minute and preserves existing days.
 Legacy fixture layouts (`tray`, `surround`, `balanced`, `expanded`, `compact`, `offset-ribbon`)
 remain in the [CLI](../packages/generator/src/cli.ts). Changing an issued cut needs [maintenance](OPERATIONS.md#revise-an-issued-cut).
 
 ## Checks
 
-| Command from repository root                                                                       | Coverage                                                         |
-| -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| `pnpm typecheck` / `pnpm lint`                                                                     | TypeScript / web lint                                            |
-| `pnpm format:check`                                                                                | Formatting (`pnpm format` rewrites files)                        |
-| `pnpm test` / `pnpm build`                                                                         | Contract, generator, rules and web unit tests / production build |
-| `pnpm test:e2e` / `pnpm check`                                                                     | Build + browser smoke tests / all preceding JS checks            |
-| `cargo fmt --check` and `cargo clippy --workspace --all-targets -- -D warnings` in `services/game` | Game server formatting and lints                                 |
-| `cargo test --workspace` in `services/game`                                                        | Game server rules parity, protocol and actor tests               |
-| `services/chat/gradlew -p services/chat build`                                                     | Chat formatting and tests                                        |
+| Command from repository root                                                                        | Coverage                                                                  |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `pnpm typecheck` / `pnpm lint`                                                                      | TypeScript / web lint                                                     |
+| `pnpm format:check`                                                                                 | Formatting (`pnpm format` rewrites files)                                 |
+| `pnpm test` / `pnpm build`                                                                          | Contract, generator, rules and web unit tests / production build          |
+| `pnpm test:e2e` / `pnpm check`                                                                      | Build + browser smoke tests / all preceding JS checks                     |
+| `cargo fmt --check` and `cargo clippy --workspace --all-targets -- -D warnings` in `services/game`  | Game server formatting and lints                                          |
+| `cargo test --workspace` in `services/game`                                                         | Game server rules parity, protocol and actor tests                        |
+| `cargo test --workspace -- --ignored --test-threads=1` in `services/game` (set `TEST_DATABASE_URL`) | Postgres undo, save and public-name parity; database name ends in `_test` |
+| `services/chat/gradlew -p services/chat build`                                                      | Chat formatting and tests                                                 |
 
 Install Chromium with `pnpm --filter @world-jigsaw/web exec playwright install chromium`.
 Chat keeps its Gradle build (`gradlew.bat` on Windows, `spotlessApply` for Java formatting). Chat Testcontainers tests need

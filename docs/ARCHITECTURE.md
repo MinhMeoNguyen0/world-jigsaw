@@ -15,7 +15,7 @@ Source, schemas, migrations and tests define the implementation. Setup is in
 | [`packages/rules`](../packages/rules)               | Pure TypeScript draft calculations; Rust port is `services/game/crates/rules`       |
 | [`deploy`](../deploy)                               | Local containers and gateway templates                                              |
 
-One browser origin serves HTTP reads/commands, game WebSocket updates and chat SSE. PostgreSQL owns
+One browser origin serves HTTP reads/commands, game WebSocket updates (or WebTransport when enabled) and chat SSE. PostgreSQL owns
 saved state; chat failure must not block saving. One database supports **one active writer on one
 host**, fenced by local file and PostgreSQL locks. Preserve the shared lock boundary and lock volume;
 replacing a live lock or using writers across hosts is unsupported.
@@ -57,6 +57,7 @@ replacing a live lock or using writers across hosts is unsupported.
 | `POST /api/v1/game/moves/undo`                           | Conflict-checked durable Undo with replay protection                             |
 | `GET /api/v1/game/commands/{commandId}`                  | Resolve a save; optional `puzzleId` for an old puzzle                            |
 | `/api/v1/game/stream`                                    | Authenticated, Origin-checked WebSocket                                          |
+| `POST /api/v1/game/realtime-ticket`                      | Single-use ticket for the WebTransport endpoint `/api/v1/game/wt` (when enabled) |
 | `GET /api/v1/chat/config`                                | Loaded validation settings                                                       |
 | `GET /api/v1/chat/stream` / `POST /api/v1/chat/messages` | SSE / message submission                                                         |
 
