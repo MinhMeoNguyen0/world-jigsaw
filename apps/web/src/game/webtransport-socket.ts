@@ -1,9 +1,9 @@
 // A WebSocket-shaped game stream that prefers WebTransport (QUIC over UDP).
 //
 // live-game.ts only needs send/close/on* handlers and bufferedAmount, so this adapter
-// keeps that surface and the exact same JSON messages. Latest-wins messages
-// (preview.submit, cursor.update) go out as unreliable datagrams; everything else uses
-// one reliable bidirectional stream with 4-byte big-endian length-prefixed UTF-8 JSON.
+// keeps that surface and the exact same JSON messages. Cursor updates go out as
+// unreliable datagrams; everything else uses one reliable bidirectional stream with
+// 4-byte big-endian length-prefixed UTF-8 JSON.
 // When WebTransport is unavailable or fails before opening, it falls back to the
 // ordinary WebSocket at the same URL without the caller noticing.
 
@@ -26,7 +26,7 @@ export interface RealtimeDependencies {
   timeoutMs: number
 }
 
-const DATAGRAM_TYPES = new Set(['preview.submit', 'cursor.update'])
+const DATAGRAM_TYPES = new Set(['cursor.update'])
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 

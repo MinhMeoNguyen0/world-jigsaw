@@ -98,11 +98,15 @@ describe('WebTransportSocket', () => {
 
     socket.send(JSON.stringify({ type: 'cursor.update', position: null }))
     socket.send(JSON.stringify({ type: 'heartbeat' }))
+    socket.send(JSON.stringify({ type: 'preview.submit', puzzleId: 'p1' }))
     await tick()
     expect(fake.datagramWrites.map((b) => decoder.decode(b))).toEqual([
       '{"type":"cursor.update","position":null}',
     ])
-    expect(fake.streamWrites).toEqual([frame('{"type":"heartbeat"}')])
+    expect(fake.streamWrites).toEqual([
+      frame('{"type":"heartbeat"}'),
+      frame('{"type":"preview.submit","puzzleId":"p1"}'),
+    ])
   })
 
   it('reassembles length-prefixed frames and surfaces datagrams as messages', async () => {
