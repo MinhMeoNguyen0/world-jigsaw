@@ -79,8 +79,8 @@ on the exact initial unsupported-message response. Begin, Undo, Cancel, durable 
 incompatible revisions still require authoritative recovery.
 
 `preview.accepted` proves the sender's exact action set/revision; a broadcast does not. Recovery may
-use `submissionId` only with matching turn, generation, revision and sequence. `ConfirmV2` (the retained v1 transaction payload name, sent to `/save`) fences turn
-and draft revision; `UndoV2` fences observed draft revision. Retries reuse request IDs and payloads.
+use `submissionId` only with matching turn, generation, revision and sequence. `ConfirmV2` (the retained v1 transaction payload name, sent to `POST /turns/{turn}/save`; the server accepts
+only this and has no legacy `/confirm` route) fences turn and draft revision; `UndoV2` fences observed draft revision. Retries reuse request IDs and payloads.
 [LiveGame](../apps/web/src/game/live-game.ts) retains unresolved saves for reconciliation. Session/current
 HTTP reads share a 20-second deadline; socket open/handoff has 10 seconds. Missing-day UI retries
 while disconnected; silent streams after handoff and remaining command/summary deadlines need work.

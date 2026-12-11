@@ -30,7 +30,10 @@ async fn fresh() -> (Game, Store, WriterLock) {
     let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL is required");
     let options: PgConnectOptions = url.parse().expect("TEST_DATABASE_URL");
     assert!(
-        options.get_database().unwrap_or_default().ends_with("_test"),
+        options
+            .get_database()
+            .unwrap_or_default()
+            .ends_with("_test"),
         "refusing to reset a database whose name does not end with `_test`"
     );
     let mut admin = PgConnection::connect_with(&options).await.unwrap();

@@ -36,6 +36,10 @@ This loopback stack is not a public gateway; health and `/api/v1/chat/config` do
 
 ## Existing local HTTPS game
 
+> **Not yet ported.** This procedure depends on `deploy/public-beta/nginx.conf.template`, which was removed
+> with production deferral, so `deploy/local-game/gateway-template` cannot render. Do not run the steps below
+> until the gateway template has a new source.
+
 [`deploy/local-game/compose.yml`](../deploy/local-game/compose.yml) overlays an **existing** TLS
 installation at `https://jigsaw.localhost/`, without Basic login, bound to `127.0.0.1:443`.
 Retain its certificate trust, databases, schedule and runtime images.
