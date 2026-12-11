@@ -144,6 +144,11 @@ pub async fn serve(
     }
 }
 
+fn is_cursor_datagram(wire: &crate::wire::Wire, text: &str) -> bool {
+    wire.parse_stream(text)
+        .is_ok_and(|payload| payload["type"] == "cursor.update")
+}
+
 fn query_ticket(path: &str) -> Option<&str> {
     let (route, query) = path.split_once('?')?;
     if route != "/api/v1/game/wt" {
@@ -248,7 +253,9 @@ async fn handle(state: AppState, incoming: IncomingSession) -> anyhow::Result<()
     let datagram_connection = connection.clone();
     let datagrams = async move {
         while let Ok(datagram) = datagram_connection.receive_datagram().await {
-            if let Ok(text) = std::str::from_utf8(&datagram) {
+            if let Ok(text) = std::str::from_utf8(&datagram)
+                && is_cursor_datagram(&datagram_state.wire, text)
+            {
                 stream::receive(&datagram_state, &datagram_peer, text).await;
             }
         }
@@ -267,6 +274,18 @@ async fn handle(state: AppState, incoming: IncomingSession) -> anyhow::Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn datagrams_carry_only_cursor_updates() {
+        let wire = crate::wire::Wire::new().unwrap();
+        let puzzle = "11111111-1111-4111-8111-111111111111";
+        let turn = "22222222-2222-4222-8222-222222222222";
+        let cursor = json!({"schemaVersion": 1, "type": "cursor.update", "puzzleId": puzzle, "position": null});
+        let heartbeat = json!({"schemaVersion": 1, "type": "heartbeat", "puzzleId": puzzle, "turnId": turn, "generation": 0});
+        assert!(is_cursor_datagram(&wire, &cursor.to_string()));
+        assert!(!is_cursor_datagram(&wire, &heartbeat.to_string()));
+        assert!(!is_cursor_datagram(&wire, "not json"));
+    }
 
     #[test]
     fn ticket_query() {
