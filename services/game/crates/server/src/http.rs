@@ -28,7 +28,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/game/presence", get(presence))
         .route("/api/v1/game/turns", post(begin))
         .route("/api/v1/game/turns/{turn}/summary", get(summary))
-        .route("/api/v1/game/turns/{turn}/save", post(confirm))
+        .route("/api/v1/game/turns/{turn}/save", post(save))
         .route("/api/v1/game/moves/latest", get(latest_move))
         .route("/api/v1/game/moves/undo", post(undo_move))
         .route("/api/v1/game/turns/{turn}/cancel", post(cancel))
@@ -350,7 +350,7 @@ async fn begin(State(state): State<AppState>, request: Request, bytes: Bytes) ->
     result.map(ok).map_err(failure)
 }
 
-async fn confirm(
+async fn save(
     State(state): State<AppState>,
     request: Request,
     Path(turn): Path<String>,
@@ -359,17 +359,13 @@ async fn confirm(
     let turn = path_uuid(&turn)?;
     let session = subject(&state, &request, true).await?;
     let raw = body(&request.headers, &bytes)?;
-    let payload = state
-        .wire
-        .parse("ConfirmV2", &raw)
-        .or_else(|_| state.wire.parse("Confirm", &raw))
-        .map_err(failure)?;
+    let payload = state.wire.parse("ConfirmV2", &raw).map_err(failure)?;
     verify_turn(&turn, &payload)?;
     let result = state
         .game
         .lock()
         .await
-        .confirm(&session.subject, &payload)
+        .save(&session.subject, &payload)
         .await;
     result.map(ok).map_err(failure)
 }

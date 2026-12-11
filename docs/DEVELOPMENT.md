@@ -55,6 +55,7 @@ pnpm.cmd dev
 
 These reuse today's imported board. Stop apps with Ctrl+C and databases with `docker compose stop`.
 Saved moves and durable Undo receipts survive; drafts, cursors and chat do not. `down -v` deletes database volumes.
+A database last migrated by the Java service is not upgraded: the Rust server uses a fresh schema, so run `down -v` once before starting it on an old volume.
 Keep one game writer per database and preserve its lock; see [Operations](OPERATIONS.md).
 
 ## Configuration and troubleshooting

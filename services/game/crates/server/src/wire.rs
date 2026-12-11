@@ -13,7 +13,6 @@ const SCHEMA: &str = include_str!("../../../../../packages/contracts/v1/schema.j
 
 const TYPES: &[&str] = &[
     "BeginTurn",
-    "Confirm",
     "ConfirmV2",
     "Cancel",
     "UndoV2",

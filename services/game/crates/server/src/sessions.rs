@@ -78,7 +78,7 @@ pub async fn get_or_create(
 
 /// The subject's stable public name, claimed on first use. A taken base name gets a numeric
 /// suffix (" 2", " 3", …), as the Java server did.
-async fn public_name(store: &Store, subject: &str) -> Result<String> {
+pub(crate) async fn public_name(store: &Store, subject: &str) -> Result<String> {
     if let Some(existing) = store.public_name(subject).await? {
         return Ok(existing);
     }

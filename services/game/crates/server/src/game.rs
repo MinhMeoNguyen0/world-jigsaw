@@ -1058,8 +1058,8 @@ impl Game {
         }))
     }
 
-    /// `POST /api/v1/game/turns/{id}/confirm`.
-    pub async fn confirm(&mut self, subject: &str, payload: &Value) -> Result<Value> {
+    /// `POST /api/v1/game/turns/{id}/save`.
+    pub async fn save(&mut self, subject: &str, payload: &Value) -> Result<Value> {
         self.drain_lease_clears();
         let puzzle = field(payload, "puzzleId")?;
         let turn_id = field(payload, "turnId")?;
@@ -1894,3 +1894,5 @@ impl Game {
         &self.clock
     }
 }
+#[cfg(test)]
+mod parity;
