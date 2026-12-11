@@ -217,6 +217,27 @@ async fn undo_restores_the_board() {
 
 #[tokio::test]
 #[ignore = "needs TEST_DATABASE_URL"]
+async fn undo_is_allowed_once_the_pieces_are_back_at_their_original_position() {
+    let (mut game, _store, _lock) = fresh().await;
+    let puzzle_id = puzzle(&mut game).await;
+    let group = group_ids(&mut game).await[0].clone();
+    let original = group_transform(&mut game, &group).await;
+    let saved = save_move(&mut game, ALICE, &group, 40).await;
+    let command = saved["commandId"].as_str().unwrap().to_owned();
+    // Bob moves the same piece back by the same distance, so it sits at its original position.
+    let back = save_move(&mut game, BOB, &group, -40).await;
+    assert_eq!(back["outcome"], "confirmed", "{back}");
+    assert_eq!(group_transform(&mut game, &group).await, original);
+    let undone = game
+        .undo_move(ALICE, &undo_payload(&puzzle_id, &command))
+        .await
+        .unwrap();
+    assert_eq!(undone["outcome"], "confirmed", "{undone}");
+    assert_eq!(group_transform(&mut game, &group).await, original);
+}
+
+#[tokio::test]
+#[ignore = "needs TEST_DATABASE_URL"]
 async fn only_the_latest_move_can_be_undone() {
     let (mut game, _store, _lock) = fresh().await;
     let puzzle_id = puzzle(&mut game).await;

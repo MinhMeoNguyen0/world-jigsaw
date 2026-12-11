@@ -1413,13 +1413,27 @@ impl Game {
             .map_err(|e| Failure::Internal(e.to_string()))?;
         let after: Vec<wj_rules::model::Group> = serde_json::from_value(row.after.clone())
             .map_err(|e| Failure::Internal(e.to_string()))?;
+        // Undo is allowed while the moved pieces still sit where the move left them, or have
+        // been returned to where they were before it. Any other change by another player
+        // refuses it. Revisions are ignored: returning a piece bumps its revision.
+        let origin: HashMap<&str, &wj_rules::model::Group> =
+            before.iter().map(|g| (g.group_id.as_str(), g)).collect();
+        let same_place = |a: &wj_rules::model::Group, b: &wj_rules::model::Group| {
+            a.piece_ids == b.piece_ids
+                && a.transform == b.transform
+                && a.final_position == b.final_position
+        };
         let mut touched: HashSet<String> = HashSet::new();
         for group in &after {
             touched.insert(group.group_id.clone());
-            if current
+            let Some(now) = current.get(group.group_id.as_str()) else {
+                return Ok(stale("These pieces changed after your move"));
+            };
+            let at_move = same_place(now, group);
+            let at_origin = origin
                 .get(group.group_id.as_str())
-                .is_none_or(|c| **c != *group)
-            {
+                .is_some_and(|b| same_place(now, b));
+            if !at_move && !at_origin {
                 return Ok(stale("These pieces changed after your move"));
             }
         }
