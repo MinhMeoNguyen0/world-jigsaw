@@ -8,12 +8,12 @@ Source, schemas, migrations and tests define the implementation. Setup is in
 | Location                                            | Responsibility                                                                      |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | [`apps/web/src`](../apps/web/src)                   | HTML/CSS, TypeScript and Canvas 2D; UI copy in `i18n/locales/en.json` through `t()` |
-| [`services/backend`](../services/backend)           | Spring Boot game authority and PostgreSQL persistence                               |
+| [`services/game`](../services/game)                 | Rust (tokio/axum) game authority: rules, one puzzle actor, PostgreSQL, WebTransport |
 | [`services/chat`](../services/chat)                 | Independent Java relay; separate settings DB, temporary messages                    |
 | [`packages/contracts/v1`](../packages/contracts/v1) | JSON schema, generated types, validators and fixtures                               |
 | [`packages/generator`](../packages/generator)       | Deterministic definitions, starting boards and original artwork                     |
-| [`packages/rules`](../packages/rules)               | Pure TypeScript draft calculations; Java counterpart is `DraftRules`                |
-| [`deploy`](../deploy)                               | Containers, TLS packet and Windows connector                                        |
+| [`packages/rules`](../packages/rules)               | Pure TypeScript draft calculations; Rust port is `services/game/crates/rules`       |
+| [`deploy`](../deploy)                               | Local containers and gateway templates                                              |
 
 One browser origin serves HTTP reads/commands, game WebSocket updates and chat SSE. PostgreSQL owns
 saved state; chat failure must not block saving. One database supports **one active writer on one
@@ -112,12 +112,12 @@ cannot be edited without rewriting data. Every piece has one canonical group; bo
 
 Pieces/groups may stack, including simultaneous previews. Movement, snaps, Undo, saving and contour
 changes do not reject intersections. Ownership, revisions, bounds, connectivity and quota still apply.
-[LocalGeometry](../services/backend/src/main/java/com/worldjigsaw/game/LocalGeometry.java) requires reciprocal
+[local geometry](../services/game/crates/rules/src/geometry.rs) requires reciprocal
 neighbors, equal orientation and snap distance within 5% of the smaller piece scale. Contours use
 32 samples per cubic, integer rounding and at most 4,096 vertices for snap bounds/individual validity.
 Shared [geometry fixtures](../packages/contracts/v1/fixtures/local-geometry-v1.json) and
 [rules vectors](../packages/rules/vectors) cover parity. TypeScript rules have no persistence/leases;
-Java `DraftRules`, the coordinator and `ConfirmationJournal` enforce server decisions.
+the Rust draft rules and the game coordinator enforce server decisions.
 
 The default `classic` generator layout uses `world-jigsaw-grid-11`: six cubic segments per interior
 edge form a neck and rounded tab, projected once and reversed for its neighbor. Exterior edges

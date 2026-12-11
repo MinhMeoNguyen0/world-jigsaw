@@ -1,4 +1,5 @@
 import { applyBoardChanged, applyPreview, validate, validateBoard } from '@world-jigsaw/contracts'
+import { realtimeSocket } from './webtransport-socket'
 import type {
   Action,
   BoardChanged,
@@ -82,7 +83,8 @@ export interface LiveGameDependencies {
 
 const defaults = (): LiveGameDependencies => ({
   fetch: window.fetch.bind(window),
-  socket: (url) => new WebSocket(url),
+  socket: (url) =>
+    realtimeSocket(url, { fetch: window.fetch.bind(window), origin: window.location.origin }),
   origin: window.location.origin,
   id: () => crypto.randomUUID(),
 })

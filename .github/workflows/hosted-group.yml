@@ -77,21 +77,17 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: product/.nvmrc
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: gradle/actions/setup-gradle@v6
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm --filter @world-jigsaw/web exec playwright install --with-deps chromium
-      - name: Build backend
-        working-directory: product/services/backend
-        run: ./gradlew bootJar
+      - name: Build game server
+        working-directory: product/services/game
+        run: cargo build --release --locked --bin wj-game
       - name: Start disposable fixture stack
         run: |
           mkdir -p "$RUNNER_TEMP/group-logs"
-          (cd services/backend && java -jar build/libs/world-jigsaw-backend-0.0.1-SNAPSHOT.jar \
+          (cd services/game && DATABASE_URL=postgres://worldjigsaw:worldjigsaw@127.0.0.1:5432/worldjigsaw \
+            SERVER_ADDRESS=127.0.0.1 SERVER_PORT=8080 ./target/release/wj-game \
             "--game-import-day=$(date -u +%F)" \
             --game-import-file=../../packages/generator/fixtures/hoi-an-expanded-60.json) > "$RUNNER_TEMP/group-logs/backend.log" 2>&1 &
           pnpm --filter @world-jigsaw/web dev --host 127.0.0.1 > "$RUNNER_TEMP/group-logs/web.log" 2>&1 &

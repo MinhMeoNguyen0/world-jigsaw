@@ -1,5 +1,5 @@
-# Local development services. Credentials match the backend's defaults in
-# services/backend/src/main/resources/application.yml. Local use only.
+# Local development services. Credentials match the game server defaults in
+# services/game. Local use only.
 services:
   postgres:
     image: postgres:18-alpine

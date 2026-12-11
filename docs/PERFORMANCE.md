@@ -16,7 +16,7 @@ Its [shared jigsaw engine](https://github.com/hoangpx/dam-cuoi-chuot/blob/bf442f
 
 The [room wrapper](https://github.com/hoangpx/dam-cuoi-chuot/blob/bf442fa21b2d186b4922e10578599168cc15f09e/server/phong-choi/src/jigsawroom.js)
 configures this same engine inside a Cloudflare Durable Object. Its shared-jigsaw motion does not
-use Supabase Realtime. These are useful patterns for our local Java server; adopting its hosting
+use Supabase Realtime. These are useful patterns for our local game server; adopting its hosting
 stack is unnecessary. We reference the design, not its code or artwork.
 
 The requested browser implementation at [js/ghep](https://github.com/hoangpx/dam-cuoi-chuot/tree/182d9d365eb6eab6237d60b37ad8c3ac5e479a0b/js/ghep)
@@ -58,8 +58,8 @@ remove validation, database work or acknowledgement waits.
 
 ## Next latency work
 
-1. Continue profiling [GameCoordinator.preview](../services/backend/src/main/java/com/worldjigsaw/game/GameCoordinator.java)
-   and [GameBoards](../services/backend/src/main/java/com/worldjigsaw/game/GameBoards.java).
+1. Continue profiling [the game coordinator](../services/game/crates/server/src/game.rs)
+   and (preview and board loading in the same file).
    Previews still make three fresh mutable-state reads under the coordinator's shared lock; they
    omit definition loading and reuse verified definition checks. Separate lock wait, database
    reads, snapshot validation and broadcast cost before changing the protocol.

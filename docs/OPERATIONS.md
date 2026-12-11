@@ -51,55 +51,12 @@ Retain its certificate trust, databases, schedule and runtime images.
 
 Rollback removes the overlay and restores the prior web/config with the same storage/images. Keep
 both versions until verified; frontend updates must not initialize a new cluster.
-The [packet guide](../deploy/public-beta/README.md) owns packaged settings, TLS, daily imports and
-backup/restore commands. Public exposure also requires [release readiness](#before-public-release).
-
-## Windows staging connector
-
-[`deploy/windows-tunnel`](../deploy/windows-tunnel) is the WSL2/Docker Desktop connector. Default
-staging is deny-only (`http_status:404`); connection health does not publish the game. Copy reviewed
-files into an operator-owned Linux directory (0700), use Docker context `default` and run there:
-
-```sh
-./build "$PWD"
-./connector config
-./connector up
-./install-broker
-./connector status
-```
-
-Before updates, check pinned packages/images, vendor advisories and allowed edge addresses; retain
-`image.id` and matching scripts/build for rollback. DPAPI CurrentUser ciphertext lives at
-`%LOCALAPPDATA%\WorldJigsaw\Tunnel\staging-token.dpapi`. Restrict its directory, ciphertext and
-matching `unlock.ps1` to the chosen user/SYSTEM. The broker checks helper bytes and pipes the token to
-container tmpfs: never invoke the helper alone, trace it, log headers or put tokens in arguments,
-environment or plaintext files. Docker admins/the same Windows user are trusted; disk/pagefile/backup
-encryption is separate. The user service restores tmpfs credentials, but does not start WSL/Docker/game.
-Check `systemctl --user status wj-windows-tunnel-broker.service`; test sign-in, sleep/wake and cold boot.
-
-An approved `worldjigsaw.com` origin uses verified HTTPS at `/run/wj-origin/gateway.sock`, no TCP origin
-port, a separate apex certificate, invite roster and protected installation. Set `WJ_BETA_INSTANCE=windows-tunnel`,
-`WJ_BIND_IPV4=127.0.0.1`, `WJ_PUBLIC_HOST=worldjigsaw.com` and `WJ_TUNNEL_ORIGIN_CA`.
-Create `wj-windows-invite-socket` with only gateway writing. In the connector copy, install public trust
-PEM `trust/origin.pem` (readable by UID 65532) and independently verified `trust/origin.sha256`.
-After mount approval, run `./connector --origin up` and `./install-broker --origin`.
-Default staging mounts no app files; `target.example.yml` is an offline example, not account policy.
-
-The account owner verifies effective routes/DNS, final 404, no alternate/private routes, cache bypass,
-authentic visitor-IP forwarding, canonical Host/Origin, upstream TLS and DB `verify-full`. Before
-admission, check invites, cookies, artwork, WSS/SSE, current UTC board and restore readiness.
-To close access, restore remote 404-only routing, remove public associations and stop the game gateway
-(to end streams), then stop the connector without removing game data:
-
-```sh
-systemctl --user disable --now wj-windows-tunnel-broker.service
-./connector down
-```
-
-Rollback restores retained scripts/image ID. Preserve encrypted credentials, socket volume and
-backups; account owners handle credential rotation/revocation.
+Public exposure requires [release readiness](#before-public-release); the packaged beta deployment was removed.
 
 ## Revise an issued cut
+
+> **Not yet ported.** This procedure ran the retired Java maintenance jar. The Rust server (`services/game`)
+> has no ribbon-revision maintenance command yet; do not run the steps below until it does.
 
 For an open grid-9 edition only, this changes the cut to Offset ribbon while preserving moves.
 Use matching generator/backend revisions and retain issued definitions plus forward/rollback manifests.
@@ -117,15 +74,13 @@ From the repository root:
 ```sh
 node packages/generator/src/ribbon-revisions.ts < issued.json > ribbon.json
 node packages/generator/src/ribbon-revisions.ts --rollback < issued.json > original-cut.json
-services/backend/gradlew -p services/backend bootJar
 ```
 
 Finish pending turns, close admission and stop the regular writer. With its database credentials,
 runtime role and exact writer-lock directory, run the temporary writer:
 
 ```sh
-java -jar /path/to/maintenance.jar --spring.flyway.enabled=false \
-  --worldjigsaw.ribbon-revisions=/absolute/path/ribbon.json
+# Pending port: the Java maintenance jar this replaced is retired.
 ```
 
 It atomically checks source checksum, stable fields, connectivity and placements, skips closed boards

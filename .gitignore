@@ -14,8 +14,7 @@ playwright/.cache/
 
 # Logs
 *.log
-services/backend/.world-jigsaw-writer.lock
-services/backend/.writer-probe-*/
+services/game/target/
 npm-debug.log*
 pnpm-debug.log*
 

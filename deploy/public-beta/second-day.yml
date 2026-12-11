@@ -1,5 +1,0 @@
-services:
-  game:
-    command:
-      - --game-import-file=/opt/surround-60.json
-      - --game-import-day=${WJ_NEXT_DAY:?successor UTC date}
