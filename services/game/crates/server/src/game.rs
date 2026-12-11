@@ -1356,8 +1356,9 @@ impl Game {
         Ok(json!({"schemaVersion": 1, "puzzleId": puzzle, "commandId": command}))
     }
 
-    /// `POST /api/v1/game/moves/undo`: reverts the subject's newest saved move when nothing it
-    /// touched has changed since, and refunds its charge. Port of `ConfirmationJournal.undoMove`.
+    /// `POST /api/v1/game/moves/undo`: reverts the subject's most recent saved move and refunds
+    /// its charge, if nobody else has changed the pieces it touched. Port of
+    /// `ConfirmationJournal.undoMove`.
     pub async fn undo_move(&mut self, subject: &str, payload: &Value) -> Result<Value> {
         self.drain_lease_clears();
         let puzzle = field(payload, "puzzleId")?;
@@ -1413,13 +1414,26 @@ impl Game {
             .map_err(|e| Failure::Internal(e.to_string()))?;
         let after: Vec<wj_rules::model::Group> = serde_json::from_value(row.after.clone())
             .map_err(|e| Failure::Internal(e.to_string()))?;
+        // Each piece the move touched must still be where the move left it, or back at its
+        // original place. Revisions are ignored, since returning a piece bumps its revision.
+        let origin: HashMap<&str, &wj_rules::model::Group> =
+            before.iter().map(|g| (g.group_id.as_str(), g)).collect();
+        let same_place = |a: &wj_rules::model::Group, b: &wj_rules::model::Group| {
+            a.piece_ids == b.piece_ids
+                && a.transform == b.transform
+                && a.final_position == b.final_position
+        };
         let mut touched: HashSet<String> = HashSet::new();
         for group in &after {
             touched.insert(group.group_id.clone());
-            if current
+            let Some(now) = current.get(group.group_id.as_str()) else {
+                return Ok(stale("These pieces changed after your move"));
+            };
+            let at_move = same_place(now, group);
+            let at_origin = origin
                 .get(group.group_id.as_str())
-                .is_none_or(|c| **c != *group)
-            {
+                .is_some_and(|b| same_place(now, b));
+            if !at_move && !at_origin {
                 return Ok(stale("These pieces changed after your move"));
             }
         }

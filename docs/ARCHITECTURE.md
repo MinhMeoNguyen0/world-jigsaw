@@ -30,10 +30,11 @@ replacing a live lock or using writers across hosts is unsupported.
   moving an unjoined entry back outside turns it into a free sort.
 - Each completed gesture saves automatically after its exact final pose is acknowledged. Five
   visible ticks show the authoritative daily allowance; free sorting does not spend a tick.
-- Undo restores the latest own saved move, including a join, and refunds its original charge once.
-  It rejects if any affected group's membership, pose, revision, final state or definition changed,
-  or if an active gesture owns those groups. Other groups are preserved. Undo is available at zero
-  remaining moves. It does not walk a stack of older moves. Escape still abandons a held gesture;
+- Undo reverts only your most recent saved move and refunds its charge once. It is allowed while
+  nobody else has changed the pieces that move touched: they are still where the move left them, or
+  back at their original position. It is refused if another player has changed them, if the puzzle
+  definition changed, or if a turn is moving them right now. Undo does not walk back older moves,
+  and it is available at zero remaining moves. Escape still abandons a held gesture;
   the internal draft undo/cancel operations remain for interruption and recovery.
 - Saving atomically writes board, quota, version, event, command outcome and touched-group Undo
   history. The board lock precedes the server UTC admission check: admission before close may
