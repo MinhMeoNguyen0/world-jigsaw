@@ -19,7 +19,7 @@ updates:
       github-actions:
         patterns: ['*']
 
-  - package-ecosystem: gradle
-    directory: /services/backend
+  - package-ecosystem: cargo
+    directory: /services/game
     schedule:
       interval: weekly

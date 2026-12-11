@@ -1,7 +1,8 @@
 # Development
 
 Use Node/pnpm from [`.nvmrc`](../.nvmrc) and [`package.json`](../package.json), JDK 21 and Docker
-with Compose. Gradle downloads the pinned Java dependencies; no Spring Boot installation is needed.
+with Compose, plus the stable Rust toolchain for the game server in `services/game` (Cargo downloads the pinned
+crates from `Cargo.lock`). Chat still uses Gradle and JDK 21.
 Commands start at the repository root and use a POSIX shell unless marked PowerShell.
 
 ## Start the game
@@ -20,11 +21,12 @@ BOARD_DAY=$(date -u +%F)
 pnpm --silent --filter @world-jigsaw/generator generate \
   --seed "local-$BOARD_DAY" --columns 10 --rows 6 --width 1200000 --height 800000 \
   --image fixture://original-landscape > /tmp/world-jigsaw-board.json
-cd services/backend
-./gradlew bootRun --args="--game-import-day=$BOARD_DAY --game-import-file=/tmp/world-jigsaw-board.json"
+cd services/game
+DATABASE_URL=postgres://worldjigsaw:worldjigsaw@127.0.0.1:5432/worldjigsaw \
+  cargo run --release --bin wj-game -- --game-import-day=$BOARD_DAY --game-import-file=/tmp/world-jigsaw-board.json
 ```
 
-For an existing database, use `./gradlew bootRun` without import arguments. Import refuses an existing
+For an existing database, run `cargo run --release --bin wj-game` with the same `DATABASE_URL` and no import arguments. Import refuses an existing
 date or conflicting puzzle ID; preserve that board. Each later UTC day needs a [new board](#daily-boards).
 
 Start chat in terminal 2, then the web app in terminal 3, each from the repository root:
@@ -45,25 +47,27 @@ separate identities; separate installations have separate data.
 On Windows, after starting the databases, normal restarts use three PowerShell terminals:
 
 ```powershell
-.\services\backend\gradlew.bat -p services/backend bootRun
+$env:DATABASE_URL = 'postgres://worldjigsaw:worldjigsaw@127.0.0.1:5432/worldjigsaw'
+cargo run --release --manifest-path services\game\Cargo.toml --bin wj-game
 .\services\chat\gradlew.bat -p services/chat run
 pnpm.cmd dev
 ```
 
 These reuse today's imported board. Stop apps with Ctrl+C and databases with `docker compose stop`.
 Saved moves and durable Undo receipts survive; drafts, cursors and chat do not. `down -v` deletes database volumes.
+A database last migrated by the Java service is not upgraded: the Rust server uses a fresh schema, so run `down -v` once before starting it on an old volume.
 Keep one game writer per database and preserve its lock; see [Operations](OPERATIONS.md).
 
 ## Configuration and troubleshooting
 
-| Service     | Local defaults                                                      | Environment overrides                                                               |
-| ----------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Game DB     | `localhost:5432/worldjigsaw`; user/password `worldjigsaw`           | `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` |
-| Chat DB     | `localhost:5433/worldjigsaw_chat`; user/password `worldjigsaw_chat` | `CHAT_DATABASE_URL`, `CHAT_DATABASE_USER`, `CHAT_DATABASE_PASSWORD`                 |
-| Game / chat | Ports `8080` / `8081`                                               | `SERVER_PORT` / `CHAT_PORT`; chat also needs `GAME_PORT` if game moves              |
+| Service     | Local defaults                                                      | Environment overrides                                                  |
+| ----------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Game DB     | `localhost:5432/worldjigsaw`; user/password `worldjigsaw`           | `DATABASE_URL`                                                         |
+| Chat DB     | `localhost:5433/worldjigsaw_chat`; user/password `worldjigsaw_chat` | `CHAT_DATABASE_URL`, `CHAT_DATABASE_USER`, `CHAT_DATABASE_PASSWORD`    |
+| Game / chat | Ports `8080` / `8081`                                               | `SERVER_PORT` / `CHAT_PORT`; chat also needs `GAME_PORT` if game moves |
 
-Database URLs begin `jdbc:postgresql://`. Existing PostgreSQL also works with separate game/chat
-databases and credentials. Changed ports need matching [Vite proxy targets](../apps/web/vite.config.ts).
+`DATABASE_URL` takes a `postgres://` URL; `CHAT_DATABASE_URL` takes a `jdbc:postgresql://` URL.
+Existing PostgreSQL also works with separate game/chat databases and credentials. Changed ports need matching [Vite proxy targets](../apps/web/vite.config.ts).
 These defaults are local only.
 
 ```sh
@@ -74,7 +78,7 @@ curl -fsS http://127.0.0.1:5173/api/v1/game/current
 ```
 
 Check service output, database health and port conflicts first. `PUZZLE_UNAVAILABLE` means today's
-UTC board is missing. Chat needs both Java services; reconnect after fixing them. Health is not a
+UTC board is missing. Chat needs the game server as well as its own database; reconnect after fixing them. Health is not a
 gameplay check.
 
 ## Daily boards
@@ -89,25 +93,26 @@ to Sao Beach; review that asset's rights separately. The [Hoi An notice](../apps
 continues to apply to `hoi-an-generated.png`.
 
 Import each date with the startup arguments above. For scheduled imports, set
-`worldjigsaw.schedule.directory` and atomically rename complete `YYYY-MM-DD.json` files into its
+`WORLDJIGSAW_SCHEDULE_DIRECTORY` (an absolute path) and atomically rename complete `YYYY-MM-DD.json` files into its
 read-only mount. The writer checks today/tomorrow every minute and preserves existing days.
-The [deployment packet](../deploy/public-beta/README.md#start-and-supply-days) uses `WJ_SCHEDULE_DIR`.
 Legacy fixture layouts (`tray`, `surround`, `balanced`, `expanded`, `compact`, `offset-ribbon`)
 remain in the [CLI](../packages/generator/src/cli.ts). Changing an issued cut needs [maintenance](OPERATIONS.md#revise-an-issued-cut).
 
 ## Checks
 
-| Command from repository root                         | Coverage                                                         |
-| ---------------------------------------------------- | ---------------------------------------------------------------- |
-| `pnpm typecheck` / `pnpm lint`                       | TypeScript / web lint                                            |
-| `pnpm format:check`                                  | Formatting (`pnpm format` rewrites files)                        |
-| `pnpm test` / `pnpm build`                           | Contract, generator, rules and web unit tests / production build |
-| `pnpm test:e2e` / `pnpm check`                       | Build + browser smoke tests / all preceding JS checks            |
-| `services/backend/gradlew -p services/backend build` | Backend formatting and tests                                     |
-| `services/chat/gradlew -p services/chat build`       | Chat formatting and tests                                        |
+| Command from repository root                                                                        | Coverage                                                                  |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `pnpm typecheck` / `pnpm lint`                                                                      | TypeScript / web lint                                                     |
+| `pnpm format:check`                                                                                 | Formatting (`pnpm format` rewrites files)                                 |
+| `pnpm test` / `pnpm build`                                                                          | Contract, generator, rules and web unit tests / production build          |
+| `pnpm test:e2e` / `pnpm check`                                                                      | Build + browser smoke tests / all preceding JS checks                     |
+| `cargo fmt --check` and `cargo clippy --workspace --all-targets -- -D warnings` in `services/game`  | Game server formatting and lints                                          |
+| `cargo test --workspace` in `services/game`                                                         | Game server rules parity, protocol and actor tests                        |
+| `cargo test --workspace -- --ignored --test-threads=1` in `services/game` (set `TEST_DATABASE_URL`) | Postgres undo, save and public-name parity; database name ends in `_test` |
+| `services/chat/gradlew -p services/chat build`                                                      | Chat formatting and tests                                                 |
 
 Install Chromium with `pnpm --filter @world-jigsaw/web exec playwright install chromium`.
-Use `gradlew.bat` on Windows and `spotlessApply` for Java formatting. Backend Testcontainers tests need
+Chat keeps its Gradle build (`gradlew.bat` on Windows, `spotlessApply` for Java formatting). Chat Testcontainers tests need
 Docker; run heavy JVM/browser jobs sequentially on small machines.
 
 `pnpm --filter @world-jigsaw/web test:integration` changes the board and spends test moves. Start a

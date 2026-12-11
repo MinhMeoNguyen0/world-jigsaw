@@ -1,5 +1,6 @@
 ﻿import assert from 'node:assert/strict'
 import { expect } from '@playwright/test'
+import { closeWebTransportSessions, observeWebTransport } from './webtransport-observer.mjs'
 
 export const origin = new URL(process.env.WORLD_JIGSAW_TEST_ORIGIN ?? 'http://127.0.0.1:5183')
 if (
@@ -68,42 +69,58 @@ export async function watchGame(page) {
       wire.saves.push({ payload: response.request().postDataJSON(), result: await response.json() })
     }
   })
+  const sent = (frame) => {
+    wire.outgoing.push(frame)
+  }
+  const received = (frame) => {
+    wire.incoming.push(frame)
+    if (frame.type === 'subscribed.v2') {
+      wire.handoff = frame
+      wire.snapshot = frame.snapshot
+      wire.accepted = frame.actions
+      wire.turns.clear()
+      for (const item of frame.previews) preview(item)
+    } else if (frame.type === 'preview.accepted') wire.accepted = frame.actions
+    else if (frame.type === 'preview' || frame.type === 'previewCleared') preview(frame)
+    else if (
+      frame.type === 'boardChanged' &&
+      wire.snapshot &&
+      frame.boardVersion > wire.snapshot.boardVersion
+    ) {
+      const groups = new Map(wire.snapshot.groups.map((group) => [group.groupId, group]))
+      for (const id of frame.removedGroupIds) groups.delete(id)
+      for (const group of frame.groups) groups.set(group.groupId, group)
+      wire.snapshot = {
+        ...wire.snapshot,
+        boardVersion: frame.boardVersion,
+        groups: [...groups.values()],
+      }
+    }
+  }
+  // WebSocket frames are routed by Playwright. WebTransport frames are observed in the page.
   await page.routeWebSocket('**/api/v1/game/stream', (route) => {
     wire.connections++
     wire.route = route
     const server = route.connectToServer()
     route.onMessage((raw) => {
-      wire.outgoing.push(JSON.parse(String(raw)))
+      sent(JSON.parse(String(raw)))
       server.send(raw)
     })
     server.onMessage((raw) => {
-      const frame = JSON.parse(String(raw))
-      wire.incoming.push(frame)
-      if (frame.type === 'subscribed.v2') {
-        wire.handoff = frame
-        wire.snapshot = frame.snapshot
-        wire.accepted = frame.actions
-        wire.turns.clear()
-        for (const item of frame.previews) preview(item)
-      } else if (frame.type === 'preview.accepted') wire.accepted = frame.actions
-      else if (frame.type === 'preview' || frame.type === 'previewCleared') preview(frame)
-      else if (
-        frame.type === 'boardChanged' &&
-        wire.snapshot &&
-        frame.boardVersion > wire.snapshot.boardVersion
-      ) {
-        const groups = new Map(wire.snapshot.groups.map((group) => [group.groupId, group]))
-        for (const id of frame.removedGroupIds) groups.delete(id)
-        for (const group of frame.groups) groups.set(group.groupId, group)
-        wire.snapshot = {
-          ...wire.snapshot,
-          boardVersion: frame.boardVersion,
-          groups: [...groups.values()],
-        }
-      }
+      received(JSON.parse(String(raw)))
       route.send(raw)
     })
   })
+  if (process.env.WJ_INTEGRATION_TRANSPORT === 'webtransport') {
+    await observeWebTransport(page, (event) => {
+      if (event.type === 'open') wire.connections++
+      else if (event.type === 'in') received(event.frame)
+      else sent(event.frame)
+    })
+    wire.disconnect = (code, reason) => closeWebTransportSessions(page, code, reason)
+  } else {
+    wire.disconnect = (code, reason) => wire.route.close({ code, reason })
+  }
   wire.actions = () => [...wire.turns.values()].flatMap((turn) => [...turn.actions.values()])
   wire.pose = (pieceId) => {
     const action = wire.actions().findLast((item) => item.affectedPieceIds.includes(pieceId))

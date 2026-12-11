@@ -101,6 +101,10 @@ async function openBoard(page: Page, hasTurn = true) {
           },
         })
         break
+      case '/api/v1/game/realtime-ticket':
+        // 404 means no WebTransport endpoint: this fixture exercises the WebSocket stream.
+        await route.fulfill({ status: 404, body: '' })
+        break
       case '/api/v1/chat/stream':
         await route.fulfill({ status: 503, body: '' })
         break

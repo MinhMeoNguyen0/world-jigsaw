@@ -1,0 +1,36 @@
+[package]
+name = "wj-game"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "World Jigsaw game server: HTTP, WebSocket and WebTransport"
+
+[[bin]]
+name = "wj-game"
+path = "src/main.rs"
+
+[dependencies]
+wj-rules = { path = "../rules" }
+serde.workspace = true
+serde_json.workspace = true
+serde_json_canonicalizer.workspace = true
+sha2.workspace = true
+hex.workspace = true
+uuid.workspace = true
+thiserror.workspace = true
+tokio = { version = "1.54.1", features = ["full"] }
+axum = { version = "0.8.9", features = ["ws"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "migrate", "macros"] }
+chrono = { version = "0.4.45", features = ["serde"] }
+jsonschema = "0.65.0"
+rand = "0.10.5"
+base64 = "0.23.1"
+anyhow = "1.0.105"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+futures-util = "0.3.34"
+wtransport = "0.7.2"
+
+[lints]
+workspace = true

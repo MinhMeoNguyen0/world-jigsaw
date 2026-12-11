@@ -8,14 +8,14 @@ Source, schemas, migrations and tests define the implementation. Setup is in
 | Location                                            | Responsibility                                                                      |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | [`apps/web/src`](../apps/web/src)                   | HTML/CSS, TypeScript and Canvas 2D; UI copy in `i18n/locales/en.json` through `t()` |
-| [`services/backend`](../services/backend)           | Spring Boot game authority and PostgreSQL persistence                               |
+| [`services/game`](../services/game)                 | Rust (tokio/axum) game authority: rules, one puzzle actor, PostgreSQL, WebTransport |
 | [`services/chat`](../services/chat)                 | Independent Java relay; separate settings DB, temporary messages                    |
 | [`packages/contracts/v1`](../packages/contracts/v1) | JSON schema, generated types, validators and fixtures                               |
 | [`packages/generator`](../packages/generator)       | Deterministic definitions, starting boards and original artwork                     |
-| [`packages/rules`](../packages/rules)               | Pure TypeScript draft calculations; Java counterpart is `DraftRules`                |
-| [`deploy`](../deploy)                               | Containers, TLS packet and Windows connector                                        |
+| [`packages/rules`](../packages/rules)               | Pure TypeScript draft calculations; Rust port is `services/game/crates/rules`       |
+| [`deploy`](../deploy)                               | Local containers and gateway templates                                              |
 
-One browser origin serves HTTP reads/commands, game WebSocket updates and chat SSE. PostgreSQL owns
+One browser origin serves HTTP reads/commands, game WebSocket updates (or WebTransport when enabled) and chat SSE. PostgreSQL owns
 saved state; chat failure must not block saving. One database supports **one active writer on one
 host**, fenced by local file and PostgreSQL locks. Preserve the shared lock boundary and lock volume;
 replacing a live lock or using writers across hosts is unsupported.
@@ -57,6 +57,7 @@ replacing a live lock or using writers across hosts is unsupported.
 | `POST /api/v1/game/moves/undo`                           | Conflict-checked durable Undo with replay protection                             |
 | `GET /api/v1/game/commands/{commandId}`                  | Resolve a save; optional `puzzleId` for an old puzzle                            |
 | `/api/v1/game/stream`                                    | Authenticated, Origin-checked WebSocket                                          |
+| `POST /api/v1/game/realtime-ticket`                      | Single-use ticket for the WebTransport endpoint `/api/v1/game/wt` (when enabled) |
 | `GET /api/v1/chat/config`                                | Loaded validation settings                                                       |
 | `GET /api/v1/chat/stream` / `POST /api/v1/chat/messages` | SSE / message submission                                                         |
 
@@ -78,8 +79,8 @@ on the exact initial unsupported-message response. Begin, Undo, Cancel, durable 
 incompatible revisions still require authoritative recovery.
 
 `preview.accepted` proves the sender's exact action set/revision; a broadcast does not. Recovery may
-use `submissionId` only with matching turn, generation, revision and sequence. `ConfirmV2` (the retained v1 transaction payload name, sent to `/save`) fences turn
-and draft revision; `UndoV2` fences observed draft revision. Retries reuse request IDs and payloads.
+use `submissionId` only with matching turn, generation, revision and sequence. `ConfirmV2` (the retained v1 transaction payload name, sent to `POST /turns/{turn}/save`; the server accepts
+only this and has no legacy `/confirm` route) fences turn and draft revision; `UndoV2` fences observed draft revision. Retries reuse request IDs and payloads.
 [LiveGame](../apps/web/src/game/live-game.ts) retains unresolved saves for reconciliation. Session/current
 HTTP reads share a 20-second deadline; socket open/handoff has 10 seconds. Missing-day UI retries
 while disconnected; silent streams after handoff and remaining command/summary deadlines need work.
@@ -112,12 +113,12 @@ cannot be edited without rewriting data. Every piece has one canonical group; bo
 
 Pieces/groups may stack, including simultaneous previews. Movement, snaps, Undo, saving and contour
 changes do not reject intersections. Ownership, revisions, bounds, connectivity and quota still apply.
-[LocalGeometry](../services/backend/src/main/java/com/worldjigsaw/game/LocalGeometry.java) requires reciprocal
+[local geometry](../services/game/crates/rules/src/geometry.rs) requires reciprocal
 neighbors, equal orientation and snap distance within 5% of the smaller piece scale. Contours use
 32 samples per cubic, integer rounding and at most 4,096 vertices for snap bounds/individual validity.
 Shared [geometry fixtures](../packages/contracts/v1/fixtures/local-geometry-v1.json) and
 [rules vectors](../packages/rules/vectors) cover parity. TypeScript rules have no persistence/leases;
-Java `DraftRules`, the coordinator and `ConfirmationJournal` enforce server decisions.
+the Rust draft rules and the game coordinator enforce server decisions.
 
 The default `classic` generator layout uses `world-jigsaw-grid-11`: six cubic segments per interior
 edge form a neck and rounded tab, projected once and reversed for its neighbor. Exterior edges

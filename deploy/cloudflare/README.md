@@ -1,7 +1,8 @@
 # worldjigsaw.com ingress
 
-Use the existing [Windows/WSL connector](../windows-tunnel) and
-[TLS deployment packet](../public-beta/README.md). The intended traffic path is:
+The Windows/WSL connector and TLS deployment packet this plan was written against
+(`deploy/windows-tunnel`, `deploy/public-beta`) were removed with production deferral, so this
+directory holds only the offline review artifacts. The intended traffic path is:
 
 ```text
 Browser → Cloudflare HTTPS → outbound cloudflared tunnel
@@ -22,7 +23,7 @@ See [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/) and
 ## Review the account configuration
 
 `staging-config.json` is the closed configuration. `origin-config.example.json` is
-the proposed application route and matches `windows-tunnel/target.example.yml`.
+the proposed application route.
 These are review artifacts; creating them does not publish the game or change DNS.
 
 The connector uses a remotely managed tunnel. Inspect the existing account, tunnel,
@@ -74,14 +75,13 @@ Do not recursively chmod the checkout: scripts and public build inputs have diff
 needs. The checkout root can be 0700 on Linux to prevent access by other ordinary users.
 Docker administrators and the owning OS account remain trusted.
 
-The gateway and Java containers use read-only root filesystems with bounded temporary
+The gateway and app containers use read-only root filesystems with bounded temporary
 directories. Only the writer lock volume, database data and gateway socket are persistent
 writable surfaces required by this design. Preserve these volumes during maintenance.
 
 This app still has secrets: tunnel token, database passwords, TLS private keys and
 session cookies. Keep all of them out of browser bundles, Git, logs and command arguments.
-The existing Windows connector uses DPAPI and a tmpfs token file. The Cloudflare MCP OAuth
-login is a development credential; it is not the runtime tunnel token. Follow
+The Cloudflare MCP OAuth login is a development credential; it is not the runtime tunnel token. Follow
 [Cloudflare's token guidance](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/remote-tunnel-permissions/)
 for rotation and revocation.
 

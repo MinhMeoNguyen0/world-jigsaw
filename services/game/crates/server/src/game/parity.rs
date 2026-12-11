@@ -1,0 +1,307 @@
+//! Database-backed checks for move undo, save and public names.
+//!
+//! Each test resets a throwaway Postgres database and drives the game in-process with a fixed
+//! clock. The database name must end with `_test`, so a real database cannot be reset by mistake.
+//! Run with `TEST_DATABASE_URL=postgres://… cargo test -- --ignored --test-threads=1`.
+
+use chrono::{TimeZone, Utc};
+use serde_json::json;
+use sqlx::postgres::PgConnectOptions;
+use sqlx::{Connection, PgConnection};
+use uuid::Uuid;
+use wj_rules::model::Transform;
+
+use super::*;
+use crate::names;
+use crate::sessions;
+use crate::store::WriterLock;
+use crate::util::Clock;
+
+const FIXTURE: &str = "packages/generator/fixtures/hoi-an-expanded-60.json";
+const ALICE: &str = "11111111-1111-4111-8111-111111111111";
+const BOB: &str = "22222222-2222-4222-8222-222222222222";
+
+fn uuid() -> String {
+    Uuid::new_v4().to_string()
+}
+
+/// A fresh, empty database with today's fixture board imported.
+async fn fresh() -> (Game, Store, WriterLock) {
+    let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL is required");
+    let options: PgConnectOptions = url.parse().expect("TEST_DATABASE_URL");
+    assert!(
+        options
+            .get_database()
+            .unwrap_or_default()
+            .ends_with("_test"),
+        "refusing to reset a database whose name does not end with `_test`"
+    );
+    let mut admin = PgConnection::connect_with(&options).await.unwrap();
+    sqlx::query("DROP SCHEMA public CASCADE")
+        .execute(&mut admin)
+        .await
+        .unwrap();
+    sqlx::query("CREATE SCHEMA public")
+        .execute(&mut admin)
+        .await
+        .unwrap();
+    drop(admin);
+    let (store, lock) = Store::connect(options).await.unwrap();
+    let clock = Clock::fixed(Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap());
+    let mut game = Game::new(clock, store.clone());
+    let path = format!("{}/../../../../{FIXTURE}", env!("CARGO_MANIFEST_DIR"));
+    let fixture: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+    game.import(day, &fixture["definition"], &fixture["snapshot"])
+        .await
+        .unwrap();
+    (game, store, lock)
+}
+
+async fn puzzle(game: &mut Game) -> String {
+    game.live().await.unwrap().puzzle_id.clone()
+}
+
+async fn group_ids(game: &mut Game) -> Vec<String> {
+    game.live()
+        .await
+        .unwrap()
+        .snapshot
+        .groups
+        .iter()
+        .map(|g| g.group_id.clone())
+        .collect()
+}
+
+async fn group_transform(game: &mut Game, group: &str) -> Transform {
+    game.live()
+        .await
+        .unwrap()
+        .snapshot
+        .groups
+        .iter()
+        .find(|g| g.group_id == group)
+        .unwrap()
+        .transform
+}
+
+/// Opens a turn and drafts (and previews) a move of `group` by `offset` on the x axis.
+/// Returns the turn ID, generation and the action the server holds for it.
+async fn draft_move(game: &mut Game, subject: &str, group: &str, offset: i64) -> (String, i64) {
+    let puzzle_id = puzzle(game).await;
+    let started = game
+        .begin(
+            subject,
+            &json!({"schemaVersion": 1, "puzzleId": puzzle_id, "requestId": uuid()}),
+        )
+        .await
+        .unwrap();
+    let turn = started["turnId"].as_str().unwrap().to_owned();
+    let generation = started["generation"].as_i64().unwrap();
+    let base = group_transform(game, group).await;
+    let target = Transform {
+        translation: wj_rules::model::Point {
+            x: base.translation.x + offset,
+            y: base.translation.y,
+        },
+        rotation: base.rotation,
+    };
+    let action = uuid();
+    let drafted = game.turns[&turn]
+        .draft
+        .move_group(group, &action, &target)
+        .unwrap();
+    let frame = server_actions(&drafted)
+        .unwrap()
+        .into_iter()
+        .find(|a| a.action_id == action)
+        .unwrap();
+    game.preview(
+        subject,
+        &json!({
+            "schemaVersion": 1,
+            "type": "preview.submit",
+            "puzzleId": puzzle_id,
+            "turnId": turn,
+            "generation": generation,
+            "sequence": 1,
+            "submissionId": uuid(),
+            "action": frame.to_json(),
+        }),
+        "parity-stream",
+    )
+    .await
+    .unwrap();
+    (turn, generation)
+}
+
+/// Drafts, previews and saves one move, returning the save result.
+async fn save_move(game: &mut Game, subject: &str, group: &str, offset: i64) -> Value {
+    let (turn, generation) = draft_move(game, subject, group, offset).await;
+    let puzzle_id = puzzle(game).await;
+    let state = &game.turns[&turn];
+    let actions: Vec<Value> = server_actions(&state.draft)
+        .unwrap()
+        .iter()
+        .map(|a| a.to_json())
+        .collect();
+    let payload = json!({
+        "schemaVersion": 1,
+        "puzzleId": puzzle_id,
+        "turnId": turn,
+        "commandId": uuid(),
+        "turnRevision": state.revision,
+        "generation": generation,
+        "actions": actions,
+        "draftRevision": state.draft_revision,
+    });
+    game.save(subject, &payload).await.unwrap()
+}
+
+fn undo_payload(puzzle_id: &str, target: &str) -> Value {
+    json!({
+        "schemaVersion": 1,
+        "puzzleId": puzzle_id,
+        "commandId": uuid(),
+        "targetCommandId": target,
+    })
+}
+
+#[tokio::test]
+#[ignore = "needs TEST_DATABASE_URL"]
+async fn undo_restores_the_board() {
+    let (mut game, _store, _lock) = fresh().await;
+    let puzzle_id = puzzle(&mut game).await;
+    let group = group_ids(&mut game).await[0].clone();
+    let original = group_transform(&mut game, &group).await;
+    assert_eq!(
+        game.latest_move(ALICE, &puzzle_id).await.unwrap()["commandId"],
+        Value::Null
+    );
+
+    let saved = save_move(&mut game, ALICE, &group, 40).await;
+    assert_eq!(saved["outcome"], "confirmed", "{saved}");
+    let command = saved["commandId"].as_str().unwrap().to_owned();
+    assert_eq!(
+        game.latest_move(ALICE, &puzzle_id).await.unwrap()["commandId"],
+        command
+    );
+    assert_ne!(group_transform(&mut game, &group).await, original);
+
+    let undone = game
+        .undo_move(ALICE, &undo_payload(&puzzle_id, &command))
+        .await
+        .unwrap();
+    assert_eq!(undone["outcome"], "confirmed", "{undone}");
+    assert_eq!(
+        undone["boardVersion"].as_i64().unwrap(),
+        saved["boardVersion"].as_i64().unwrap() + 1
+    );
+    assert_eq!(group_transform(&mut game, &group).await, original);
+    assert_eq!(
+        game.latest_move(ALICE, &puzzle_id).await.unwrap()["commandId"],
+        Value::Null
+    );
+    // A single-group move is free, so the allowance is untouched. A charged move (one that
+    // joins neighbors) is not covered here: its refund needs a fixture with attachable pieces.
+    assert_eq!(undone["allowance"]["used"], 0, "{undone}");
+
+    // The undone move is no longer the latest, so a second undo of it is stale.
+    let again = game
+        .undo_move(ALICE, &undo_payload(&puzzle_id, &command))
+        .await
+        .unwrap();
+    assert_eq!(again["outcome"], "rejected", "{again}");
+    assert_eq!(again["error"]["code"], "STALE_REVISION", "{again}");
+}
+
+#[tokio::test]
+#[ignore = "needs TEST_DATABASE_URL"]
+async fn only_the_latest_move_can_be_undone() {
+    let (mut game, _store, _lock) = fresh().await;
+    let puzzle_id = puzzle(&mut game).await;
+    let groups = group_ids(&mut game).await;
+    let first = save_move(&mut game, ALICE, &groups[0], 40).await;
+    let second = save_move(&mut game, ALICE, &groups[1], 40).await;
+    assert_eq!(second["outcome"], "confirmed", "{second}");
+    let target = first["commandId"].as_str().unwrap();
+    let rejected = game
+        .undo_move(ALICE, &undo_payload(&puzzle_id, target))
+        .await
+        .unwrap();
+    assert_eq!(rejected["outcome"], "rejected", "{rejected}");
+    assert_eq!(rejected["error"]["code"], "STALE_REVISION", "{rejected}");
+    assert_eq!(
+        rejected["error"]["message"],
+        "Only your latest saved move can be undone"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs TEST_DATABASE_URL"]
+async fn undo_is_refused_once_another_player_changes_the_pieces() {
+    let (mut game, _store, _lock) = fresh().await;
+    let puzzle_id = puzzle(&mut game).await;
+    let group = group_ids(&mut game).await[0].clone();
+    let saved = save_move(&mut game, ALICE, &group, 40).await;
+    let command = saved["commandId"].as_str().unwrap().to_owned();
+    let later = save_move(&mut game, BOB, &group, 40).await;
+    assert_eq!(later["outcome"], "confirmed", "{later}");
+    let refused = game
+        .undo_move(ALICE, &undo_payload(&puzzle_id, &command))
+        .await
+        .unwrap();
+    assert_eq!(refused["outcome"], "rejected", "{refused}");
+    assert_eq!(refused["error"]["code"], "STALE_REVISION", "{refused}");
+    assert_eq!(
+        refused["error"]["message"],
+        "These pieces changed after your move"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs TEST_DATABASE_URL"]
+async fn undo_is_busy_while_another_turn_holds_the_pieces() {
+    let (mut game, _store, _lock) = fresh().await;
+    let puzzle_id = puzzle(&mut game).await;
+    let group = group_ids(&mut game).await[0].clone();
+    let saved = save_move(&mut game, ALICE, &group, 40).await;
+    let command = saved["commandId"].as_str().unwrap().to_owned();
+    // Bob previews a move of the same group but does not save, so the group stays reserved.
+    draft_move(&mut game, BOB, &group, 60).await;
+    let busy = game
+        .undo_move(ALICE, &undo_payload(&puzzle_id, &command))
+        .await
+        .expect_err("undo must be refused while the group is reserved");
+    match busy {
+        Failure::Coded { code, .. } => assert_eq!(code, "PIECE_BUSY"),
+        other => panic!("expected PIECE_BUSY, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs TEST_DATABASE_URL"]
+async fn public_names_are_stable_and_suffixed_on_collision() {
+    let (_game, store, _lock) = fresh().await;
+    // Find a second subject whose base name collides with the first one's.
+    let subject = |i: u64| format!("00000000-0000-4000-8000-{i:012x}");
+    let base = names::for_subject(&subject(0));
+    let twin = (1..)
+        .map(subject)
+        .find(|s| names::for_subject(s) == base)
+        .unwrap();
+
+    let first = sessions::public_name(&store, &subject(0)).await.unwrap();
+    assert_eq!(first, base);
+    let second = sessions::public_name(&store, &twin).await.unwrap();
+    assert_eq!(second, format!("{base} 2"));
+    // Assigned once: repeating either lookup returns the same name.
+    assert_eq!(
+        sessions::public_name(&store, &subject(0)).await.unwrap(),
+        base
+    );
+    assert_eq!(
+        sessions::public_name(&store, &twin).await.unwrap(),
+        format!("{base} 2")
+    );
+}

@@ -1,9 +1,0 @@
-# Review artifact only. The staging tunnel uses a single http_status:404 rule.
-ingress:
-  - hostname: worldjigsaw.com
-    service: unix+tls:/run/wj-origin/gateway.sock
-    originRequest:
-      originServerName: worldjigsaw.com
-      caPool: /run/wj-trust/origin.pem
-      noTLSVerify: false
-  - service: http_status:404

@@ -16,7 +16,7 @@ services:
   game:
     build:
       context: ../..
-      dockerfile: deploy/local/game.Dockerfile
+      dockerfile: deploy/local/game-rust.Dockerfile
     # The app services share loopback with the gateway, preserving the existing
     # loopback-only identity and origin boundary. Only the gateway publishes a port.
     network_mode: 'service:web'

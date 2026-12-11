@@ -1,0 +1,12 @@
+# Adds the WebTransport (UDP) listener to the Rust game server. Use with the default compose file:
+#   docker compose -f deploy/local/compose.yml -f deploy/local/compose.rust-wt.yml up -d
+# The game service shares the web service's network namespace, so the UDP port is published on web.
+services:
+  web:
+    ports:
+      - '127.0.0.1:14433:14433/udp'
+  game:
+    environment:
+      WJ_WEBTRANSPORT_PORT: '14433'
+      WJ_WEBTRANSPORT_BIND: '0.0.0.0'
+      WJ_WEBTRANSPORT_URL: 'https://127.0.0.1:14433/api/v1/game/wt'
