@@ -1356,8 +1356,9 @@ impl Game {
         Ok(json!({"schemaVersion": 1, "puzzleId": puzzle, "commandId": command}))
     }
 
-    /// `POST /api/v1/game/moves/undo`: reverts the subject's newest saved move when nothing it
-    /// touched has changed since, and refunds its charge. Port of `ConfirmationJournal.undoMove`.
+    /// `POST /api/v1/game/moves/undo`: reverts the subject's most recent saved move and refunds
+    /// its charge, if nobody else has changed the pieces it touched. Port of
+    /// `ConfirmationJournal.undoMove`.
     pub async fn undo_move(&mut self, subject: &str, payload: &Value) -> Result<Value> {
         self.drain_lease_clears();
         let puzzle = field(payload, "puzzleId")?;
@@ -1413,9 +1414,8 @@ impl Game {
             .map_err(|e| Failure::Internal(e.to_string()))?;
         let after: Vec<wj_rules::model::Group> = serde_json::from_value(row.after.clone())
             .map_err(|e| Failure::Internal(e.to_string()))?;
-        // Undo is allowed while the moved pieces still sit where the move left them, or have
-        // been returned to where they were before it. Any other change by another player
-        // refuses it. Revisions are ignored: returning a piece bumps its revision.
+        // Each piece the move touched must still be where the move left it, or back at its
+        // original place. Revisions are ignored, since returning a piece bumps its revision.
         let origin: HashMap<&str, &wj_rules::model::Group> =
             before.iter().map(|g| (g.group_id.as_str(), g)).collect();
         let same_place = |a: &wj_rules::model::Group, b: &wj_rules::model::Group| {
