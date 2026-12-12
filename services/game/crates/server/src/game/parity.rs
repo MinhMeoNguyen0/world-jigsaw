@@ -261,8 +261,8 @@ async fn undo_restores_the_board() {
         game.latest_move(ALICE, &puzzle_id).await.unwrap()["commandId"],
         Value::Null
     );
-    // A single-group move is free, so the allowance is untouched. A charged move (one that
-    // joins neighbors) is not covered here: its refund needs a fixture with attachable pieces.
+    // A single-group move is free, so the allowance is untouched. The refund for a move that
+    // joins neighbors is checked by undo_refunds_the_allowance_of_a_joining_move.
     assert_eq!(undone["allowance"]["used"], 0, "{undone}");
 
     // The undone move is no longer the latest, so a second undo of it is stale.
