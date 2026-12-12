@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Portable exact-snap and accounting scenarios shared by local TypeScript and backend Java rules.",
+  "description": "Portable exact-snap and accounting scenarios shared by local TypeScript and backend Rust rules.",
   "scenarios": [
     {
       "name": "stationary neighbors join then move as one",

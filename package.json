@@ -8,6 +8,7 @@
     "pnpm": ">=12.18.0 <13"
   },
   "scripts": {
+    "start": "node scripts/start.mjs",
     "dev": "pnpm --filter @world-jigsaw/web dev",
     "build": "pnpm --filter @world-jigsaw/web build",
     "typecheck": "pnpm --filter @world-jigsaw/contracts typecheck && pnpm --filter @world-jigsaw/generator typecheck && pnpm --filter @world-jigsaw/rules typecheck && pnpm --filter @world-jigsaw/web typecheck",

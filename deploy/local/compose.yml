@@ -26,9 +26,7 @@ services:
       game-db:
         condition: service_healthy
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://game-db:5432/worldjigsaw
-      SPRING_DATASOURCE_USERNAME: worldjigsaw
-      SPRING_DATASOURCE_PASSWORD: worldjigsaw
+      DATABASE_URL: postgres://worldjigsaw:worldjigsaw@game-db:5432/worldjigsaw
     volumes:
       - writer-lock:/work
     healthcheck:
