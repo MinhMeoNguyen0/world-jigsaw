@@ -9,7 +9,7 @@ Source, schemas, migrations and tests define the implementation. Setup is in
 | --------------------------------------------------- | ----------------------------------------------------------------------------------- |
 | [`apps/web/src`](../apps/web/src)                   | HTML/CSS, TypeScript and Canvas 2D; UI copy in `i18n/locales/en.json` through `t()` |
 | [`services/game`](../services/game)                 | Rust (tokio/axum) game authority: rules, one puzzle actor, PostgreSQL, WebTransport |
-| [`services/chat`](../services/chat)                 | Independent Java relay; separate settings DB, temporary messages                    |
+| [`services/chat`](../services/chat)                 | Independent Rust relay; separate settings DB, temporary messages                    |
 | [`packages/contracts/v1`](../packages/contracts/v1) | JSON schema, generated types, validators and fixtures                               |
 | [`packages/generator`](../packages/generator)       | Deterministic definitions, starting boards and original artwork                     |
 | [`packages/rules`](../packages/rules)               | Pure TypeScript draft calculations; Rust port is `services/game/crates/rules`       |
@@ -139,7 +139,7 @@ Normalize NFC and trim Unicode whitespace; allow 40 Unicode 15.1 grapheme cluste
 control characters and cap encoded JSON at 64 KiB. Render names/text as plain text.
 `CHAT_IDENTITY_MODE=local` accepts a caller UUID for disposable tests only. The optional `assertion`
 adapter checks Ed25519 JWTs, but the game's issuer endpoint is absent; public-origin mode uses sessions.
-Configuration lives in [ChatServer](../services/chat/src/main/java/com/worldjigsaw/chat/ChatServer.java).
+Configuration lives in [main.rs](../services/chat/src/main.rs) and [identity.rs](../services/chat/src/identity.rs).
 
 ## Product decisions and remaining work
 

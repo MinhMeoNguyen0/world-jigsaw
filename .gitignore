@@ -15,6 +15,7 @@ playwright/.cache/
 # Logs
 *.log
 services/game/target/
+services/chat/target/
 npm-debug.log*
 pnpm-debug.log*
 

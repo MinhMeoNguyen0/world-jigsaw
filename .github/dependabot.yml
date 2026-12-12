@@ -23,3 +23,11 @@ updates:
     directory: /services/game
     schedule:
       interval: weekly
+
+  - package-ecosystem: cargo
+    directory: /services/chat
+    schedule:
+      interval: weekly
+    ignore:
+      # Pinned to the Unicode 15.1 data release; the chat contract fixes Unicode 15.1.
+      - dependency-name: unicode-normalization

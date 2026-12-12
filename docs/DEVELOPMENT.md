@@ -1,8 +1,8 @@
 # Development
 
-Use Node/pnpm from [`.nvmrc`](../.nvmrc) and [`package.json`](../package.json), JDK 21 and Docker
-with Compose, plus the stable Rust toolchain for the game server in `services/game` (Cargo downloads the pinned
-crates from `Cargo.lock`). Chat still uses Gradle and JDK 21.
+Use Node/pnpm from [`.nvmrc`](../.nvmrc) and [`package.json`](../package.json) and Docker
+with Compose, plus the stable Rust toolchain for the game server in `services/game` and the chat relay in
+`services/chat` (Cargo downloads the pinned crates from each `Cargo.lock`).
 Commands start at the repository root and use a POSIX shell unless marked PowerShell.
 
 ## Start the game
@@ -33,7 +33,7 @@ Start chat in terminal 2, then the web app in terminal 3, each from the reposito
 
 ```sh
 cd services/chat
-./gradlew run
+cargo run --release
 ```
 
 ```sh
@@ -49,7 +49,7 @@ On Windows, after starting the databases, normal restarts use three PowerShell t
 ```powershell
 $env:DATABASE_URL = 'postgres://worldjigsaw:worldjigsaw@127.0.0.1:5432/worldjigsaw'
 cargo run --release --manifest-path services\game\Cargo.toml --bin wj-game
-.\services\chat\gradlew.bat -p services/chat run
+cargo run --release --manifest-path services\chat\Cargo.toml
 pnpm.cmd dev
 ```
 
@@ -66,7 +66,8 @@ Keep one game writer per database and preserve its lock; see [Operations](OPERAT
 | Chat DB     | `localhost:5433/worldjigsaw_chat`; user/password `worldjigsaw_chat` | `CHAT_DATABASE_URL`, `CHAT_DATABASE_USER`, `CHAT_DATABASE_PASSWORD`    |
 | Game / chat | Ports `8080` / `8081`                                               | `SERVER_PORT` / `CHAT_PORT`; chat also needs `GAME_PORT` if game moves |
 
-`DATABASE_URL` takes a `postgres://` URL; `CHAT_DATABASE_URL` takes a `jdbc:postgresql://` URL.
+`DATABASE_URL` and `CHAT_DATABASE_URL` take a `postgres://` URL; chat still accepts the older `jdbc:postgresql://` form.
+`CHAT_TRANSPORT=https` serves chat over TLS from the PEM files named by `CHAT_TLS_CERT` and `CHAT_TLS_KEY`.
 Existing PostgreSQL also works with separate game/chat databases and credentials. Changed ports need matching [Vite proxy targets](../apps/web/vite.config.ts).
 These defaults are local only.
 
@@ -100,20 +101,21 @@ remain in the [CLI](../packages/generator/src/cli.ts). Changing an issued cut ne
 
 ## Checks
 
-| Command from repository root                                                                        | Coverage                                                                  |
-| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `pnpm typecheck` / `pnpm lint`                                                                      | TypeScript / web lint                                                     |
-| `pnpm format:check`                                                                                 | Formatting (`pnpm format` rewrites files)                                 |
-| `pnpm test` / `pnpm build`                                                                          | Contract, generator, rules and web unit tests / production build          |
-| `pnpm test:e2e` / `pnpm check`                                                                      | Build + browser smoke tests / all preceding JS checks                     |
-| `cargo fmt --check` and `cargo clippy --workspace --all-targets -- -D warnings` in `services/game`  | Game server formatting and lints                                          |
-| `cargo test --workspace` in `services/game`                                                         | Game server rules parity, protocol and actor tests                        |
-| `cargo test --workspace -- --ignored --test-threads=1` in `services/game` (set `TEST_DATABASE_URL`) | Postgres undo, save and public-name parity; database name ends in `_test` |
-| `services/chat/gradlew -p services/chat build`                                                      | Chat formatting and tests                                                 |
+| Command from repository root                                                                         | Coverage                                                                  |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `pnpm typecheck` / `pnpm lint`                                                                       | TypeScript / web lint                                                     |
+| `pnpm format:check`                                                                                  | Formatting (`pnpm format` rewrites files)                                 |
+| `pnpm test` / `pnpm build`                                                                           | Contract, generator, rules and web unit tests / production build          |
+| `pnpm test:e2e` / `pnpm check`                                                                       | Build + browser smoke tests / all preceding JS checks                     |
+| `cargo fmt --check` and `cargo clippy --workspace --all-targets -- -D warnings` in `services/game`   | Game server formatting and lints                                          |
+| `cargo test --workspace` in `services/game`                                                          | Game server rules parity, protocol and actor tests                        |
+| `cargo test --workspace -- --ignored --test-threads=1` in `services/game` (set `TEST_DATABASE_URL`)  | Postgres undo, save and public-name parity; database name ends in `_test` |
+| `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` in `services/chat` | Chat formatting, lints, Unicode 15.1 conformance and relay tests          |
 
 Install Chromium with `pnpm --filter @world-jigsaw/web exec playwright install chromium`.
-Chat keeps its Gradle build (`gradlew.bat` on Windows, `spotlessApply` for Java formatting). Chat Testcontainers tests need
-Docker; run heavy JVM/browser jobs sequentially on small machines.
+The chat settings test runs with `cargo test -- --ignored` in `services/chat` and `TEST_DATABASE_URL` set. Chat's Unicode
+tables come from the UCD 15.1 files in `services/chat/unicode`; `python3 tools/gen-unicode-tables.py` regenerates them.
+Run heavy browser jobs sequentially on small machines.
 
 `pnpm --filter @world-jigsaw/web test:integration` changes the board and spends test moves. Start a
 **disposable** game/chat/web stack with `hoi-an-expanded-60.json` at board version zero. Set
@@ -122,7 +124,7 @@ rejects live ports 5173/8080/8081. Proxies must target the disposable services. 
 `WORLD_JIGSAW_TEST_ARTIFACTS` selects the screenshot/trace/JSON output directory.
 The [Compose workflow](../.github/workflows/compose-integration.yml) supplies that stack on 8088;
 the [group workflow](../.github/workflows/hosted-group.yml) isolates each recovery/race scenario.
-CI also covers Java and secret scanning. Current tests, not historical demos or counts, define coverage.
+CI also covers chat and secret scanning. Current tests, not historical demos or counts, define coverage.
 
 For the touch regression, import a fresh `--layout classic` fixture into a separate disposable stack.
 Run `node apps/web/integration/classic-mobile.mjs` with `WORLD_JIGSAW_TEST_ORIGIN` and
