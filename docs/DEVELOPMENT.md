@@ -8,13 +8,21 @@ Commands start at the repository root and use a POSIX shell unless marked PowerS
 ## Start the game
 
 ```sh
-pnpm install --frozen-lockfile
-docker compose up -d postgres chat-postgres
-docker compose ps
+corepack enable
+pnpm start
 ```
 
-Wait for both databases to be healthy. On a **new game database**, generate today's board and start
-the backend in terminal 1:
+This one command installs web dependencies, starts both databases with Docker, builds the game
+server and chat relay, creates today's board if the database has none, and runs the game server
+(8080), chat (8081) and web app (5173) with their output prefixed `[game]`, `[chat]` and `[web]`.
+Ctrl+C stops all three; on Windows run the same command in PowerShell. Boards are per UTC day, so a run on a new day
+creates that day's board; existing boards are never replaced.
+
+### Running the pieces separately
+
+To restart one service while you work on it, start the databases with
+`docker compose up -d postgres chat-postgres` and run each part in its own terminal from the
+repository root. To create a board by hand:
 
 ```sh
 BOARD_DAY=$(date -u +%F)
@@ -26,14 +34,11 @@ DATABASE_URL=postgres://worldjigsaw:worldjigsaw@127.0.0.1:5432/worldjigsaw \
   cargo run --release --bin wj-game -- --game-import-day=$BOARD_DAY --game-import-file=/tmp/world-jigsaw-board.json
 ```
 
-For an existing database, run `cargo run --release --bin wj-game` with the same `DATABASE_URL` and no import arguments. Import refuses an existing
-date or conflicting puzzle ID; preserve that board. Each later UTC day needs a [new board](#daily-boards).
-
-Start chat in terminal 2, then the web app in terminal 3, each from the repository root:
+Otherwise start the game server without the import arguments; import refuses an existing date or
+conflicting puzzle ID. Chat and the web app:
 
 ```sh
-cd services/chat
-cargo run --release
+cd services/chat && cargo run --release
 ```
 
 ```sh
@@ -55,7 +60,7 @@ pnpm.cmd dev
 
 These reuse today's imported board. Stop apps with Ctrl+C and databases with `docker compose stop`.
 Saved moves and durable Undo receipts survive; drafts, cursors and chat do not. `down -v` deletes database volumes.
-A database last migrated by the Java service is not upgraded: the Rust server uses a fresh schema, so run `down -v` once before starting it on an old volume.
+A database last migrated by the old Java game server is not upgraded: the Rust server uses a fresh schema, so run `docker compose down -v` once before starting it on such a volume.
 Keep one game writer per database and preserve its lock; see [Operations](OPERATIONS.md).
 
 ## Configuration and troubleshooting

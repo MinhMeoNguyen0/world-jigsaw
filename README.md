@@ -6,16 +6,18 @@ PostgreSQL, without a cloud account or Supabase.
 
 ## Quick start
 
-Use the Node/pnpm versions in [`.nvmrc`](.nvmrc) and [`package.json`](package.json), the stable Rust toolchain and Docker:
+Install [Node](https://nodejs.org) (the version in [`.nvmrc`](.nvmrc)), [Rust](https://rustup.rs) and
+[Docker](https://docs.docker.com/get-docker/), start Docker, then run:
 
 ```sh
-pnpm install --frozen-lockfile
-docker compose up -d postgres chat-postgres
+corepack enable
+pnpm start
 ```
 
-Follow [Start the game](docs/DEVELOPMENT.md#start-the-game) to create today's board and start the
-three applications, then open **http://127.0.0.1:5173**. Existing installations keep their databases;
-ordinary restarts do not import or reset a board.
+`pnpm start` starts the databases, builds and starts the game server and chat, creates today's board
+if there is none, and starts the web app. Open **http://127.0.0.1:5173** when it says so. Ctrl+C stops
+the apps; `docker compose stop` stops the databases. Saved games survive restarts. The first run builds
+everything and takes a few minutes; later runs start in seconds.
 
 Mouse: click to pick up, move, click to drop. Mouse release does nothing. **R** or right-click
 rotates, **Escape** puts the piece back, and dropping saves automatically. Touch/pen use drag-and-release.

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-// Independent arithmetic for shared snap vectors; Java uses sampled contour bounds.
+// Independent arithmetic for shared snap vectors; the game server uses sampled contour bounds.
 const fixture = JSON.parse(
   readFileSync(new URL('../v1/fixtures/local-geometry-v1.json', import.meta.url)),
 )
