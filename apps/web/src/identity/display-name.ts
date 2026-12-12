@@ -8,8 +8,8 @@
  */
 const MAX_NAME_LENGTH = 128
 const WHOLE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-/** A hex run carrying at least one digit is an id fragment (e.g. `392bc041`), never a name word. */
-const IDENTIFIER_WORD = /^(?=.*\d)[0-9a-f]{4,}$/i
+/** An alphanumeric run carrying a digit is an id fragment (e.g. `392bc041`, `aB3dE9xZ`), never a name word. */
+const IDENTIFIER_WORD = /^(?=.*\d)(?:[0-9a-f]{4,}|[a-z0-9]{8,})$/i
 const LONG_NUMBER = /^\d{4,}$/
 
 /** Control characters would corrupt a label or a board cursor, so they become plain spaces. */
