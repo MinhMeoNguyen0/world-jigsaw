@@ -1,5 +1,5 @@
-//! World Jigsaw game rules: a deterministic port of the Java backend's `BoardValidator`,
-//! `LocalGeometry` and `DraftRules`. No I/O, clocks or randomness live here.
+//! World Jigsaw game rules: board validation, piece geometry and draft rules, all
+//! deterministic. No I/O, clocks or randomness live here.
 
 pub mod board;
 pub mod draft;
@@ -10,7 +10,7 @@ pub mod model;
 pub use board::{Board, Invalid};
 pub use draft::{ActionView, Confirmation, Draft, GroupView, JoinState};
 
-/// A rule rejection with a wire error code (`DraftRules.RuleError`).
+/// A rule rejection with a wire error code.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{code}: {message}")]
 pub struct RuleError {
@@ -32,7 +32,7 @@ impl RuleError {
 pub enum Error {
     #[error(transparent)]
     Rule(#[from] RuleError),
-    /// Board data that cannot be processed (`IllegalArgumentException`).
+    /// Board data that cannot be processed.
     #[error(transparent)]
     Invalid(#[from] Invalid),
 }

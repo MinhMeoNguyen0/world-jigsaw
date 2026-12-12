@@ -1,4 +1,4 @@
-//! Port of `ChatStreamCapacityTest`: controlled transport failures exercise admission and
+//! Stream capacity: controlled transport failures exercise admission and
 //! cleanup without timing TCP buffers.
 
 use std::sync::Arc;

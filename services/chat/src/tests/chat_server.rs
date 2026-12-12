@@ -1,4 +1,4 @@
-//! Port of `ChatServerTest`.
+//! End-to-end chat server behavior over HTTP.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -250,16 +250,15 @@ fn pinned_unicode_examples() {
 
 #[tokio::test]
 async fn lone_surrogates_are_rejected() {
-    // Java's normalize("\ud800") case: Rust strings cannot hold one, so check the wire form.
+    // A lone surrogate: Rust strings cannot hold one, so check the wire form.
     let body = format!(r#"{{"schemaVersion":1,"messageId":"{FIXED_ID}","text":"\ud800"}}"#);
     let parsed = crate::request::read(http_body_util::Full::new(bytes::Bytes::from(body)), 40);
     assert!(parsed.await.is_err());
 }
 
-/// The replies the JDK server sent itself for request lines and headers it refused, as the
-/// differential run against the Java build recorded them.
+/// The plain replies for refused request lines and headers, sent before any handler runs.
 #[tokio::test]
-async fn refused_request_lines_get_the_jdk_server_replies() {
+async fn refused_request_lines_get_plain_rejections() {
     let server = local().await;
     let cases: [(&str, u16, &str); 7] = [
         (

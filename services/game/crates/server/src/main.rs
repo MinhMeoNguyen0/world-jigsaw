@@ -1,13 +1,12 @@
 //! World Jigsaw game server.
 //!
-//! Drop-in replacement for the Java game backend: the same HTTP routes, WebSocket stream
-//! and internal identity endpoint, plus a WebTransport (UDP) stream for browsers that
-//! support it.
+//! Serves the HTTP routes, WebSocket stream and internal identity endpoint, plus a
+//! WebTransport (UDP) stream for browsers that support it.
 //!
 //! Configuration (environment):
 //! - `SERVER_ADDRESS` / `SERVER_PORT`: HTTP listener (default `127.0.0.1:8080`).
-//! - `DATABASE_URL`, or `SPRING_DATASOURCE_URL` (`jdbc:postgresql://…`) with
-//!   `SPRING_DATASOURCE_USERNAME` / `SPRING_DATASOURCE_PASSWORD`.
+//! - `DATABASE_URL`: a `postgres://` URL (default
+//!   `postgres://worldjigsaw:worldjigsaw@localhost:5432/worldjigsaw`).
 //! - `WJ_PUBLIC_ORIGIN`: the public HTTPS origin, when served behind the gateway.
 //! - `WORLDJIGSAW_SCHEDULE_DIRECTORY`: absolute directory of `YYYY-MM-DD.json` boards.
 //! - `WJ_WEBTRANSPORT_PORT`: enables WebTransport on this UDP port; with
@@ -63,20 +62,15 @@ fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
-/// Accepts `DATABASE_URL` or the Spring JDBC variables used by the existing deployments.
+const DEFAULT_DATABASE_URL: &str = "postgres://worldjigsaw:worldjigsaw@localhost:5432/worldjigsaw";
+
+/// `DATABASE_URL`, or the local development database when unset.
 fn database() -> anyhow::Result<PgConnectOptions> {
-    if let Some(url) = env("DATABASE_URL") {
-        return url.parse().context("DATABASE_URL");
-    }
-    let jdbc = env("SPRING_DATASOURCE_URL")
-        .unwrap_or_else(|| "jdbc:postgresql://localhost:5432/worldjigsaw".into());
-    let url = jdbc.strip_prefix("jdbc:").unwrap_or(&jdbc);
-    let mut options: PgConnectOptions = url.parse().context("SPRING_DATASOURCE_URL")?;
-    options = options
-        .username(&env("SPRING_DATASOURCE_USERNAME").unwrap_or_else(|| "worldjigsaw".into()));
-    options = options
-        .password(&env("SPRING_DATASOURCE_PASSWORD").unwrap_or_else(|| "worldjigsaw".into()));
-    Ok(options)
+    env("DATABASE_URL")
+        .as_deref()
+        .unwrap_or(DEFAULT_DATABASE_URL)
+        .parse()
+        .context("DATABASE_URL")
 }
 
 /// `--name=value` or `--name value`.
@@ -124,7 +118,7 @@ async fn import_file(
         .map_err(|e| anyhow::anyhow!("{e}"))
 }
 
-/// Imports today's and tomorrow's staged boards (`ScheduledBoardImport`, every minute).
+/// Imports today's and tomorrow's staged boards (every minute).
 async fn import_schedule(state: &AppState, directory: &std::path::Path) {
     let today = state.clock.now().date_naive();
     let tomorrow = today.succ_opt().unwrap_or(today);

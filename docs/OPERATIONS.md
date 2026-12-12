@@ -59,8 +59,9 @@ Public exposure requires [release readiness](#before-public-release); the packag
 
 ## Revise an issued cut
 
-> **Not yet ported.** This procedure ran the retired Java maintenance jar. The Rust server (`services/game`)
-> has no ribbon-revision maintenance command yet; do not run the steps below until it does.
+> **Not yet available.** This procedure used a maintenance command of the earlier game server, which
+> has been removed. The current server (`services/game`) has no ribbon-revision maintenance command
+> yet; do not run the steps below until it does.
 
 For an open grid-9 edition only, this changes the cut to Offset ribbon while preserving moves.
 Use matching generator and game-server revisions and retain issued definitions plus forward/rollback manifests.
@@ -84,7 +85,7 @@ Finish pending turns, close admission and stop the regular writer. With its data
 runtime role and exact writer-lock directory, run the temporary writer:
 
 ```sh
-# Pending port: the Java maintenance jar this replaced is retired.
+# Pending: the game server has no ribbon-revision maintenance command yet.
 ```
 
 It atomically checks source checksum, stable fields, connectivity and placements, skips closed boards

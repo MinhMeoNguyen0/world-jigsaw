@@ -1,7 +1,6 @@
 //! Unicode 15.1 character properties used by grapheme counting and text validation.
 //!
-//! The tables are generated from the committed UCD 15.1.0 files (`tools/gen-unicode-tables.py`),
-//! the version ICU4J 74.2 carried in the former Java service.
+//! The tables are generated from the committed UCD 15.1.0 files (`tools/gen-unicode-tables.py`).
 
 mod tables;
 

@@ -79,7 +79,7 @@ function launch(name, command, args, cwd = root) {
 function explain(name, output) {
   if (name === 'game' && /while executing migration[\s\S]*already exists/.test(output)) {
     return (
-      '\n\nThe game database was created by the old Java game server and cannot be upgraded.' +
+      '\n\nThe game database was created by an older version of the game server and cannot be upgraded.' +
       '\nTo start over with empty local databases (this deletes local saved games), run:' +
       '\n  docker compose down -v\nthen run `pnpm start` again.'
     )

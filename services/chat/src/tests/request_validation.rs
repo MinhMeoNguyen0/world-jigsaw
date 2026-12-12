@@ -1,4 +1,4 @@
-//! Port of `ChatRequestValidationTest`.
+//! Validation of chat message request bodies.
 
 use std::time::Duration;
 
@@ -107,7 +107,7 @@ async fn incremental_validation_matches_unicode151_boundary_fixtures() {
                 .iter()
                 .map(|&cp| char::from_u32(cp).unwrap())
                 .collect::<String>();
-        // Java counted with ICU's BreakIterator; the counter matches it on the conformance file.
+        // The counter matches the Unicode conformance file, so it is the reference here.
         let clusters = crate::grapheme::count(&text);
         let result = read(body(&text)).await;
         if clusters <= 40 {

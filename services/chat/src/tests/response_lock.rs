@@ -1,4 +1,4 @@
-//! Port of `ChatResponseLockTest`: a response whose write is blocked holds no lock that other
+//! A response whose write is blocked holds no lock that other
 //! requests need.
 
 use std::sync::Arc;

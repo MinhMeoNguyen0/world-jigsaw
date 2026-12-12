@@ -1,5 +1,5 @@
-//! Drives the request handler directly, as the Java tests did with fake `HttpExchange`s: a
-//! response that is held unread stands for a transport write that is blocked.
+//! Drives the request handler directly, without a transport: a response that is held unread
+//! stands for a transport write that is blocked.
 
 use bytes::Bytes;
 use http::Request;

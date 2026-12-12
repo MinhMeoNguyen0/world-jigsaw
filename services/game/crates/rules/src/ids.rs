@@ -1,4 +1,4 @@
-//! Identifier helpers that reproduce the Java backend's UUID semantics exactly.
+//! Identifier helpers with exact UUID formatting and ordering semantics.
 
 use std::cmp::Ordering;
 
@@ -19,7 +19,7 @@ pub fn key(text: &str) -> String {
     text.to_ascii_lowercase()
 }
 
-/// Java `UUID.toString()` form: lower-case, canonical.
+/// Canonical UUID form: lower-case.
 pub fn canonical(text: &str) -> String {
     key(text)
 }
@@ -30,12 +30,12 @@ fn halves(text: &str) -> (i64, i64) {
     ((value >> 64) as u64 as i64, value as u64 as i64)
 }
 
-/// Java's `UUID.compareTo`: signed comparison of the most then least significant halves.
-pub fn java_cmp(a: &str, b: &str) -> Ordering {
+/// Signed comparison of the most then least significant 64-bit halves, each as `i64`.
+pub fn signed_uuid_cmp(a: &str, b: &str) -> Ordering {
     halves(a).cmp(&halves(b))
 }
 
-/// Java's `String.CASE_INSENSITIVE_ORDER` for ASCII identifiers.
+/// Case-insensitive byte order for ASCII identifiers.
 pub fn case_insensitive_cmp(a: &str, b: &str) -> Ordering {
     a.bytes()
         .map(|c| c.to_ascii_lowercase())
@@ -47,11 +47,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn java_ordering_is_signed() {
-        // The high bit set makes the first half negative in Java.
+    fn uuid_ordering_is_signed() {
+        // The high bit set makes the first half negative.
         let high = "80000000-0000-4000-8000-000000000000";
         let low = "00000000-0000-4000-8000-000000000000";
-        assert_eq!(java_cmp(high, low), Ordering::Less);
+        assert_eq!(signed_uuid_cmp(high, low), Ordering::Less);
         assert!(is_uuid(high));
         assert!(!is_uuid("not-a-uuid"));
     }

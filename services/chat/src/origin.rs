@@ -1,7 +1,7 @@
-//! Browser origin rules: the shared Java `PublicOrigin` and the chat service's local check.
+//! Browser origin rules: the shared public origin and the chat service's local check.
 //!
-//! Parsing follows `java.net.URI` for the inputs these rules accept, so a configuration or
-//! header the Java service refused is refused here too.
+//! Parsing is strict RFC 2396 URI syntax for the inputs these rules accept, so a configuration
+//! or header with a malformed or registry-based authority is refused.
 
 use std::net::Ipv6Addr;
 
@@ -24,16 +24,16 @@ impl std::fmt::Display for InvalidOrigin {
 
 impl std::error::Error for InvalidOrigin {}
 
-/// A `java.net.URI` server-based authority with no user information.
+/// A server-based URI authority with no user information.
 struct Server<'a> {
     host: &'a str,
-    /// `None` when absent or empty, as `URI.getPort()` returns -1.
+    /// `None` when absent or empty.
     port: Option<i64>,
 }
 
-/// `URI.Parser.parseServer` for an authority with no `@`: IPv6 literal, IPv4 address, or
-/// hostname, then an optional `:` and digits. `None` where Java falls back to a registry-based
-/// authority, which has no host.
+/// A server-based authority with no `@`: IPv6 literal, IPv4 address, or hostname, then an
+/// optional `:` and digits. `None` for anything else, which would be a registry-based authority
+/// with no host.
 fn server(authority: &str) -> Option<Server<'_>> {
     if authority.contains('@') {
         return None;
@@ -60,7 +60,7 @@ fn server(authority: &str) -> Option<Server<'_>> {
         None => return None,
         Some("") => None,
         Some(digits) if digits.bytes().all(|b| b.is_ascii_digit()) => {
-            // Integer.parseInt: a port past int range makes the authority registry-based.
+            // A port past `i32` range makes the authority registry-based.
             Some(digits.parse::<i32>().ok()?.into())
         }
         Some(_) => return None,
@@ -71,7 +71,7 @@ fn server(authority: &str) -> Option<Server<'_>> {
     Some(Server { host, port })
 }
 
-/// `URI.Parser.parseIPv4Address`: four decimal octets, each at most 255 (leading zeros allowed).
+/// An IPv4 address: four decimal octets, each at most 255 (leading zeros allowed).
 fn ipv4(host: &str) -> bool {
     let octets: Vec<&str> = host.split('.').collect();
     octets.len() == 4
@@ -82,7 +82,7 @@ fn ipv4(host: &str) -> bool {
         })
 }
 
-/// `URI.Parser.parseHostname`: dot-separated labels of letters, digits and inner hyphens, an
+/// A hostname: dot-separated labels of letters, digits and inner hyphens, an
 /// optional trailing dot, and a last label that starts with a letter when there are several.
 fn hostname(host: &str) -> bool {
     let trimmed = host.strip_suffix('.').unwrap_or(host);
@@ -109,7 +109,7 @@ impl PublicOrigin {
     /// Reads `WJ_PUBLIC_ORIGIN`; `Ok(None)` when unset.
     pub fn from_env(value: Option<&str>) -> Result<Option<Self>, InvalidOrigin> {
         let Some(value) = value else { return Ok(None) };
-        // URI.create: scheme ":" "//" authority, with an empty path and no query or fragment.
+        // An absolute URI: scheme ":" "//" authority, with an empty path and no query or fragment.
         let (scheme, rest) = value.split_once("://").ok_or(InvalidOrigin)?;
         if !scheme.eq_ignore_ascii_case("https") || rest.contains(['/', '?', '#']) {
             return Err(InvalidOrigin);
@@ -181,7 +181,7 @@ pub fn local_request(host: Option<&str>, origin: Option<&str>) -> bool {
         return false;
     }
     let Some(origin) = origin else { return true };
-    // URI.create(origin): scheme "http" exactly, host as written, no user information, empty
+    // The origin as a URI: scheme "http" exactly, host as written, no user information, empty
     // path, and no query or fragment (an empty `?` or `#` still counts as present).
     let Some(rest) = origin.strip_prefix("http://") else {
         return false;
@@ -217,7 +217,7 @@ mod tests {
     }
 
     #[test]
-    fn public_origin_parses_like_java_uri() {
+    fn public_origin_parses_server_authority() {
         assert_eq!(PublicOrigin::from_env(None), Ok(None));
         assert_eq!(
             origin("https://Play.Example.com").unwrap().serialized(),

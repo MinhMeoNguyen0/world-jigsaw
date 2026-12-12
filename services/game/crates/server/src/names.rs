@@ -1,4 +1,4 @@
-//! Deterministic anonymous display names (port of `AnimalNames.forSubject`).
+//! Deterministic anonymous display names.
 //!
 //! The name depends only on the subject ID: the first two bytes of
 //! SHA-256("world-jigsaw-public-name-v1:" + subject) select an adjective and an animal.

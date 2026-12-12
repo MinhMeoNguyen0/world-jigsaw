@@ -1,4 +1,4 @@
-//! Anonymous persistent identities (port of `LocalSessions.java`).
+//! Anonymous persistent identities.
 
 use axum::http::HeaderMap;
 use base64::Engine;
@@ -77,7 +77,7 @@ pub async fn get_or_create(
 }
 
 /// The subject's stable public name, claimed on first use. A taken base name gets a numeric
-/// suffix (" 2", " 3", …), as the Java server did.
+/// suffix (" 2", " 3", …).
 pub(crate) async fn public_name(store: &Store, subject: &str) -> Result<String> {
     if let Some(existing) = store.public_name(subject).await? {
         return Ok(existing);
@@ -92,7 +92,7 @@ pub(crate) async fn public_name(store: &Store, subject: &str) -> Result<String> 
     Ok(candidate)
 }
 
-/// `Set-Cookie` for a new session secret (Spring `ResponseCookie` format).
+/// `Set-Cookie` for a new session secret.
 pub fn set_cookie(secret: &str, secure: bool, clock: &Clock) -> String {
     let max_age = LIFETIME_DAYS * 24 * 3600;
     let expires = (clock.now() + Duration::seconds(max_age)).format("%a, %d %b %Y %H:%M:%S GMT");

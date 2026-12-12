@@ -8,7 +8,7 @@ use wj_chat::origin::PublicOrigin;
 use wj_chat::server::{ChatConfig, ChatServer, tls_from_pem};
 use wj_chat::settings::ChatSettings;
 
-/// Java `Integer.parseInt` for ASCII input: optional sign, decimal digits, `int` range.
+/// Optional sign, ASCII decimal digits, `i32` range.
 fn parse_int(text: &str) -> Option<i32> {
     let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -57,7 +57,7 @@ async fn run() -> anyhow::Result<()> {
     use tokio::signal::unix::{SignalKind, signal};
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
-    // Exit statuses as a JVM reports a signal-initiated shutdown.
+    // Exit statuses for a signal-initiated shutdown: 128 plus the signal number.
     let status = tokio::select! {
         _ = terminate.recv() => 143,
         _ = interrupt.recv() => 130,

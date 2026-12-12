@@ -29,7 +29,7 @@ impl Clock {
         }
     }
 
-    /// Microsecond precision, as Java's system clock gives on Linux.
+    /// Microsecond precision.
     pub fn now(&self) -> Instant {
         match &self.fixed {
             Some(fixed) => *fixed.lock().expect("clock"),
@@ -41,7 +41,7 @@ impl Clock {
     }
 }
 
-/// Java `Instant.toString()`: ISO-8601 UTC, fraction in 0/3/6/9 digits, `Z` suffix.
+/// ISO-8601 UTC, fraction in 0/3/6/9 digits, `Z` suffix.
 pub fn iso(at: &Instant) -> String {
     at.to_rfc3339_opts(SecondsFormat::AutoSi, true)
 }
@@ -64,7 +64,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn iso_matches_java_instant() {
+    fn iso_uses_0_3_6_9_fraction_digits() {
         let at = DateTime::parse_from_rfc3339("2026-11-07T12:00:00Z")
             .unwrap()
             .with_timezone(&Utc);

@@ -1,4 +1,4 @@
-//! Port of `ChatEarlyResponseTest`.
+//! Responses sent before the request body has been read.
 
 use std::time::Duration;
 

@@ -36,8 +36,8 @@ no reference code or artwork was copied.
 - Remote poses and cursors interpolate over 90 ms. Cached geometry and artwork survive compatible
   recovery; sibling tabs receive incremental `draft.updated` events instead of resyncing on every move.
 - Backend previews read fresh board versions, memberships and allowance in one repeatable-read
-  transaction, using `GameBoards.currentStateFor` to omit the turn's immutable definition.
-  `BoardValidator` retains at most one privately owned, verified definition. Reuse requires full
+  transaction, omitting the turn's immutable definition. The board validator retains at most one
+  privately owned, verified definition. Reuse requires full
   content equality, including puzzle, version and checksum; snapshots are validated on every call.
   A replacement or rollover cannot reuse a different definition, and client checksums alone never
   authorize reuse. Leases, ownership and durable saving still use their existing authority checks.
@@ -110,15 +110,16 @@ network latency.
   phases. Ghost draw p95 ranged from 0.2–0.5 ms before to 0.2–0.4 ms after. The overlapping, quantized
   submillisecond results support retained low work, not a robust rendering speedup. The baseline was
   the integrated renderer before this experience change, not the former React app.
-- **Latest Undo lookup:** JDK 21 and native PostgreSQL 18.7, the same 60-piece board and latest own
-  saved move, 100 warm-up pairs followed by five alternating pairs of 200 calls per variant. Every
-  result matched. Actual prepared SELECTs fell from 4,000 to 1,000 for 1,000 calls per variant.
-  Per-pair p50 ranged from 1.79–3.95 ms before to 0.39–0.87 ms after; p95 ranged from 2.08–9.14 ms to
-  0.56–1.28 ms. Both variants continued warming during the run; no stable multiplier is claimed.
-  Measurement ran from 14:00:00.716 to 14:00:04.115 UTC inside a coordinated quiet window. This is
-  core lookup time including the counter, excluding HTTP, session authentication and coordinator
-  admission. The previous path loaded fresh board state and allowance before reading the Undo row;
-  the new single query preserves the current-day puzzle check without projecting groups.
+- **Latest Undo lookup:** the previous server implementation and native PostgreSQL 18.7, the same
+  60-piece board and latest own saved move, 100 warm-up pairs followed by five alternating pairs of
+  200 calls per variant. Every result matched. Actual prepared SELECTs fell from 4,000 to 1,000 for
+  1,000 calls per variant. Per-pair p50 ranged from 1.79–3.95 ms before to 0.39–0.87 ms after; p95
+  ranged from 2.08–9.14 ms to 0.56–1.28 ms. Both variants continued warming during the run; no
+  stable multiplier is claimed. Measurement ran from 14:00:00.716 to 14:00:04.115 UTC inside a
+  coordinated quiet window. This is core lookup time including the counter, excluding HTTP, session
+  authentication and coordinator admission. The previous path loaded fresh board state and allowance
+  before reading the Undo row; the new single query preserves the current-day puzzle check without
+  projecting groups.
 - **Real three-tab carry:** one actor, its same-identity sibling and an independent player; 60 paced
   pointer steps produced 60 actor ACKs and 60 sibling draft updates with zero current-state reads,
   Undo-availability reads, reconnects or resyncs in that steady carry interval. A 7.93-second trace
@@ -127,7 +128,7 @@ network latency.
   framing and compression. The script includes pacing and UI waits; this is not a capacity test.
 
 The first Canvas capture lacked artwork and was discarded. Backend attempts with an incomplete
-fixture, a transaction-unaware counter or a counter that missed JDBC overloads were also discarded.
+fixture or a transaction-unaware counter were also discarded.
 Only the loaded-artwork Canvas pairs and the transaction-aware, asserted query-count run above are
 reported. Physical-phone frame rate, WAN latency and the exact local Docker/TLS package remain
 unmeasured here.

@@ -1,5 +1,5 @@
 //! Who is chatting: a local test adapter, the game's session lookup, or offline verification of
-//! a game-issued, short-lived Ed25519 assertion (the Java `IdentityAdapter` family).
+//! a game-issued, short-lived Ed25519 assertion.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -42,12 +42,12 @@ where
     }
 }
 
-/// A header value as the JDK server exposes it: each byte one ISO-8859-1 character.
+/// A header value read as ISO-8859-1: each byte one character.
 pub fn latin1(value: &http::HeaderValue) -> String {
     value.as_bytes().iter().map(|&b| char::from(b)).collect()
 }
 
-/// `Headers.getFirst(name)`
+/// The first value of a header, read as ISO-8859-1.
 pub fn first(headers: &HeaderMap, name: impl http::header::AsHeaderName) -> Option<String> {
     headers.get(name).map(latin1)
 }
@@ -200,8 +200,8 @@ impl IdentityAdapter for SessionIdentity {
 
 const AUDIENCE: &str = "world-jigsaw-chat";
 
-/// Java's URL-safe and basic Base64 decoders: padding optional but checked when present, and
-/// unused trailing bits ignored.
+/// URL-safe and basic Base64 decoders: padding optional but checked when present, and unused
+/// trailing bits ignored.
 fn decoder(alphabet: &alphabet::Alphabet) -> GeneralPurpose {
     GeneralPurpose::new(
         alphabet,
@@ -266,7 +266,7 @@ impl AssertionIdentity {
             return None;
         }
         let signature = Signature::from_slice(&url.decode(parts[2]).ok()?).ok()?;
-        // Cofactorless verification with a canonical S, as the JDK Ed25519 provider does.
+        // Cofactorless verification with a canonical S.
         self.key
             .verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &signature)
             .ok()?;
@@ -313,8 +313,9 @@ impl IdentityAdapter for AssertionIdentity {
     }
 }
 
-/// Java `Character.isWhitespace`, which `String.isBlank` uses.
-fn java_whitespace(ch: char) -> bool {
+/// Characters that count as blank: ASCII whitespace, the U+001C..U+001F separators and the
+/// Unicode space, line and paragraph separators except the no-break spaces.
+fn is_blank_char(ch: char) -> bool {
     matches!(
         ch,
         '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | '\u{1C}'..='\u{1F}' | ' ' | '\u{1680}'
@@ -323,7 +324,7 @@ fn java_whitespace(ch: char) -> bool {
     )
 }
 
-/// `IdentityAdapter.fromEnvironment`
+/// The identity adapter selected by the environment.
 pub fn from_env(
     env: &dyn Fn(&str) -> Option<String>,
     scheme: &str,
@@ -347,8 +348,7 @@ pub fn from_env(
             let required = |key: &str| -> anyhow::Result<String> {
                 match env(key) {
                     Some(value)
-                        if !value.chars().all(java_whitespace)
-                            && text::utf16_len(&value) <= 256 =>
+                        if !value.chars().all(is_blank_char) && text::utf16_len(&value) <= 256 =>
                     {
                         Ok(value)
                     }

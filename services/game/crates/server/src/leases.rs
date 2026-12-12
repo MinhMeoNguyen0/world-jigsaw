@@ -1,12 +1,12 @@
-//! Turn leases, group reservations and preview overlays (port of `TurnLeaseRegistry.java`
-//! and `PreviewGeneration.java`). Process-local; the coordinator serializes access.
+//! Turn leases, group reservations and preview overlays. Process-local; the coordinator
+//! serializes access.
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{Value, json};
-use wj_rules::ids::java_cmp;
+use wj_rules::ids::signed_uuid_cmp;
 use wj_rules::model::Transform;
 
 use crate::error::{Result, coded};
@@ -615,7 +615,7 @@ impl Leases {
         self.clear_at(subject, turn, generation, reason, now)
     }
 
-    /// Latest frames of every turn of a puzzle, by turn (Java UUID order) then sequence.
+    /// Latest frames of every turn of a puzzle, by turn (signed UUID order) then sequence.
     pub fn previews(&mut self, puzzle: &str) -> Vec<Preview> {
         self.sweep();
         let mut result = Vec::new();
@@ -629,7 +629,7 @@ impl Leases {
                 result.push(p);
             }
         }
-        result.sort_by(|a, b| match java_cmp(&a.turn_id, &b.turn_id) {
+        result.sort_by(|a, b| match signed_uuid_cmp(&a.turn_id, &b.turn_id) {
             Ordering::Equal => a.sequence.cmp(&b.sequence),
             other => other,
         });

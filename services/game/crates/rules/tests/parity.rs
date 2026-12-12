@@ -1,4 +1,4 @@
-//! Parity with the shared vectors used by the Java backend and TypeScript rules.
+//! Parity with the shared vectors used by the TypeScript rules.
 
 use std::path::PathBuf;
 use std::sync::Arc;

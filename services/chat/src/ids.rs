@@ -1,6 +1,6 @@
 //! Identifier checks shared by the request parser and identity adapters.
 
-/// Java `UUID.fromString(value).toString().equals(value)`: lower-case, hyphenated, 36 characters.
+/// A UUID in canonical form: lower-case, hyphenated, 36 characters.
 pub fn canonical_uuid(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 36

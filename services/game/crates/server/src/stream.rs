@@ -1,4 +1,4 @@
-//! Authenticated game streams (port of `GameStream.java`). A peer is transport-agnostic:
+//! Authenticated game streams. A peer is transport-agnostic:
 //! it owns a bounded outgoing queue that a WebSocket or WebTransport writer drains.
 
 use std::collections::{HashMap, VecDeque};
@@ -19,7 +19,7 @@ const CURSOR_QUEUE: usize = 32;
 const FRAMES_PER_SECOND: u32 = 120;
 pub const MAX_STREAMS: usize = 100;
 
-/// Close codes used by the Java service.
+/// WebSocket close codes the stream uses.
 pub const POLICY_VIOLATION: u16 = 1008;
 pub const TRY_AGAIN_LATER: u16 = 1013;
 

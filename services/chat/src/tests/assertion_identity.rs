@@ -1,4 +1,4 @@
-//! Port of `AssertionIdentityTest`, plus configuration from the environment.
+//! Signed assertion identity, plus configuration from the environment.
 
 use std::sync::Arc;
 
