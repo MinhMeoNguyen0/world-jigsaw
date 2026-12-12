@@ -51,19 +51,24 @@ function launch(name, command, args, cwd = root) {
   const recent = []
   for (const stream of [child.stdout, child.stderr]) {
     let pending = ''
+    const record = (line) => {
+      console.log(`[${name}] ${line}`)
+      recent.push(line)
+      if (recent.length > 50) recent.shift()
+    }
     stream.on('data', (chunk) => {
       const lines = (pending + chunk).split('\n')
       pending = lines.pop()
-      for (const line of lines) {
-        console.log(`[${name}] ${line}`)
-        recent.push(line)
-        if (recent.length > 50) recent.shift()
-      }
+      for (const line of lines) record(line)
+    })
+    stream.on('end', () => {
+      if (pending) record(pending)
+      pending = ''
     })
   }
   child.exited = new Promise((resolve) => child.on('exit', resolve))
-  child.on('exit', (code) => {
-    children.delete(child)
+  child.on('exit', () => children.delete(child))
+  child.on('close', (code) => {
     if (stopping || child.expectedExit) return
     fail(`${name} stopped unexpectedly (exit ${code})${explain(name, recent.join('\n'))}`)
   })
