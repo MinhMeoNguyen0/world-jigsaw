@@ -39,8 +39,10 @@ describe('presentDisplayName', () => {
     expect(presentDisplayName('Calm Otter 00000000-0000-4000-8000-000000000002')).toBe('Calm Otter')
   })
 
-  it('drops a non-hex id fragment appended to a readable name', () => {
-    expect(presentDisplayName('Calm Otter aB3dE9xZ')).toBe('Calm Otter')
+  it('drops a raw UUID whose hex groups have no digit', () => {
+    const uuid = '12345678-abcd-efab-cdef-abcdefabcdef'
+    expect(presentDisplayName(uuid)).toBe('')
+    expect(presentDisplayName(`Calm Otter ${uuid}`)).toBe('Calm Otter')
   })
 
   it('returns an empty string when no readable word remains', () => {

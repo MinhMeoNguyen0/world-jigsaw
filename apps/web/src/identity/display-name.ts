@@ -3,13 +3,15 @@
  *
  * Public names arrive as adjective–animal pairs derived from the anonymous subject. This boundary
  * re-checks every name just before it renders so a raw subject, session or player id — or a legacy
- * `Player <id>` fallback — can never reach the DOM, an accessible label or the board cursors.
- * Identifier-shaped words are dropped; whatever readable words remain are shown unchanged.
+ * `Player <id>` fallback — is removed before it can reach the DOM, an accessible label or the board
+ * cursors. It guarantees removal of whole UUID tokens, hex runs of 4+ characters that contain a digit,
+ * and digit runs of 4+ characters; other identifier shapes are not detected. Whatever readable words
+ * remain are shown unchanged.
  */
 const MAX_NAME_LENGTH = 128
 const WHOLE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-/** An alphanumeric run carrying a digit is an id fragment (e.g. `392bc041`, `aB3dE9xZ`), never a name word. */
-const IDENTIFIER_WORD = /^(?=.*\d)(?:[0-9a-f]{4,}|[a-z0-9]{8,})$/i
+/** A hex run carrying at least one digit is an id fragment (e.g. `392bc041`), never a name word. */
+const IDENTIFIER_WORD = /^(?=.*\d)[0-9a-f]{4,}$/i
 const LONG_NUMBER = /^\d{4,}$/
 
 /** Control characters would corrupt a label or a board cursor, so they become plain spaces. */
@@ -23,7 +25,7 @@ function stripControlCharacters(value: string): string {
 }
 
 function isIdentifier(word: string): boolean {
-  return WHOLE_UUID.test(word) || IDENTIFIER_WORD.test(word) || LONG_NUMBER.test(word)
+  return IDENTIFIER_WORD.test(word) || LONG_NUMBER.test(word)
 }
 
 /** Returns the readable part of a player name, or an empty string when nothing readable remains. */
@@ -35,7 +37,7 @@ export function presentDisplayName(raw: string | null | undefined): string {
   const words: string[] = []
   for (const token of text.split(' ')) {
     const cleaned = token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
-    if (!cleaned) continue
+    if (!cleaned || WHOLE_UUID.test(cleaned)) continue
     const readable = cleaned.split(/[-_.:]+/).filter((part) => part && !isIdentifier(part))
     if (readable.length) words.push(readable.join(' '))
   }
