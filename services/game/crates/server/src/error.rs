@@ -1,4 +1,4 @@
-//! Failures and their wire mapping, matching `GameCommandErrors` and `GameStream.code()`.
+//! Failures and their wire mapping for HTTP command errors and stream error codes.
 
 use serde_json::{Value, json};
 
@@ -8,13 +8,13 @@ pub enum Failure {
     /// A rule, lease or HTTP rejection with a wire code and a client-visible message.
     #[error("{code}: {message}")]
     Coded { code: String, message: String },
-    /// No puzzle for today (`PuzzleUnavailable`).
+    /// No puzzle for today.
     #[error("puzzle unavailable")]
     Unavailable,
-    /// Malformed or inconsistent input (`IllegalArgumentException`).
+    /// Malformed or inconsistent input.
     #[error("invalid request: {0}")]
     BadRequest(String),
-    /// Server-side fault, including storage (`IllegalStateException`, `DataAccessException`).
+    /// Server-side fault, including storage.
     #[error("internal: {0}")]
     Internal(String),
 }
@@ -77,7 +77,7 @@ impl Failure {
         }
     }
 
-    /// HTTP command message (`GameCommandErrors.handle`).
+    /// HTTP command message.
     pub fn http_message(&self) -> String {
         match self {
             Failure::Coded { code, .. } if code == "UNSUPPORTED_LEGACY_ORIENTATION" => code.clone(),
@@ -86,7 +86,7 @@ impl Failure {
         }
     }
 
-    /// Stream message (`GameStream.message`).
+    /// Stream message.
     pub fn stream_message(&self) -> String {
         self.http_message()
     }

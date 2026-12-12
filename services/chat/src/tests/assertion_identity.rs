@@ -1,4 +1,4 @@
-//! Port of `AssertionIdentityTest`, plus configuration from the environment.
+//! Signed assertion identity, plus configuration from the environment.
 
 use std::sync::Arc;
 
@@ -8,7 +8,7 @@ use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{Map, Value, json};
 
 use super::support::*;
-use crate::clock::{Clock, epoch_seconds};
+use crate::clock::epoch_seconds;
 use crate::identity::{self, AssertionIdentity};
 
 const JTI: &str = "87654321-1234-1234-1234-123456789abc";
@@ -52,7 +52,6 @@ async fn server(signer: &SigningKey) -> crate::server::ChatServer {
         signer.verifying_key(),
         "key-1".to_owned(),
         ISSUER.to_owned(),
-        Clock::system(),
     )))
     .await
 }

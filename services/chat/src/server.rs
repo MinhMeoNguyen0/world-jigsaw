@@ -1,6 +1,6 @@
 //! Loopback chat relay. No message body is persisted or replayed.
 //!
-//! The transport matches the former JDK `HttpServer` service: HTTP/1.1 on 127.0.0.1, 32 request
+//! The transport: HTTP/1.1 on 127.0.0.1, 32 request
 //! handlers with 64 queued requests (the next connection is closed unanswered), every response
 //! but an accepted send closes its connection, and at most 16 live streams, 3 per subject.
 
@@ -81,7 +81,6 @@ pub fn tls_from_pem(cert: &str, key: &str) -> anyhow::Result<Arc<rustls::ServerC
 
 pub struct ChatServer {
     inner: Arc<Inner>,
-    address: SocketAddr,
     accept: JoinHandle<()>,
 }
 
@@ -108,7 +107,7 @@ pub(crate) struct Inner {
     workers: Arc<Semaphore>,
     queued: AtomicUsize,
     shutdown: CancellationToken,
-    /// Expiry scheduling stops at shutdown, like the Java service's scheduled executor.
+    /// Expiry scheduling stops at shutdown.
     expiry_open: AtomicBool,
 }
 
@@ -144,12 +143,12 @@ impl ChatServer {
     /// Binds 127.0.0.1:`port` (0 for any free port) and starts serving.
     pub async fn start(port: u16, config: ChatConfig) -> std::io::Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", port)).await?;
-        let address = listener.local_addr()?;
+        let port = listener.local_addr()?.port();
         let inner = Arc::new(Inner {
             identity: config.identity,
             settings: config.settings,
             public_origin: config.public_origin,
-            port: address.port(),
+            port,
             registry: Mutex::new(Registry::default()),
             workers: Arc::new(Semaphore::new(WORKERS)),
             queued: AtomicUsize::new(0),
@@ -158,15 +157,11 @@ impl ChatServer {
         });
         let tls = config.tls.map(tokio_rustls::TlsAcceptor::from);
         let accept = tokio::spawn(accept(inner.clone(), listener, tls));
-        Ok(Self {
-            inner,
-            address,
-            accept,
-        })
+        Ok(Self { inner, accept })
     }
 
     pub fn port(&self) -> u16 {
-        self.address.port()
+        self.inner.port
     }
 
     /// Stops listening and closes every connection, including admitted streams.
@@ -175,16 +170,6 @@ impl ChatServer {
         self.inner.workers.close();
         self.inner.shutdown.cancel();
         self.accept.abort();
-    }
-
-    /// Admitted live streams.
-    pub fn active_streams(&self) -> usize {
-        self.inner
-            .registry
-            .lock()
-            .expect("registry")
-            .subscribers
-            .len()
     }
 
     /// Requests waiting for a free handler.
@@ -251,12 +236,13 @@ where
         let inner = inner.clone();
         let connection = connection.clone();
         async move {
-            // The JDK server answers these itself before any handler runs.
-            if let Some(rejected) = jdk_reject(&request) {
-                return Ok(rejected);
-            }
+            // Malformed request lines and headers are answered before any handler runs.
+            let path = match reject_request_line(&request) {
+                Ok(path) => path,
+                Err(rejected) => return Ok(rejected),
+            };
             let permit = inner.admit().await.ok_or(Rejected)?;
-            Ok::<_, Rejected>(inner.handle(request, connection, Some(permit)).await)
+            Ok::<_, Rejected>(inner.handle(request, path, connection, Some(permit)).await)
         }
     });
     let mut builder = hyper::server::conn::http1::Builder::new();
@@ -303,13 +289,9 @@ impl Drop for StreamGuard {
 }
 
 impl Inner {
-    fn close_expiry(&self) {
+    /// Stops expiry scheduling, as shutdown does.
+    pub(crate) fn close_expiry(&self) {
         self.expiry_open.store(false, Ordering::SeqCst);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn close_expiry_for_test(&self) {
-        self.close_expiry();
     }
 
     /// A handler slot: one of 32 running, else one of 64 queued, else `None`.
@@ -328,6 +310,7 @@ impl Inner {
     pub(crate) async fn handle<B>(
         self: &Arc<Self>,
         request: Request<B>,
+        path: String,
         connection: Connection,
         worker: Option<OwnedSemaphorePermit>,
     ) -> Response<ChatBody>
@@ -335,7 +318,7 @@ impl Inner {
         B: Body + Send + Unpin + 'static,
         B::Data: Buf + Send,
     {
-        std::panic::AssertUnwindSafe(self.route(request, connection, worker))
+        std::panic::AssertUnwindSafe(self.route(request, path, connection, worker))
             .catch_unwind()
             .await
             .unwrap_or_else(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR"))
@@ -344,6 +327,7 @@ impl Inner {
     async fn route<B>(
         self: &Arc<Self>,
         request: Request<B>,
+        path: String,
         connection: Connection,
         worker: Option<OwnedSemaphorePermit>,
     ) -> Response<ChatBody>
@@ -352,9 +336,6 @@ impl Inner {
         B::Data: Buf + Send,
     {
         let (parts, body) = request.into_parts();
-        let Some(path) = java_path(&parts.uri) else {
-            return jdk_reply(StatusCode::BAD_REQUEST, "Bad request URI");
-        };
         let method = &parts.method;
         if !self.allowed(&parts.headers, method, &path, &connection) {
             return error(StatusCode::FORBIDDEN, "FORBIDDEN");
@@ -467,7 +448,7 @@ impl Inner {
                 drop(guard);
                 return error(StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR");
             }
-            // Java: max(0, expiresAt * 1000 - currentTimeMillis()), in wrapping long arithmetic.
+            // max(0, expires_at * 1000 - now in milliseconds), in wrapping i64 arithmetic.
             let delay = identity
                 .expires_at
                 .wrapping_mul(1000)
@@ -517,12 +498,12 @@ impl Inner {
             "messageId": request.message_id,
             "displayName": identity.display_name,
             "text": request.text,
-            "sentAt": clock::iso(&clock::Clock::system().now()),
+            "sentAt": clock::iso(&clock::now()),
         });
         let line = Bytes::from(format!("data: {event}\n\n"));
         let status = {
             let mut registry = self.registry.lock().expect("registry");
-            if clock::epoch_millis() / 1000 >= identity.expires_at {
+            if clock::epoch_seconds() >= identity.expires_at {
                 StatusCode::UNAUTHORIZED
             } else if registry.subscribers.is_empty() {
                 StatusCode::SERVICE_UNAVAILABLE
@@ -599,9 +580,9 @@ async fn next_event(mut state: StreamState) -> Option<(Event, StreamState)> {
     Some((Ok(Frame::data(frame)), state))
 }
 
-/// `URI.getPath()` of a request target `java.net.URI` accepts, percent-decoded; `None` where
-/// the JDK server would answer `400 Bad Request` before any handler runs.
-fn java_path(uri: &http::Uri) -> Option<String> {
+/// The percent-decoded path of a request target with valid URI characters and escapes; `None`
+/// when the target is answered with `400 Bad Request` before any handler runs.
+pub(crate) fn request_path(uri: &http::Uri) -> Option<String> {
     let path = uri.path();
     let escaped_ok = |text: &str, extra: &[u8]| {
         let bytes = text.as_bytes();
@@ -639,22 +620,22 @@ fn java_path(uri: &http::Uri) -> Option<String> {
     )
 }
 
-/// The checks `sun.net.httpserver.ServerImpl` makes on a request line and its headers, in its
-/// order, with the replies it sends.
-fn jdk_reject<B>(request: &Request<B>) -> Option<Response<ChatBody>> {
+/// Checks on a request line and its headers, in order: the decoded request path when all pass,
+/// else the plain reply for the first that fails.
+fn reject_request_line<B>(request: &Request<B>) -> Result<String, Response<ChatBody>> {
     let uri = request.uri();
     if uri.scheme().is_none() && uri.path().starts_with("//") {
-        return Some(jdk_reply(StatusCode::BAD_REQUEST, "Bad request URI"));
+        return Err(plain_rejection(StatusCode::BAD_REQUEST, "Bad request URI"));
     }
-    let Some(path) = java_path(uri) else {
-        return Some(jdk_reply(StatusCode::BAD_REQUEST, "Bad request URI"));
+    let Some(path) = request_path(uri) else {
+        return Err(plain_rejection(StatusCode::BAD_REQUEST, "Bad request URI"));
     };
-    // hyper refuses malformed framing itself; these combinations it accepts and the JDK did not.
+    // hyper refuses malformed framing itself; these combinations it accepts and are refused here.
     let headers = request.headers();
     let lengths = headers.get_all(CONTENT_LENGTH).iter().count();
     let encodings: Vec<_> = headers.get_all(TRANSFER_ENCODING).iter().collect();
     if lengths > 0 && (!encodings.is_empty() || lengths > 1) {
-        return Some(jdk_reply(
+        return Err(plain_rejection(
             StatusCode::BAD_REQUEST,
             "Conflicting or malformed headers detected",
         ));
@@ -662,7 +643,7 @@ fn jdk_reject<B>(request: &Request<B>) -> Option<Response<ChatBody>> {
     if let Some(first) = encodings.first()
         && (encodings.len() > 1 || !first.as_bytes().eq_ignore_ascii_case(b"chunked"))
     {
-        return Some(jdk_reply(
+        return Err(plain_rejection(
             StatusCode::NOT_IMPLEMENTED,
             "Unsupported Transfer-Encoding value",
         ));
@@ -670,31 +651,39 @@ fn jdk_reject<B>(request: &Request<B>) -> Option<Response<ChatBody>> {
     let hosts: Vec<_> = headers.get_all(HOST).iter().collect();
     match hosts.as_slice() {
         [] if request.version() != http::Version::HTTP_10 => {
-            return Some(jdk_reply(StatusCode::BAD_REQUEST, "Missing Host header"));
+            return Err(plain_rejection(
+                StatusCode::BAD_REQUEST,
+                "Missing Host header",
+            ));
         }
         [] => {}
         [host] => {
             if host.as_bytes().contains(&b',') {
-                return Some(jdk_reply(
+                return Err(plain_rejection(
                     StatusCode::BAD_REQUEST,
                     "Multiple Host header values",
                 ));
             }
         }
-        _ => return Some(jdk_reply(StatusCode::BAD_REQUEST, "Multiple Host headers")),
+        _ => {
+            return Err(plain_rejection(
+                StatusCode::BAD_REQUEST,
+                "Multiple Host headers",
+            ));
+        }
     }
     // The only context is "/".
     if !path.starts_with('/') {
-        return Some(jdk_reply(
+        return Err(plain_rejection(
             StatusCode::NOT_FOUND,
             "No context found for request",
         ));
     }
-    None
+    Ok(path)
 }
 
-/// `ServerImpl.reject`: a text/html reply, then the connection closes.
-fn jdk_reply(status: StatusCode, message: &str) -> Response<ChatBody> {
+/// A text/html reply, then the connection closes.
+fn plain_rejection(status: StatusCode, message: &str) -> Response<ChatBody> {
     let reason = status.canonical_reason().unwrap_or("");
     Response::builder()
         .status(status)

@@ -1,5 +1,5 @@
-//! A validated puzzle definition with precomputed lookups (port of `BoardValidator.java`
-//! plus the per-piece parts of `LocalGeometry.java`).
+//! A validated puzzle definition with precomputed lookups: board validation plus the
+//! per-piece geometry.
 
 use std::collections::{HashMap, HashSet};
 
@@ -9,7 +9,7 @@ use crate::geometry;
 use crate::ids::key;
 use crate::model::{Definition, Piece, Point, Snapshot, Transform};
 
-/// Invalid board data (`IllegalArgumentException` in the Java service).
+/// Invalid board data.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub struct Invalid(pub String);
@@ -84,7 +84,6 @@ impl Board {
         &self.definition.pieces[index]
     }
 
-    /// `LocalGeometry.validateContours`.
     pub fn validate_contours(&self) -> Result<(), Invalid> {
         for scale in &self.scales {
             match scale {
@@ -100,7 +99,7 @@ impl Board {
         self.scales[piece].clone().map_err(Invalid)
     }
 
-    /// `LocalGeometry.snapToleranceUpperBound` over the selected pieces.
+    /// The largest snap tolerance over the selected pieces.
     pub fn snap_tolerance_upper_bound<'a>(
         &self,
         selected: impl IntoIterator<Item = &'a str>,
@@ -116,7 +115,7 @@ impl Board {
         Ok((max_scale / 20.0).floor())
     }
 
-    /// `LocalGeometry.canSnap`: matching reciprocal neighbours with equal quarter-turn
+    /// True for matching reciprocal neighbours with equal quarter-turn
     /// orientation whose reference points lie within 5% of the smaller piece scale.
     pub fn can_snap(
         &self,
@@ -147,8 +146,8 @@ impl Board {
         Ok(distance <= (scale as f64 / 20.0).floor())
     }
 
-    /// `BoardValidator.validate` minus the JSON-schema shape check, which the wire layer
-    /// performs before deserializing.
+    /// Full board validation minus the JSON-schema shape check, which the wire layer performs
+    /// before deserializing.
     pub fn validate(&self, snapshot: &Snapshot) -> Result<(), Invalid> {
         let d = &self.definition;
         require(
@@ -233,7 +232,7 @@ impl Board {
         require(seen.len() == d.pieces.len(), "missing piece membership")
     }
 
-    /// `DraftRules.checkConnected`: every group's pieces form one adjacency component.
+    /// Checks that every group's pieces form one adjacency component.
     pub fn check_connected(&self, snapshot: &Snapshot) -> Result<(), crate::RuleError> {
         for group in &snapshot.groups {
             let mut unseen: HashSet<String> = group.piece_ids.iter().map(|p| key(p)).collect();

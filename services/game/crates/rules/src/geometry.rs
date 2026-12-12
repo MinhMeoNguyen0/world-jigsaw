@@ -1,7 +1,7 @@
-//! Port of `LocalGeometry.java`: piece contours, contour validity and the snap test.
+//! Piece contours, contour validity and the snap test.
 //!
 //! Rotations are clockwise quarter turns in millidegrees. All contour arithmetic is
-//! integral; only the final distance test uses `f64`, as in Java (`Math.hypot`).
+//! integral; only the final distance test uses `f64` (`hypot`).
 
 use crate::model::{Piece, Point, Transform};
 
@@ -135,7 +135,7 @@ fn intersects(a: Point, b: Point, c: Point, d: Point) -> bool {
         || (o4 == 0 && on_segment(c, d, b))
 }
 
-/// A simple, non-degenerate closed ring (JTS `IsValidOp` for a hole-free polygon):
+/// A simple, non-degenerate closed ring (a valid hole-free polygon):
 /// consecutive duplicates are ignored, segments may only meet their ring neighbours at
 /// the shared vertex, and the enclosed area must be non-zero.
 pub fn valid_ring(raw: &[Point]) -> bool {

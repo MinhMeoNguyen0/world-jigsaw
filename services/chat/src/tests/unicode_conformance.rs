@@ -1,4 +1,4 @@
-//! Port of `UnicodeConformanceTest`, plus NFC conformance for the pinned normalization data.
+//! Grapheme break conformance, plus NFC conformance for the pinned normalization data.
 
 use std::io::Read;
 

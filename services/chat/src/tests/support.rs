@@ -36,7 +36,7 @@ pub async fn local() -> ChatServer {
     start(Arc::new(LocalIdentity)).await
 }
 
-/// Java `new UUID(0, n).toString()`.
+/// The UUID with all-zero high bits and `n` as its low 64 bits.
 pub fn uuid(n: u64) -> String {
     format!("00000000-0000-0000-0000-{n:012x}")
 }
@@ -220,7 +220,7 @@ pub async fn subscribe(port: u16, subject: &str) -> Events {
     events.expect("events")
 }
 
-/// A raw HTTP/1.1 connection for framing the JDK server tests exercised byte by byte.
+/// A raw HTTP/1.1 connection for framing tests that write requests byte by byte.
 pub struct Raw {
     pub reader: BufReader<TcpStream>,
 }

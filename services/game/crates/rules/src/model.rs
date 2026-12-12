@@ -73,7 +73,7 @@ pub struct Rect {
 }
 
 impl Rect {
-    /// Half-open containment, as used by the Java and TypeScript rules.
+    /// Half-open containment, as used by the TypeScript rules too.
     pub fn contains(&self, p: Point) -> bool {
         p.x >= self.min.x && p.x < self.max.x && p.y >= self.min.y && p.y < self.max.y
     }

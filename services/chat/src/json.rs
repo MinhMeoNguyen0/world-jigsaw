@@ -1,7 +1,7 @@
-//! Jackson `JsonNode` behavior the identity checks rely on.
+//! JSON node behavior the identity checks rely on.
 //!
 //! `serde_json` runs with `arbitrary_precision`, so each number keeps its literal text and can be
-//! classified the way Jackson builds nodes: an integer literal is an int, long or big-integer node
+//! classified as a typed node: an integer literal is an int, long or big-integer node
 //! by range, anything with a fraction or exponent is a double node.
 
 use std::fmt;
@@ -16,8 +16,7 @@ pub fn parse_strict(text: &str) -> Option<Value> {
         .map(|strict| strict.0)
 }
 
-/// `ObjectMapper.readTree` with default features: the first value, later duplicates win, and
-/// trailing content is ignored.
+/// Lenient parsing: the first value, later duplicates win, and trailing content is ignored.
 pub fn parse_lenient(text: &str) -> Option<Value> {
     serde_json::Deserializer::from_str(text)
         .into_iter::<Value>()
@@ -103,7 +102,7 @@ impl<'de> Visitor<'de> for StrictVisitor {
     }
 }
 
-/// How Jackson would hold a number literal.
+/// How a number literal is held.
 enum NumberNode {
     Int(i64),
     Long(i64),
@@ -123,12 +122,12 @@ fn classify(number: &Number) -> NumberNode {
     }
 }
 
-/// `JsonNode.isInt()`
+/// An integer literal within `i32` range.
 pub fn is_int(value: Option<&Value>) -> bool {
     matches!(value, Some(Value::Number(n)) if matches!(classify(n), NumberNode::Int(_)))
 }
 
-/// `isIntegralNumber() && canConvertToLong()`: an integer literal within `long` range.
+/// An integer literal within `i64` range.
 pub fn long_integer(value: Option<&Value>) -> Option<i64> {
     match value {
         Some(Value::Number(n)) => match classify(n) {
@@ -139,7 +138,7 @@ pub fn long_integer(value: Option<&Value>) -> Option<i64> {
     }
 }
 
-/// `JsonNode.textValue()` of a textual node.
+/// The text of a string node; `None` for any other node.
 pub fn text_value(value: Option<&Value>) -> Option<&str> {
     match value {
         Some(Value::String(text)) => Some(text),
@@ -147,7 +146,8 @@ pub fn text_value(value: Option<&Value>) -> Option<&str> {
     }
 }
 
-/// `JsonNode.path(name).asText()`
+/// A node as text: empty for a missing node, object or array, `null` for null, and the literal
+/// or shortest form for scalars.
 pub fn as_text(value: Option<&Value>) -> String {
     match value {
         None | Some(Value::Object(_)) | Some(Value::Array(_)) => String::new(),
@@ -156,17 +156,14 @@ pub fn as_text(value: Option<&Value>) -> String {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Number(n)) => match classify(n) {
             NumberNode::Int(v) | NumberNode::Long(v) => v.to_string(),
-            NumberNode::BigInteger(text) => {
-                let negative = text.starts_with('-');
-                let digits = text.trim_start_matches('-');
-                format!("{}{}", if negative { "-" } else { "" }, digits)
-            }
-            NumberNode::Double(v) => java_double_to_string(v),
+            NumberNode::BigInteger(text) => text,
+            NumberNode::Double(v) => shortest_double(v),
         },
     }
 }
 
-/// `JsonNode.path(name).asLong()`
+/// A node as `i64`: integers as-is or truncated to the low 64 bits, doubles truncated, strings
+/// read leniently, booleans as 0 or 1, and 0 for anything else.
 pub fn as_long(value: Option<&Value>) -> i64 {
     match value {
         Some(Value::Number(n)) => match classify(n) {
@@ -180,7 +177,7 @@ pub fn as_long(value: Option<&Value>) -> i64 {
     }
 }
 
-/// `BigInteger.longValue()`: the low 64 bits in two's complement.
+/// The low 64 bits of an integer literal in two's complement.
 fn big_integer_long_value(text: &str) -> i64 {
     let negative = text.starts_with('-');
     let mut value = 0u64;
@@ -195,29 +192,32 @@ fn big_integer_long_value(text: &str) -> i64 {
     }
 }
 
-/// Java `String.trim()`: strips characters up to U+0020 at both ends.
-fn java_trim(text: &str) -> &str {
+/// Strips characters up to U+0020 at both ends.
+pub(crate) fn trim_control(text: &str) -> &str {
     text.trim_matches(|ch: char| ch <= ' ')
 }
 
-/// Jackson `NumberInput.parseAsLong(text, 0)`.
+/// Lenient integer reading with a default of 0: trimmed decimal digits with an optional sign
+/// parse as `i64` (0 on overflow), other text parses as a decimal and truncates, and anything
+/// unparseable is 0.
 fn parse_as_long(text: &str) -> i64 {
-    let text = java_trim(text);
+    let text = trim_control(text);
     if text.is_empty() {
         return 0;
     }
     let unsigned = text.strip_prefix('+').unwrap_or(text);
     let digits = unsigned.strip_prefix('-').unwrap_or(unsigned);
     if !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return java_parse_double(unsigned).map_or(0, |value| value as i64);
+        return parse_decimal(unsigned).map_or(0, |value| value as i64);
     }
     unsigned.parse::<i64>().unwrap_or(0)
 }
 
-/// Java `Double.parseDouble` for decimal input; `None` where Java throws. Hexadecimal
+/// Decimal floating-point input after trimming: optional sign, `NaN`, `Infinity`, or digits with
+/// `.`, exponent and an optional `f`/`d` suffix; `None` when malformed. Hexadecimal
 /// floating-point literals are not accepted.
-fn java_parse_double(text: &str) -> Option<f64> {
-    let text = java_trim(text);
+fn parse_decimal(text: &str) -> Option<f64> {
+    let text = trim_control(text);
     let (negative, body) = match text.as_bytes().first() {
         Some(b'-') => (true, &text[1..]),
         Some(b'+') => (false, &text[1..]),
@@ -242,8 +242,9 @@ fn java_parse_double(text: &str) -> Option<f64> {
     Some(if negative { -value } else { value })
 }
 
-/// Java `Double.toString(double)` (JDK 19 and later: shortest digits that round-trip).
-pub fn java_double_to_string(value: f64) -> String {
+/// Shortest digits that round-trip, plain between 10^-3 and 10^7 (always with a fraction) and
+/// in `d.dddE<n>` notation otherwise.
+pub fn shortest_double(value: f64) -> String {
     if value.is_nan() {
         return "NaN".to_owned();
     }
@@ -309,7 +310,7 @@ mod tests {
     }
 
     #[test]
-    fn node_accessors_follow_jackson() {
+    fn node_accessors_classify_numbers() {
         let value = parse_strict(
             r#"{"i":1,"l":4294967296,"d":1.0,"b":9223372036854775809,"s":"12","t":true,"z":null}"#,
         )
@@ -352,7 +353,7 @@ mod tests {
     }
 
     #[test]
-    fn doubles_print_like_java() {
+    fn doubles_print_shortest_round_trip() {
         for (value, expected) in [
             (1.0, "1.0"),
             (100.0, "100.0"),
@@ -365,7 +366,7 @@ mod tests {
             (1e23, "1.0E23"),
             (-0.0, "-0.0"),
         ] {
-            assert_eq!(java_double_to_string(value), expected);
+            assert_eq!(shortest_double(value), expected);
         }
     }
 }

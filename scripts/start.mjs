@@ -3,12 +3,16 @@
 // Creates today's board when the database has none. Ctrl+C stops everything it started
 // except the databases, which keep running (`docker compose stop` stops them).
 import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const gameDir = join(root, 'services/game')
+const chatDir = join(root, 'services/chat')
 const windows = process.platform === 'win32'
 // pnpm is a .cmd shim on Windows, which only a shell can run; binaries run without one so
 // paths with spaces stay intact.
@@ -50,6 +54,8 @@ function launch(name, command, args, cwd = root) {
   children.add(child)
   const recent = []
   for (const stream of [child.stdout, child.stderr]) {
+    // Decoding as a stream keeps a multi-byte character split across chunks intact.
+    stream.setEncoding('utf8')
     let pending = ''
     const record = (line) => {
       console.log(`[${name}] ${line}`)
@@ -66,7 +72,7 @@ function launch(name, command, args, cwd = root) {
       pending = ''
     })
   }
-  child.exited = new Promise((resolve) => child.on('exit', resolve))
+  child.exited = once(child, 'exit')
   child.on('exit', () => children.delete(child))
   child.on('close', (code) => {
     if (stopping || child.expectedExit) return
@@ -79,7 +85,7 @@ function launch(name, command, args, cwd = root) {
 function explain(name, output) {
   if (name === 'game' && /while executing migration[\s\S]*already exists/.test(output)) {
     return (
-      '\n\nThe game database was created by the old Java game server and cannot be upgraded.' +
+      '\n\nThe game database was created by an older version of the game server and cannot be upgraded.' +
       '\nTo start over with empty local databases (this deletes local saved games), run:' +
       '\n  docker compose down -v\nthen run `pnpm start` again.'
     )
@@ -104,7 +110,7 @@ async function waitFor(url, name, seconds = 120) {
     } catch {
       // Not listening yet.
     }
-    await new Promise((resolve) => setTimeout(resolve, 500))
+    await sleep(500)
   }
   fail(`${name} did not become ready at ${url}`)
 }
@@ -172,12 +178,11 @@ step('Starting the databases')
 run('docker', ['compose', 'up', '-d', '--wait', 'postgres', 'chat-postgres'])
 
 step('Building the game server and chat relay (the first build takes a few minutes)')
-run('cargo', ['build', '--release', '--bin', 'wj-game'], join(root, 'services/game'))
-run('cargo', ['build', '--release', '--bin', 'wj-chat'], join(root, 'services/chat'))
+run('cargo', ['build', '--release', '--bin', 'wj-game'], gameDir)
+run('cargo', ['build', '--release', '--bin', 'wj-chat'], chatDir)
 
-const gameDir = join(root, 'services/game')
 const gameBin = join(gameDir, 'target/release', exe('wj-game'))
-const chatBin = join(root, 'services/chat/target/release', exe('wj-chat'))
+const chatBin = join(chatDir, 'target/release', exe('wj-chat'))
 
 step('Starting the game server')
 let game = launch('game', gameBin, [], gameDir)
@@ -198,7 +203,7 @@ if (!(await hasBoard())) {
 }
 
 step('Starting chat')
-launch('chat', chatBin, [], join(root, 'services/chat'))
+launch('chat', chatBin, [], chatDir)
 await waitFor(`${CHAT}/actuator/health`, 'Chat')
 
 step('Starting the web app')

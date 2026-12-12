@@ -60,7 +60,7 @@ pnpm.cmd dev
 
 These reuse today's imported board. Stop apps with Ctrl+C and databases with `docker compose stop`.
 Saved moves and durable Undo receipts survive; drafts, cursors and chat do not. `down -v` deletes database volumes.
-A database last migrated by the old Java game server is not upgraded: the Rust server uses a fresh schema, so run `docker compose down -v` once before starting it on such a volume.
+A database created by the earlier game server is not upgraded: the current server uses a fresh schema, so run `docker compose down -v` once before starting it on such a volume.
 Keep one game writer per database and preserve its lock; see [Operations](OPERATIONS.md).
 
 ## Configuration and troubleshooting
@@ -71,7 +71,7 @@ Keep one game writer per database and preserve its lock; see [Operations](OPERAT
 | Chat DB     | `localhost:5433/worldjigsaw_chat`; user/password `worldjigsaw_chat` | `CHAT_DATABASE_URL`, `CHAT_DATABASE_USER`, `CHAT_DATABASE_PASSWORD`    |
 | Game / chat | Ports `8080` / `8081`                                               | `SERVER_PORT` / `CHAT_PORT`; chat also needs `GAME_PORT` if game moves |
 
-`DATABASE_URL` and `CHAT_DATABASE_URL` take a `postgres://` URL; chat still accepts the older `jdbc:postgresql://` form.
+`DATABASE_URL` and `CHAT_DATABASE_URL` take a `postgres://` URL.
 `CHAT_TRANSPORT=https` serves chat over TLS from the PEM files named by `CHAT_TLS_CERT` and `CHAT_TLS_KEY`.
 Existing PostgreSQL also works with separate game/chat databases and credentials. Changed ports need matching [Vite proxy targets](../apps/web/vite.config.ts).
 These defaults are local only.

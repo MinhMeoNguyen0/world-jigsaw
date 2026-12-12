@@ -1,4 +1,4 @@
-//! Closed v1 shape validation (`GameWireValidator`): strict JSON (no duplicate keys, no
+//! Closed v1 shape validation: strict JSON (no duplicate keys, no
 //! trailing tokens), the shared draft-7 contract schema, and unique-identifier checks.
 
 use std::collections::{HashMap, HashSet};
@@ -59,13 +59,12 @@ impl Wire {
         self.validators.get(ty).is_some_and(|v| v.is_valid(value))
     }
 
-    /// `GameWireValidator.parse`.
     pub fn parse(&self, ty: &str, raw: &str) -> Result<Value> {
         let value = read(raw)?;
         self.validate(ty, value)
     }
 
-    /// `GameWireValidator.parseStream`: selects the schema from the message `type`.
+    /// Selects the schema from the message `type`.
     pub fn parse_stream(&self, raw: &str) -> Result<Value> {
         let value = read(raw)?;
         let ty = match value.get("type").and_then(Value::as_str) {

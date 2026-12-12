@@ -1,4 +1,4 @@
-//! Chat text normalization (the Java service's `ChatServer.normalize`).
+//! Chat text normalization.
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -26,7 +26,7 @@ pub fn normalize(input: &str) -> Option<String> {
     normalize_with(input, MAX_GRAPHEMES)
 }
 
-/// Java `String.length()`: UTF-16 code units.
+/// Length in UTF-16 code units.
 pub fn utf16_len(value: &str) -> usize {
     value.encode_utf16().count()
 }

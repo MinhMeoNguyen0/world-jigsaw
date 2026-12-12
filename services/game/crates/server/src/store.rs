@@ -11,7 +11,8 @@ use uuid::Uuid;
 use crate::error::{Failure, Result};
 use crate::util::Instant;
 
-/// Same key as the Java writer guard, so the two can never write concurrently.
+/// Advisory lock key of the single writer, so two server processes can never write
+/// concurrently.
 const WRITER_LOCK: i64 = 0x574a_4947_5341_5645;
 
 fn id(text: &str) -> Result<Uuid> {

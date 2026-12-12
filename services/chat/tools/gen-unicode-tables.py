@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate src/unicode/tables.rs from the committed Unicode 15.1.0 data files.
 
-The chat service pins Unicode 15.1 (ICU4J 74.2 in the former Java service). Crate data moves
+The chat service pins Unicode 15.1. Crate data moves
 with each Unicode release, so the few properties the grapheme counter needs come from the
 UCD files in unicode/15.1.0/ instead.
 
@@ -21,7 +21,7 @@ GCB = ["Other", "CR", "LF", "Control", "Extend", "ZWJ", "Regional_Indicator", "P
        "SpacingMark", "L", "V", "T", "LV", "LVT"]
 RUST_GCB = ["Other", "Cr", "Lf", "Control", "Extend", "Zwj", "RegionalIndicator", "Prepend",
             "SpacingMark", "L", "V", "T", "Lv", "Lvt"]
-# GraphemeCounter.linkingScript in the Java service.
+# Scripts whose viramas link consonants into one cluster (GB9c).
 LINKING_SCRIPTS = {"Gujarati", "Telugu", "Malayalam", "Oriya", "Bengali", "Devanagari"}
 LINE = re.compile(r"^([0-9A-F]{4,6})(?:\.\.([0-9A-F]{4,6}))?\s*;\s*([^#\s][^#]*?)\s*(?:#|$)")
 

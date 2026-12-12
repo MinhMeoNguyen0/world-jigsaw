@@ -1,8 +1,8 @@
-//! Port of `DraftRules.java`: a player's private, uncommitted moves and joins.
+//! A player's private, uncommitted moves and joins.
 //!
 //! Every operation returns a new draft and leaves the original untouched, so a caller can
 //! try a candidate and discard it on rejection. Ordering, charging and error messages
-//! deliberately follow the Java implementation line by line.
+//! are part of the wire contract and must not change.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -38,7 +38,7 @@ struct DraftGroup {
     actions: Vec<String>,
     children: Option<Vec<DraftGroup>>,
     before_join: HashMap<String, Action>,
-    /// Insertion-ordered; re-adjusting an action moves it to the end (Java `LinkedHashMap`).
+    /// Insertion-ordered; re-adjusting an action moves it to the end.
     adjustments: Vec<(String, Transform)>,
 }
 
@@ -88,7 +88,7 @@ pub struct ActionView {
     pub component: GroupView,
 }
 
-/// Search key for the join planner (`DraftRules.JoinState`).
+/// Search key for the join planner.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct JoinState {
     pub sources: BTreeSet<String>,
@@ -143,7 +143,7 @@ fn same_group(a: &Group, b: &Group) -> bool {
         && left == right
 }
 
-/// `DraftRules.rotateAround`: quarter-turn control about a puzzle-space pivot.
+/// Quarter-turn control about a puzzle-space pivot.
 pub fn rotate_around(transform: &Transform, pivot: Point, delta: i64) -> Result<Transform> {
     if (0..360_000).contains(&transform.rotation) && transform.rotation % 90_000 != 0 {
         return Err(fail(
@@ -179,7 +179,6 @@ pub fn rotate_around(transform: &Transform, pivot: Point, delta: i64) -> Result<
 }
 
 impl Draft {
-    /// `DraftRules.begin`.
     pub fn begin(board: Arc<Board>, snapshot: &Snapshot, remaining: i64) -> Result<Self> {
         if !(0..=5).contains(&remaining) {
             return Err(fail("INVALID_ACTION", "Invalid allowance"));
@@ -401,7 +400,6 @@ impl Draft {
 
     // ---- operations ----------------------------------------------------------------
 
-    /// `DraftRules.move`.
     pub fn move_group(
         &self,
         group_id: &str,
@@ -436,7 +434,7 @@ impl Draft {
         Ok(d)
     }
 
-    /// `DraftRules.attach`: joins `moving` onto `target` as a new group `merged_id`.
+    /// Joins `moving` onto `target` as a new group `merged_id`.
     pub fn attach(&self, moving_id: &str, target_id: &str, merged_id: &str) -> Result<Self> {
         check_orientation(&self.base)?;
         let mut d = self.clone();
@@ -517,19 +515,16 @@ impl Draft {
         Ok(false)
     }
 
-    /// `DraftRules.canAttach`.
     pub fn can_attach(&self, moving_id: &str, target_id: &str) -> Result<bool> {
         let mi = self.group(&uuid(moving_id)?)?;
         let ti = self.group(&uuid(target_id)?)?;
         self.can_attach_at(mi, ti)
     }
 
-    /// `DraftRules.groupTransform`.
     pub fn group_transform(&self, group_id: &str) -> Result<Transform> {
         Ok(self.groups[self.group(&uuid(group_id)?)?].group.transform)
     }
 
-    /// `DraftRules.joinState`.
     pub fn join_state(&self, moving_id: &str) -> Result<JoinState> {
         let g = &self.groups[self.group(&uuid(moving_id)?)?];
         Ok(JoinState {
@@ -544,7 +539,7 @@ impl Draft {
         })
     }
 
-    /// `DraftRules.undo`: removes one action, splitting any joins that depended on it.
+    /// Removes one action, splitting any joins that depended on it.
     pub fn undo(&self, action_id: &str) -> Result<Self> {
         check_orientation(&self.base)?;
         let mut d = self.clone();
@@ -583,12 +578,11 @@ impl Draft {
         Ok(d)
     }
 
-    /// `DraftRules.requireSupported`.
     pub fn require_supported(&self) -> Result<()> {
         check_orientation(&self.base)
     }
 
-    /// `DraftRules.pendingCount`: moves this draft would charge.
+    /// The number of moves this draft would charge.
     pub fn pending_count(&self) -> Result<i64> {
         let mut count = 0;
         for a in &self.actions {
@@ -599,7 +593,6 @@ impl Draft {
         Ok(count)
     }
 
-    /// `DraftRules.additionalMoves`.
     pub fn additional_moves(&self, action_id: &str) -> Result<i64> {
         let id = uuid(action_id)?;
         let selected = self
@@ -638,7 +631,7 @@ impl Draft {
         Ok(eligible + i64::from(!charged && !first_eligible))
     }
 
-    /// `DraftRules.preview`: groups this draft has moved.
+    /// Groups this draft has moved.
     pub fn preview(&self) -> Vec<Group> {
         self.groups
             .iter()
@@ -647,7 +640,6 @@ impl Draft {
             .collect()
     }
 
-    /// `DraftRules.groups`.
     pub fn groups(&self) -> Vec<GroupView> {
         self.groups
             .iter()
@@ -659,7 +651,6 @@ impl Draft {
             .collect()
     }
 
-    /// `DraftRules.actions`.
     pub fn actions(&self) -> Result<Vec<ActionView>> {
         let mut result = Vec::with_capacity(self.actions.len());
         for a in &self.actions {
@@ -698,12 +689,11 @@ impl Draft {
         )
     }
 
-    /// `DraftRules.baseGroup`.
     pub fn base_group(&self, group_id: &str) -> Result<Group> {
         Ok(self.source(&uuid(group_id)?)?.clone())
     }
 
-    /// `DraftRules.resolveGroup`: a group id, or the group that holds a piece id.
+    /// Resolves a group id as itself and a piece id as the group that holds it.
     pub fn resolve_group(&self, target_id: &str) -> Result<String> {
         let target = uuid(target_id)?;
         if self.groups.iter().any(|g| key(&g.group.group_id) == target) {
@@ -719,7 +709,7 @@ impl Draft {
         Err(fail("INVALID_ACTION", "Unknown target"))
     }
 
-    /// `DraftRules.confirm`: the snapshot that committing this draft onto `latest` yields.
+    /// The snapshot that committing this draft onto `latest` yields.
     pub fn confirm(&self, latest: &Snapshot, remaining: i64) -> Result<Confirmation> {
         if !(0..=5).contains(&remaining) {
             return Err(fail("INVALID_ACTION", "Invalid allowance"));

@@ -1,4 +1,4 @@
-//! Deterministic anonymous display names (port of the shared Java `AnimalNames.forSubject`).
+//! Deterministic anonymous display names.
 //!
 //! The name depends only on the subject ID: the first two bytes of
 //! SHA-256("world-jigsaw-public-name-v1:" + subject) select an adjective and an animal.
@@ -68,7 +68,7 @@ mod tests {
             for_subject("12345678-1234-4234-8234-123456789abc"),
             "Brave Bear"
         );
-        // The local identity adapter's name for the subject the Java chat tests use.
+        // The local identity adapter's name for the subject the chat tests use.
         assert_eq!(
             for_subject("12345678-1234-1234-1234-123456789abc"),
             "Keen Gecko"

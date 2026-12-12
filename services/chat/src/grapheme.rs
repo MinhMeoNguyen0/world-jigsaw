@@ -1,7 +1,6 @@
 //! Incremental extended grapheme cluster counter (Unicode 15.1, UAX #29).
 //!
-//! A line-for-line port of the Java service's `GraphemeCounter`: code points arrive one at a
-//! time and `add` returns the number of clusters started so far.
+//! Code points arrive one at a time and `add` returns the number of clusters started so far.
 
 use crate::unicode::{self, Gcb};
 

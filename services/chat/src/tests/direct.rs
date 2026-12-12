@@ -1,5 +1,5 @@
-//! Drives the request handler directly, as the Java tests did with fake `HttpExchange`s: a
-//! response that is held unread stands for a transport write that is blocked.
+//! Drives the request handler directly, without a transport: a response that is held unread
+//! stands for a transport write that is blocked.
 
 use bytes::Bytes;
 use http::Request;
@@ -7,7 +7,7 @@ use http_body_util::{BodyExt, Full};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use crate::server::{ChatServer, Connection};
+use crate::server::{ChatServer, Connection, request_path};
 
 pub fn fake(
     method: &str,
@@ -59,9 +59,10 @@ impl Exchange {
         options: Options,
     ) -> Self {
         let connection = Connection::detached();
+        let path = request_path(request.uri()).expect("valid request path");
         let response = server
             .inner()
-            .handle(request, connection.clone(), None)
+            .handle(request, path, connection.clone(), None)
             .await;
         let status = response.status().as_u16();
         let (disconnect, disconnected) = oneshot::channel::<()>();

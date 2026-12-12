@@ -1,4 +1,4 @@
-//! Ports of the Java service's JUnit suites, one module per test class.
+//! Service test suites, one module per area.
 
 mod assertion_identity;
 mod chat_server;

@@ -1,7 +1,7 @@
-//! Streaming, bounded parser for `POST /api/v1/chat/messages` bodies (the Java `ChatRequest`).
+//! Streaming, bounded parser for `POST /api/v1/chat/messages` bodies.
 //!
-//! The body is decoded strictly as UTF-8 into UTF-16 code units, the unit Java's reader yields,
-//! so escapes, surrogate pairing and length limits behave as they did. Parsing stops at the first
+//! The body is decoded strictly as UTF-8 into UTF-16 code units, so escapes, surrogate pairing
+//! and length limits are checked per code unit. Parsing stops at the first
 //! invalid unit without reading the rest of the body.
 
 use bytes::{Buf, Bytes};
@@ -68,7 +68,7 @@ where
     }
 }
 
-/// Strict UTF-8 to UTF-16 code units, like Java's `InputStreamReader` with a reporting decoder.
+/// Strict UTF-8 to UTF-16 code units; malformed input is an error, never replaced.
 struct Units<B> {
     bytes: ByteSource<B>,
     pending_low: Option<u16>,
@@ -195,7 +195,7 @@ where
                 _ => return Err(ReadError::Invalid),
             }
         }
-        // Same order as Java: a missing member is reported before the trailing bytes are read.
+        // A missing member is reported before the trailing bytes are read.
         let (Some(message_id), Some(text)) = (id, text) else {
             return Err(ReadError::Invalid);
         };

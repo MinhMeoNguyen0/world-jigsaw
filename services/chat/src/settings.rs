@@ -17,7 +17,7 @@ impl ChatSettings {
         }
     }
 
-    /// `CHAT_DATABASE_URL` (a `jdbc:postgresql://` or `postgres://` URL), `CHAT_DATABASE_USER`
+    /// `CHAT_DATABASE_URL` (a `postgres://` URL), `CHAT_DATABASE_USER`
     /// and `CHAT_DATABASE_PASSWORD`, with the same defaults as before.
     pub async fn from_env(env: &dyn Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
         let url = env("CHAT_DATABASE_URL")
@@ -37,9 +37,8 @@ impl ChatSettings {
     }
 
     /// Credentials in the URL (userinfo or `user`/`password` parameters) take precedence over
-    /// `user` and `password`, as with PgJDBC.
+    /// `user` and `password`.
     fn connect_options(url: &str, user: &str, password: &str) -> anyhow::Result<PgConnectOptions> {
-        let url = url.strip_prefix("jdbc:").unwrap_or(url);
         let parsed = url::Url::parse(url)?;
         let in_query = |name: &str| parsed.query_pairs().any(|(key, _)| key == name);
         let mut options: PgConnectOptions = url.parse()?;
@@ -70,8 +69,7 @@ impl ChatSettings {
             // Another instance seeded the row first.
             let unique = error
                 .as_database_error()
-                .and_then(|e| e.code())
-                .is_some_and(|code| code == "23505");
+                .is_some_and(|e| e.is_unique_violation());
             if !unique {
                 return Err(error.into());
             }
@@ -118,11 +116,6 @@ mod tests {
             ChatSettings::load(&url, &user, &password).await.unwrap(),
             expected
         );
-        let jdbc = format!("jdbc:{url}");
-        assert_eq!(
-            ChatSettings::load(&jdbc, &user, &password).await.unwrap(),
-            expected
-        );
         let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM chat_settings")
             .fetch_one(&mut db)
             .await
@@ -147,7 +140,7 @@ mod tests {
     #[tokio::test]
     async fn unavailable_database_prevents_settings_loading() {
         assert!(
-            ChatSettings::load("jdbc:postgresql://127.0.0.1:1/missing", "chat", "chat")
+            ChatSettings::load("postgres://127.0.0.1:1/missing", "chat", "chat")
                 .await
                 .is_err()
         );
@@ -201,7 +194,7 @@ mod tests {
                 ("alice", "secret"),
             ),
             (
-                "jdbc:postgresql://127.0.0.1:PORT/chat?user=alice&password=secret",
+                "postgres://127.0.0.1:PORT/chat?user=alice&password=secret",
                 ("alice", "secret"),
             ),
             (

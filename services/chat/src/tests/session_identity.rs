@@ -1,4 +1,4 @@
-//! Port of `SessionIdentityTest`, with a stand-in game server.
+//! Identity from the game's session lookup, with a stand-in game server.
 
 use std::convert::Infallible;
 use std::sync::Arc;

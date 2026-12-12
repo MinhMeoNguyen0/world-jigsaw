@@ -1,17 +1,16 @@
-//! The authoritative game coordinator (port of `GameCoordinator.java`).
+//! The authoritative game coordinator.
 //!
 //! One instance owns every live turn, draft, lease and subscription. Callers serialize
-//! access through a single async mutex, exactly like the Java `synchronized` methods, so
-//! each request sees and produces one consistent state. Unlike the Java version, the live
-//! board and allowances are kept in memory: this process is the only writer (advisory
-//! lock), so a confirm commits to Postgres first and then updates memory.
+//! access through a single async mutex, so each request sees and produces one consistent
+//! state. The live board and allowances are kept in memory: this process is the only writer
+//! (advisory lock), so a confirm commits to Postgres first and then updates memory.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use chrono::{Duration, NaiveDate};
 use serde_json::{Value, json};
-use wj_rules::ids::{case_insensitive_cmp, java_cmp, key};
+use wj_rules::ids::{case_insensitive_cmp, key, signed_uuid_cmp};
 use wj_rules::model::{Definition, Snapshot, Transform};
 use wj_rules::{ActionView, Board, Draft, GroupView, JoinState};
 
@@ -106,7 +105,7 @@ fn long(payload: &Value, name: &str) -> i64 {
     payload[name].as_i64().unwrap_or_default()
 }
 
-/// Normalizes a snapshot the way a database round trip does in the Java service:
+/// Normalizes a snapshot the way a database round trip does:
 /// lower-case identifiers, groups ordered by ID and pieces ordered within each group.
 pub fn normalize(mut snapshot: Snapshot) -> Snapshot {
     snapshot.puzzle_id = key(&snapshot.puzzle_id);
@@ -207,7 +206,7 @@ fn server_actions(draft: &Draft) -> Result<Vec<ActionFrame>> {
     for action in draft.actions()? {
         let group = &action.component.group;
         let mut pieces: Vec<String> = group.piece_ids.iter().map(|p| key(p)).collect();
-        pieces.sort_by(|a, b| java_cmp(a, b));
+        pieces.sort_by(|a, b| signed_uuid_cmp(a, b));
         let mut sources = action.component.sources.clone();
         sources.sort();
         let revisions = sources
@@ -1159,7 +1158,7 @@ impl Game {
         Ok(result)
     }
 
-    /// The durable confirm transaction (`ConfirmationJournal.confirm`). With a generation,
+    /// The durable confirm transaction. With a generation,
     /// the turn's draft is planned onto the latest board; without one the turn is closed.
     /// Returns the result and whether the turn's previews were pinned at admission.
     async fn journal(
@@ -1357,8 +1356,7 @@ impl Game {
     }
 
     /// `POST /api/v1/game/moves/undo`: reverts the subject's most recent saved move and refunds
-    /// its charge, if nobody else has changed the pieces it touched. Port of
-    /// `ConfirmationJournal.undoMove`.
+    /// its charge, if nobody else has changed the pieces it touched.
     pub async fn undo_move(&mut self, subject: &str, payload: &Value) -> Result<Value> {
         self.drain_lease_clears();
         let puzzle = field(payload, "puzzleId")?;

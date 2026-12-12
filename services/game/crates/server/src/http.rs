@@ -1,5 +1,5 @@
-//! HTTP routes (ports of `GameCommandController`, `GameReadController` and
-//! `LocalSessionController`). Paths, status codes and bodies match the Java service.
+//! HTTP routes: game commands, game reads and local sessions. Paths, status codes and bodies
+//! are the public contract.
 
 use std::net::SocketAddr;
 
@@ -89,7 +89,7 @@ fn ok(value: Value) -> Response {
     no_store(Json(value).into_response())
 }
 
-/// A command failure as the contract `ErrorResponse` (`GameCommandErrors`).
+/// A command failure as the contract `ErrorResponse`.
 fn failure(f: Failure) -> Response {
     if let Failure::Internal(detail) = &f {
         tracing::error!("request failed: {detail}");
@@ -106,7 +106,7 @@ fn failure(f: Failure) -> Response {
 
 type Reply = Result<Response, Response>;
 
-/// The authenticated subject for a command (`GameCommandController.subject`).
+/// The authenticated subject for a command.
 async fn subject(
     state: &AppState,
     request: &Request,

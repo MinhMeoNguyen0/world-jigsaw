@@ -1,4 +1,4 @@
-//! Browser origin rules (ports of `GameRequestOrigin.java` and the shared `PublicOrigin`).
+//! Browser origin rules: the game's request-origin checks and the shared public origin.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
@@ -162,7 +162,6 @@ pub struct OriginPolicy {
 }
 
 impl OriginPolicy {
-    /// `GameRequestOrigin.allowsBrowser`.
     pub fn allows_browser(&self, request: &RequestView, origin_required: bool) -> bool {
         match &self.public {
             None => !origin_required || request.local_same_origin(),
@@ -177,7 +176,7 @@ impl OriginPolicy {
         }
     }
 
-    /// `GameRequestOrigin.allowsIdentityLookup`: the chat service, over loopback.
+    /// Identity lookups come only from the chat service, over loopback.
     pub fn allows_identity_lookup(&self, request: &RequestView) -> bool {
         if self.public.is_some() {
             let hosts = values(request.headers, "host");
