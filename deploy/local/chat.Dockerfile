@@ -1,7 +1,7 @@
 FROM rust:1-slim-bookworm AS build
 WORKDIR /src/services/chat
 COPY services/chat ./
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/src/services/chat/target \
     cargo build --release --locked --bin wj-chat && cp target/release/wj-chat /usr/local/bin/wj-chat
 

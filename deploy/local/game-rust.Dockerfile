@@ -3,7 +3,7 @@ WORKDIR /src
 COPY packages/contracts/v1/schema.json packages/contracts/v1/schema.json
 COPY services/game services/game
 WORKDIR /src/services/game
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/src/services/game/target \
     cargo build --release --locked --bin wj-game && cp target/release/wj-game /usr/local/bin/wj-game
 
