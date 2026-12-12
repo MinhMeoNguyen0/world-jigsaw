@@ -1,10 +1,11 @@
-FROM eclipse-temurin:21-jdk AS build
+FROM rust:1-slim-bookworm AS build
 WORKDIR /src/services/chat
-COPY services/shared /src/services/shared
 COPY services/chat ./
-RUN ./gradlew --no-daemon installDist
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/src/services/chat/target \
+    cargo build --release --locked --bin wj-chat && cp target/release/wj-chat /usr/local/bin/wj-chat
 
-FROM eclipse-temurin:21-jre
-RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
-COPY --from=build /src/services/chat/build/install/world-jigsaw-chat /opt/chat
-ENTRYPOINT ["/opt/chat/bin/world-jigsaw-chat"]
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=build /usr/local/bin/wj-chat /usr/local/bin/wj-chat
+ENTRYPOINT ["/usr/local/bin/wj-chat"]

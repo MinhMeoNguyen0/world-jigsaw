@@ -1,0 +1,49 @@
+[package]
+name = "wj-chat"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "World Jigsaw chat relay: live messages over SSE, nothing stored"
+
+[[bin]]
+name = "wj-chat"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+base64 = "0.22.1"
+bytes = "1.12.2"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+ed25519-dalek = { version = "2", features = ["pkcs8"] }
+futures-util = "0.3.34"
+http = "1"
+http-body = "1.1.0"
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+percent-encoding = "2.3.2"
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-native-certs = "0.8.5"
+serde = "1"
+serde_json = { version = "1.0.157", features = ["arbitrary_precision"] }
+sha2 = "0.10.9"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }
+tokio = { version = "1.54.1", features = ["full"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+tokio-util = "0.7.20"
+# Unicode 15.1 normalization data, matching the pinned grapheme tables. 0.1.24 moved to 16.0.
+unicode-normalization = "=0.1.23"
+url = "2.5.9"
+uuid = { version = "1.29.3", features = ["v4"] }
+
+[dev-dependencies]
+flate2 = "1"
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

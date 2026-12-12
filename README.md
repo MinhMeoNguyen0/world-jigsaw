@@ -1,12 +1,12 @@
 # World Jigsaw
 
 A shared daily puzzle with five moves per anonymous player, live previews, automatic saving, Undo and chat.
-The local game works; public release is unfinished. It runs on TypeScript/Canvas 2D, Rust (game server), Java (chat) and
+The local game works; public release is unfinished. It runs on TypeScript/Canvas 2D, Rust (game server and chat) and
 PostgreSQL, without a cloud account or Supabase.
 
 ## Quick start
 
-Use the Node/pnpm versions in [`.nvmrc`](.nvmrc) and [`package.json`](package.json), JDK 21 and Docker:
+Use the Node/pnpm versions in [`.nvmrc`](.nvmrc) and [`package.json`](package.json), the stable Rust toolchain and Docker:
 
 ```sh
 pnpm install --frozen-lockfile

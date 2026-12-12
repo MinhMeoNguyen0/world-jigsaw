@@ -51,7 +51,7 @@ services:
       chat-db:
         condition: service_healthy
     environment:
-      CHAT_DATABASE_URL: jdbc:postgresql://chat-db:5432/worldjigsaw_chat
+      CHAT_DATABASE_URL: postgres://chat-db:5432/worldjigsaw_chat
       CHAT_DATABASE_USER: worldjigsaw_chat
       CHAT_DATABASE_PASSWORD: worldjigsaw_chat
     healthcheck:
