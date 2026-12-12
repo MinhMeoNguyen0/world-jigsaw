@@ -14,7 +14,6 @@ use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use http::HeaderMap;
 use http::header::{AUTHORIZATION, COOKIE};
 
-use crate::clock::Clock;
 use crate::ids::canonical_uuid;
 use crate::{json, names, text};
 
@@ -103,7 +102,7 @@ impl SessionIdentity {
         let mut token = None;
         for header in all(headers, COOKIE) {
             for part in header.split(';') {
-                let value = part.trim_matches(|ch: char| ch <= ' ');
+                let value = json::trim_control(part);
                 if let Some(found) = value.strip_prefix("wj_session=") {
                     if token.is_some() {
                         return None;
@@ -145,7 +144,6 @@ impl SessionIdentity {
 
     async fn fetch(&self, token: &str) -> Option<bytes::Bytes> {
         use http_body_util::{BodyExt, Empty};
-        use hyper_util::rt::TokioIo;
 
         let host = self.endpoint.host()?;
         let port = self.endpoint.port_u16()?;
@@ -162,26 +160,14 @@ impl SessionIdentity {
             .body(Empty::<bytes::Bytes>::new())
             .ok()?;
         let response = match &self.tls {
-            None => {
-                let (mut sender, connection) =
-                    hyper::client::conn::http1::handshake(TokioIo::new(tcp))
-                        .await
-                        .ok()?;
-                tokio::spawn(connection);
-                sender.send_request(request).await.ok()?
-            }
+            None => send_request(tcp, request).await?,
             Some(config) => {
                 let name = rustls::pki_types::ServerName::try_from(host.to_owned()).ok()?;
                 let stream = tokio_rustls::TlsConnector::from(config.clone())
                     .connect(name, tcp)
                     .await
                     .ok()?;
-                let (mut sender, connection) =
-                    hyper::client::conn::http1::handshake(TokioIo::new(stream))
-                        .await
-                        .ok()?;
-                tokio::spawn(connection);
-                sender.send_request(request).await.ok()?
+                send_request(stream, request).await?
             }
         };
         if response.status() != http::StatusCode::OK {
@@ -189,6 +175,22 @@ impl SessionIdentity {
         }
         Some(response.into_body().collect().await.ok()?.to_bytes())
     }
+}
+
+/// One HTTP/1.1 request over an established connection, plain or TLS.
+async fn send_request<S>(
+    stream: S,
+    request: http::Request<http_body_util::Empty<bytes::Bytes>>,
+) -> Option<http::Response<hyper::body::Incoming>>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let (mut sender, connection) =
+        hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream))
+            .await
+            .ok()?;
+    tokio::spawn(connection);
+    sender.send_request(request).await.ok()
 }
 
 impl IdentityAdapter for SessionIdentity {
@@ -216,16 +218,14 @@ pub struct AssertionIdentity {
     key: VerifyingKey,
     key_id: String,
     issuer: String,
-    clock: Clock,
 }
 
 impl AssertionIdentity {
-    pub fn new(key: VerifyingKey, key_id: String, issuer: String, clock: Clock) -> Self {
+    pub fn new(key: VerifyingKey, key_id: String, issuer: String) -> Self {
         Self {
             key,
             key_id,
             issuer,
-            clock,
         }
     }
 
@@ -280,19 +280,17 @@ impl AssertionIdentity {
         }
         let issued = json::long_integer(claims.get("iat"))?;
         let expires = json::long_integer(claims.get("exp"))?;
-        let now = self.clock.epoch_seconds();
-        let display_name = text_claim("displayName");
+        let now = crate::clock::epoch_seconds();
         if issued > now
             || issued < now.wrapping_sub(300)
             || expires <= now
             || expires <= issued
             || expires.wrapping_sub(issued) > 300
             || claims_object.contains_key("nbf")
-            || display_name.is_none()
         {
             return None;
         }
-        let display_name = display_name?;
+        let display_name = text_claim("displayName")?;
         if text::utf16_len(display_name) > 128
             || text::normalize(display_name).as_deref() != Some(display_name)
         {
@@ -360,7 +358,6 @@ pub fn from_env(
                 key,
                 required("CHAT_ASSERTION_KEY_ID")?,
                 required("CHAT_ASSERTION_ISSUER")?,
-                Clock::system(),
             )))
         }
         _ => anyhow::bail!("Invalid CHAT_IDENTITY_MODE"),

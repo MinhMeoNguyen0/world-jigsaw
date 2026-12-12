@@ -156,11 +156,7 @@ pub fn as_text(value: Option<&Value>) -> String {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Number(n)) => match classify(n) {
             NumberNode::Int(v) | NumberNode::Long(v) => v.to_string(),
-            NumberNode::BigInteger(text) => {
-                let negative = text.starts_with('-');
-                let digits = text.trim_start_matches('-');
-                format!("{}{}", if negative { "-" } else { "" }, digits)
-            }
+            NumberNode::BigInteger(text) => text,
             NumberNode::Double(v) => shortest_double(v),
         },
     }
@@ -197,7 +193,7 @@ fn big_integer_long_value(text: &str) -> i64 {
 }
 
 /// Strips characters up to U+0020 at both ends.
-fn trim_control(text: &str) -> &str {
+pub(crate) fn trim_control(text: &str) -> &str {
     text.trim_matches(|ch: char| ch <= ' ')
 }
 

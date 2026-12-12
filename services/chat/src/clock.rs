@@ -1,39 +1,11 @@
-//! Wall clock, replaceable in tests.
-
-use std::sync::{Arc, Mutex};
+//! Wall clock.
 
 use chrono::{DateTime, SecondsFormat, Utc};
 
-#[derive(Clone, Default)]
-pub struct Clock {
-    fixed: Option<Arc<Mutex<DateTime<Utc>>>>,
-}
-
-impl Clock {
-    pub fn system() -> Self {
-        Self { fixed: None }
-    }
-
-    pub fn fixed(at: DateTime<Utc>) -> Self {
-        Self {
-            fixed: Some(Arc::new(Mutex::new(at))),
-        }
-    }
-
-    /// Microsecond precision.
-    pub fn now(&self) -> DateTime<Utc> {
-        match &self.fixed {
-            Some(fixed) => *fixed.lock().expect("clock"),
-            None => {
-                let now = Utc::now();
-                DateTime::from_timestamp_micros(now.timestamp_micros()).unwrap_or(now)
-            }
-        }
-    }
-
-    pub fn epoch_seconds(&self) -> i64 {
-        self.now().timestamp()
-    }
+/// The current time, truncated to microsecond precision.
+pub fn now() -> DateTime<Utc> {
+    let now = Utc::now();
+    DateTime::from_timestamp_micros(now.timestamp_micros()).unwrap_or(now)
 }
 
 /// Current Unix time in whole seconds.

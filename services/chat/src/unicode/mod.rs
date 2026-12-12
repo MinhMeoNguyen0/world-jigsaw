@@ -23,32 +23,27 @@ pub enum Gcb {
     Lvt,
 }
 
+/// Where the inclusive range `start..=end` lies relative to `cp`.
+fn range_order(start: u32, end: u32, cp: u32) -> std::cmp::Ordering {
+    if end < cp {
+        std::cmp::Ordering::Less
+    } else if start > cp {
+        std::cmp::Ordering::Greater
+    } else {
+        std::cmp::Ordering::Equal
+    }
+}
+
 fn lookup<T: Copy>(table: &[(u32, u32, T)], cp: u32) -> Option<T> {
     table
-        .binary_search_by(|&(start, end, _)| {
-            if end < cp {
-                std::cmp::Ordering::Less
-            } else if start > cp {
-                std::cmp::Ordering::Greater
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        })
+        .binary_search_by(|&(start, end, _)| range_order(start, end, cp))
         .ok()
         .map(|index| table[index].2)
 }
 
 fn contains(table: &[(u32, u32)], cp: u32) -> bool {
     table
-        .binary_search_by(|&(start, end)| {
-            if end < cp {
-                std::cmp::Ordering::Less
-            } else if start > cp {
-                std::cmp::Ordering::Greater
-            } else {
-                std::cmp::Ordering::Equal
-            }
-        })
+        .binary_search_by(|&(start, end)| range_order(start, end, cp))
         .is_ok()
 }
 

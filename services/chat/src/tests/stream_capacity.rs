@@ -105,7 +105,7 @@ async fn failed_expiry_scheduling_releases_reservation() {
     let server = server().await;
     let mut held = vec![open(&server, SUBJECT).await, open(&server, SUBJECT).await];
     // Reproduce the shutdown race after admission but before its expiry task is installed.
-    server.inner().close_expiry_for_test();
+    server.inner().close_expiry();
     let failed = Exchange::handle(
         &server,
         expiring(SUBJECT, crate::clock::epoch_seconds() + 60),

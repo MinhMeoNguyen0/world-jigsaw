@@ -69,8 +69,7 @@ impl ChatSettings {
             // Another instance seeded the row first.
             let unique = error
                 .as_database_error()
-                .and_then(|e| e.code())
-                .is_some_and(|code| code == "23505");
+                .is_some_and(|e| e.is_unique_violation());
             if !unique {
                 return Err(error.into());
             }

@@ -54,16 +54,28 @@ async fn run() -> anyhow::Result<()> {
     .await?;
     println!("Local chat listening on 127.0.0.1:{}", server.port());
 
+    let status = shutdown_signal().await?;
+    server.close();
+    std::process::exit(status);
+}
+
+/// Waits for a shutdown signal and returns the exit status for it: 128 plus the signal number.
+#[cfg(unix)]
+async fn shutdown_signal() -> std::io::Result<i32> {
     use tokio::signal::unix::{SignalKind, signal};
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
-    // Exit statuses for a signal-initiated shutdown: 128 plus the signal number.
-    let status = tokio::select! {
+    Ok(tokio::select! {
         _ = terminate.recv() => 143,
         _ = interrupt.recv() => 130,
-    };
-    server.close();
-    std::process::exit(status);
+    })
+}
+
+/// Waits for Ctrl+C and returns the exit status an interrupt gets on Unix.
+#[cfg(not(unix))]
+async fn shutdown_signal() -> std::io::Result<i32> {
+    tokio::signal::ctrl_c().await?;
+    Ok(130)
 }
 
 #[tokio::main]

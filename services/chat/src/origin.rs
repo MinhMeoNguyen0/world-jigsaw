@@ -115,9 +115,6 @@ impl PublicOrigin {
             return Err(InvalidOrigin);
         }
         let server = server(rest).ok_or(InvalidOrigin)?;
-        if server.host.contains('%') {
-            return Err(InvalidOrigin);
-        }
         let port = match server.port {
             Some(0) => return Err(InvalidOrigin),
             Some(port) if port > 65_535 => return Err(InvalidOrigin),
