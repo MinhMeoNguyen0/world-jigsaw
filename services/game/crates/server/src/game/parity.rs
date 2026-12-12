@@ -9,7 +9,8 @@ use serde_json::json;
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
-use wj_rules::model::Transform;
+use wj_rules::Draft;
+use wj_rules::model::{Point, Transform};
 
 use super::*;
 use crate::names;
@@ -88,6 +89,23 @@ async fn group_transform(game: &mut Game, group: &str) -> Transform {
 /// Opens a turn and drafts (and previews) a move of `group` by `offset` on the x axis.
 /// Returns the turn ID, generation and the action the server holds for it.
 async fn draft_move(game: &mut Game, subject: &str, group: &str, offset: i64) -> (String, i64) {
+    let base = group_transform(game, group).await;
+    let target = Transform {
+        translation: Point {
+            x: base.translation.x + offset,
+            y: base.translation.y,
+        },
+        rotation: base.rotation,
+    };
+    draft_move_to(game, subject, group, target).await
+}
+
+async fn draft_move_to(
+    game: &mut Game,
+    subject: &str,
+    group: &str,
+    target: Transform,
+) -> (String, i64) {
     let puzzle_id = puzzle(game).await;
     let started = game
         .begin(
@@ -98,14 +116,6 @@ async fn draft_move(game: &mut Game, subject: &str, group: &str, offset: i64) ->
         .unwrap();
     let turn = started["turnId"].as_str().unwrap().to_owned();
     let generation = started["generation"].as_i64().unwrap();
-    let base = group_transform(game, group).await;
-    let target = Transform {
-        translation: wj_rules::model::Point {
-            x: base.translation.x + offset,
-            y: base.translation.y,
-        },
-        rotation: base.rotation,
-    };
     let action = uuid();
     let drafted = game.turns[&turn]
         .draft
@@ -135,9 +145,58 @@ async fn draft_move(game: &mut Game, subject: &str, group: &str, offset: i64) ->
     (turn, generation)
 }
 
+/// Finds a move of one group onto another that joins them, so the save is charged. Searches
+/// translations of a neighbour with the rules engine; `confirm` reports the join's charge.
+async fn find_joining_move(game: &mut Game) -> (String, Transform) {
+    let live = game.live().await.unwrap();
+    let draft = Draft::begin(live.board.clone(), &live.snapshot, 5).unwrap();
+    let groups = &live.snapshot.groups;
+    for moving in groups.iter().take(4) {
+        for target in groups
+            .iter()
+            .filter(|g| g.group_id != moving.group_id)
+            .take(12)
+        {
+            for dy in (-120..=120).step_by(4) {
+                for dx in (-120..=120).step_by(4) {
+                    let candidate = Transform {
+                        translation: Point {
+                            x: target.transform.translation.x + dx,
+                            y: target.transform.translation.y + dy,
+                        },
+                        rotation: moving.transform.rotation,
+                    };
+                    let Ok(moved) = draft.move_group(&moving.group_id, &uuid(), &candidate) else {
+                        continue;
+                    };
+                    if let Ok(plan) = moved.confirm(&live.snapshot, 5)
+                        && plan.charged > 0
+                    {
+                        return (moving.group_id.clone(), candidate);
+                    }
+                }
+            }
+        }
+    }
+    panic!("no joining move found on the fixture board");
+}
+
 /// Drafts, previews and saves one move, returning the save result.
 async fn save_move(game: &mut Game, subject: &str, group: &str, offset: i64) -> Value {
-    let (turn, generation) = draft_move(game, subject, group, offset).await;
+    let base = group_transform(game, group).await;
+    let target = Transform {
+        translation: Point {
+            x: base.translation.x + offset,
+            y: base.translation.y,
+        },
+        rotation: base.rotation,
+    };
+    save_move_to(game, subject, group, target).await
+}
+
+/// Drafts, previews and saves one move to an explicit transform.
+async fn save_move_to(game: &mut Game, subject: &str, group: &str, target: Transform) -> Value {
+    let (turn, generation) = draft_move_to(game, subject, group, target).await;
     let puzzle_id = puzzle(game).await;
     let state = &game.turns[&turn];
     let actions: Vec<Value> = server_actions(&state.draft)
@@ -234,6 +293,28 @@ async fn undo_is_allowed_once_the_pieces_are_back_at_their_original_position() {
         .unwrap();
     assert_eq!(undone["outcome"], "confirmed", "{undone}");
     assert_eq!(group_transform(&mut game, &group).await, original);
+}
+
+#[tokio::test]
+#[ignore = "needs TEST_DATABASE_URL"]
+async fn undo_refunds_the_allowance_of_a_joining_move() {
+    let (mut game, _store, _lock) = fresh().await;
+    let puzzle_id = puzzle(&mut game).await;
+    let (group, target) = find_joining_move(&mut game).await;
+    let saved = save_move_to(&mut game, ALICE, &group, target).await;
+    assert_eq!(saved["outcome"], "confirmed", "{saved}");
+    let spent = saved["allowance"]["used"].as_i64().unwrap();
+    assert!(spent >= 1, "a joining move must spend allowance: {saved}");
+    let command = saved["commandId"].as_str().unwrap().to_owned();
+    let undone = game
+        .undo_move(ALICE, &undo_payload(&puzzle_id, &command))
+        .await
+        .unwrap();
+    assert_eq!(undone["outcome"], "confirmed", "{undone}");
+    assert_eq!(
+        undone["allowance"]["used"], 0,
+        "undo must refund the {spent} spent: {undone}"
+    );
 }
 
 #[tokio::test]
