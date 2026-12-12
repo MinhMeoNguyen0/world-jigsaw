@@ -18,6 +18,8 @@ pnpm start
 if there is none, and starts the web app. Open **http://127.0.0.1:5173** when it says so. Ctrl+C stops
 the apps; `docker compose stop` stops the databases. Saved games survive restarts. The first run builds
 everything and takes a few minutes; later runs start in seconds.
+Working inside WSL on Windows? Turn on Docker Desktop's WSL integration for your distribution
+(**Settings → Resources → WSL integration**) and open a new terminal first.
 
 Mouse: click to pick up, move, click to drop. Mouse release does nothing. **R** or right-click
 rotates, **Escape** puts the piece back, and dropping saves automatically. Touch/pen use drag-and-release.

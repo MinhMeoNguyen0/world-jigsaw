@@ -48,20 +48,41 @@ function run(command, args, cwd = root) {
 function launch(name, command, args, cwd = root) {
   const child = spawn(command, args, { cwd, env, shell: shell(command) })
   children.add(child)
+  const recent = []
   for (const stream of [child.stdout, child.stderr]) {
     let pending = ''
     stream.on('data', (chunk) => {
       const lines = (pending + chunk).split('\n')
       pending = lines.pop()
-      for (const line of lines) console.log(`[${name}] ${line}`)
+      for (const line of lines) {
+        console.log(`[${name}] ${line}`)
+        recent.push(line)
+        if (recent.length > 50) recent.shift()
+      }
     })
   }
   child.exited = new Promise((resolve) => child.on('exit', resolve))
   child.on('exit', (code) => {
     children.delete(child)
-    if (!stopping && !child.expectedExit) fail(`${name} stopped unexpectedly (exit ${code})`)
+    if (stopping || child.expectedExit) return
+    fail(`${name} stopped unexpectedly (exit ${code})${explain(name, recent.join('\n'))}`)
   })
   return child
+}
+
+/** Advice for failures with a known cause. */
+function explain(name, output) {
+  if (name === 'game' && /while executing migration[\s\S]*already exists/.test(output)) {
+    return (
+      '\n\nThe game database was created by the old Java game server and cannot be upgraded.' +
+      '\nTo start over with empty local databases (this deletes local saved games), run:' +
+      '\n  docker compose down -v\nthen run `pnpm start` again.'
+    )
+  }
+  if (name === 'game' && /another game writer holds this database/.test(output)) {
+    return '\n\nAnother game server is already using this database. Stop it first.'
+  }
+  return ''
 }
 
 async function halt(child) {
