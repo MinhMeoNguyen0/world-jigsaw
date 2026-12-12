@@ -34,6 +34,7 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_
 tokio-util = "0.7.20"
 # Unicode 15.1 normalization data, matching the pinned grapheme tables. 0.1.24 moved to 16.0.
 unicode-normalization = "=0.1.23"
+url = "2.5.9"
 uuid = { version = "1.29.3", features = ["v4"] }
 
 [dev-dependencies]

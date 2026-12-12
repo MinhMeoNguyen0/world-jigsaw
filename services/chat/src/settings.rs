@@ -29,13 +29,27 @@ impl ChatSettings {
     }
 
     pub async fn load(url: &str, user: &str, password: &str) -> anyhow::Result<Self> {
-        let url = url.strip_prefix("jdbc:").unwrap_or(url);
-        let options: PgConnectOptions = url.parse()?;
-        let options = options.username(user).password(password);
+        let options = Self::connect_options(url, user, password)?;
         let mut connection = PgConnection::connect_with(&options).await?;
         let settings = Self::read(&mut connection).await;
         let _ = connection.close().await;
         settings
+    }
+
+    /// Credentials in the URL (userinfo or `user`/`password` parameters) take precedence over
+    /// `user` and `password`, as with PgJDBC.
+    fn connect_options(url: &str, user: &str, password: &str) -> anyhow::Result<PgConnectOptions> {
+        let url = url.strip_prefix("jdbc:").unwrap_or(url);
+        let parsed = url::Url::parse(url)?;
+        let in_query = |name: &str| parsed.query_pairs().any(|(key, _)| key == name);
+        let mut options: PgConnectOptions = url.parse()?;
+        if parsed.username().is_empty() && !in_query("user") {
+            options = options.username(user);
+        }
+        if parsed.password().is_none() && !in_query("password") {
+            options = options.password(password);
+        }
+        Ok(options)
     }
 
     async fn read(connection: &mut PgConnection) -> anyhow::Result<Self> {
@@ -137,6 +151,79 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// Accepts one connection as a Postgres server asking for a cleartext password and returns
+    /// the `user` from the startup message and the password the client sent.
+    async fn capture_credentials(url: &str, user: &str, password: &str) -> (String, String) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let startup = loop {
+                let length = socket.read_u32().await.unwrap() as usize;
+                let mut body = vec![0; length - 4];
+                socket.read_exact(&mut body).await.unwrap();
+                if body[..4] == 80877103u32.to_be_bytes() {
+                    socket.write_all(b"N").await.unwrap();
+                } else {
+                    break body;
+                }
+            };
+            let fields: Vec<&[u8]> = startup[4..].split(|&b| b == 0).collect();
+            let user = fields
+                .chunks(2)
+                .find(|pair| pair[0] == b"user")
+                .map(|pair| String::from_utf8(pair[1].to_vec()).unwrap())
+                .unwrap();
+            socket
+                .write_all(&[b'R', 0, 0, 0, 8, 0, 0, 0, 3])
+                .await
+                .unwrap();
+            assert_eq!(socket.read_u8().await.unwrap(), b'p');
+            let length = socket.read_u32().await.unwrap() as usize;
+            let mut body = vec![0; length - 4];
+            socket.read_exact(&mut body).await.unwrap();
+            body.pop();
+            (user, String::from_utf8(body).unwrap())
+        });
+        let url = url.replace("PORT", &port.to_string());
+        assert!(ChatSettings::load(&url, user, password).await.is_err());
+        server.await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn credentials_in_the_url_take_precedence_over_configured_ones() {
+        let cases = [
+            (
+                "postgres://alice:secret@127.0.0.1:PORT/chat",
+                ("alice", "secret"),
+            ),
+            (
+                "jdbc:postgresql://127.0.0.1:PORT/chat?user=alice&password=secret",
+                ("alice", "secret"),
+            ),
+            (
+                "postgres://alice@127.0.0.1:PORT/chat",
+                ("alice", "env-password"),
+            ),
+            (
+                "postgres://127.0.0.1:PORT/chat?password=secret",
+                ("env-user", "secret"),
+            ),
+            (
+                "postgres://127.0.0.1:PORT/chat",
+                ("env-user", "env-password"),
+            ),
+        ];
+        for (url, (user, password)) in cases {
+            assert_eq!(
+                capture_credentials(url, "env-user", "env-password").await,
+                (user.to_owned(), password.to_owned()),
+                "{url}"
+            );
+        }
     }
 
     mod url {
