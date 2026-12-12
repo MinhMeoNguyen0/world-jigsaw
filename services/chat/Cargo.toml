@@ -15,7 +15,7 @@ anyhow = "1.0.105"
 base64 = "0.23.1"
 bytes = "1.12.2"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
-ed25519-dalek = { version = "2", features = ["pkcs8"] }
+ed25519-dalek = { version = "3", features = ["pkcs8"] }
 futures-util = "0.3.34"
 http = "1"
 http-body = "1.1.0"
