@@ -114,7 +114,7 @@ remain in the [CLI](../packages/generator/src/cli.ts). Changing an issued cut ne
 
 Install Chromium with `pnpm --filter @world-jigsaw/web exec playwright install chromium`.
 The chat settings test runs with `cargo test -- --ignored` in `services/chat` and `TEST_DATABASE_URL` set. Chat's Unicode
-tables come from the UCD 15.1 files in `services/chat/unicode`; `python3 tools/gen-unicode-tables.py` regenerates them.
+tables come from the UCD 15.1 files in `services/chat/unicode`; `python3 services/chat/tools/gen-unicode-tables.py` regenerates them.
 Run heavy browser jobs sequentially on small machines.
 
 `pnpm --filter @world-jigsaw/web test:integration` changes the board and spends test moves. Start a
