@@ -67,6 +67,7 @@
   "presence.label": "Connected players",
   "presence.online": "{count} connected",
   "presence.connecting": "Connecting players…",
+  "presence.unnamed": "Anonymous player",
   "game.generatedCaption": "SAO BEACH · MASSIMO RIPANI",
   "game.generatedAlt": "Sao Beach, Phu Quoc, Vietnam by Massimo Ripani",
   "game.savedAllowance": "{count} saved left",
