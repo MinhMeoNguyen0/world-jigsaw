@@ -162,6 +162,37 @@ function groups(
   return offset === sorted.length ? result : null
 }
 
+interface PlacedBox {
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+}
+
+function placedBox(piece: Piece, placement: FourSidedPlacement, choice: Choice): PlacedBox {
+  const reference = globalPoint(piece.solvedPosition, piece.referencePoint)
+  const transformed = turnPoint(reference, placement.rotation / 90_000)
+  const target = point(
+    transformed.x + placement.translation.x,
+    transformed.y + placement.translation.y,
+  )
+  return {
+    minX: target.x + choice.box.min.x,
+    minY: target.y + choice.box.min.y,
+    maxX: target.x + choice.box.max.x,
+    maxY: target.y + choice.box.max.y,
+  }
+}
+
+function byAreaDescending(boxes: readonly Box[][]): (left: number, right: number) => number {
+  return (left, right) => {
+    const leftBox = required(required(boxes, left), 0)
+    const rightBox = required(required(boxes, right), 0)
+    const areaDelta = rightBox.width * rightBox.height - leftBox.width * leftBox.height
+    return areaDelta || left - right
+  }
+}
+
 function workspaceFor(
   placements: readonly (FourSidedPlacement | undefined)[],
   choices: readonly (Choice | undefined)[],
@@ -177,14 +208,9 @@ function workspaceFor(
     if (!placement || !choice) continue
     const piece = pieces[index]
     if (!piece) return null
-    const reference = globalPoint(piece.solvedPosition, piece.referencePoint)
-    const transformedReference = turnPoint(reference, placement.rotation / 90_000)
-    const target = point(
-      transformedReference.x + placement.translation.x,
-      transformedReference.y + placement.translation.y,
-    )
-    xs.push(target.x + choice.box.min.x, target.x + choice.box.max.x)
-    ys.push(target.y + choice.box.min.y, target.y + choice.box.max.y)
+    const box = placedBox(piece, placement, choice)
+    xs.push(box.minX, box.maxX)
+    ys.push(box.minY, box.maxY)
   }
   return {
     min: point(Math.round(Math.min(...xs)) - MARGIN, Math.round(Math.min(...ys)) - MARGIN),
@@ -201,19 +227,7 @@ function placementsDoNotOverlap(
     const choice = choices[index]
     const piece = pieces[index]
     if (!placement || !choice || !piece) return []
-    const reference = globalPoint(piece.solvedPosition, piece.referencePoint)
-    const target = point(
-      turnPoint(reference, placement.rotation / 90_000).x + placement.translation.x,
-      turnPoint(reference, placement.rotation / 90_000).y + placement.translation.y,
-    )
-    return [
-      {
-        minX: target.x + choice.box.min.x,
-        minY: target.y + choice.box.min.y,
-        maxX: target.x + choice.box.max.x,
-        maxY: target.y + choice.box.max.y,
-      },
-    ]
+    return [placedBox(piece, placement, choice)]
   })
   return placedBoxes.every((left, index) =>
     placedBoxes
@@ -256,12 +270,7 @@ function planEven(
   const sideCount = 2 * columns.reduce((sum, value) => sum + value, 0)
   if (sideCount + 2 * rows.reduce((sum, value) => sum + value, 0) !== indexes.length) return null
 
-  const ordered = [...indexes].sort((left, right) => {
-    const leftBox = required(required(boxes, left), 0)
-    const rightBox = required(required(boxes, right), 0)
-    const areaDelta = rightBox.width * rightBox.height - leftBox.width * leftBox.height
-    return areaDelta || left - right
-  })
+  const ordered = [...indexes].sort(byAreaDescending(boxes))
   const choices: (Choice | undefined)[] = Array.from({ length: input.pieces.length })
   const sidePieces: number[][] = [[], []]
   for (const [at, index] of ordered.slice(0, sideCount).entries()) {
@@ -400,48 +409,11 @@ function extraTopPiece(
   }
 }
 
-function smallLayout(input: LayoutInput, boxes: readonly Box[][]): PlannedLayout {
-  const placements: FourSidedPlacement[] = []
-  const choices: Choice[] = []
-  for (const [index, piece] of input.pieces.entries()) {
-    const narrow = index === 1 || index === 2 ? 'width' : 'height'
-    const choice = choose(index, narrow, boxes, input.seed)
-    choices.push(choice)
-    const target =
-      index === 0
-        ? point(input.width / 2, -GAP - choice.box.height - choice.box.min.y)
-        : index === 1
-          ? point(-GAP - choice.box.width - choice.box.min.x, input.height / 2)
-          : index === 2
-            ? point(input.width + GAP - choice.box.min.x, input.height / 2)
-            : point(input.width / 2, input.height + GAP - choice.box.min.y)
-    placements.push(placementForReference(piece, choice.turn, target))
-  }
-  const workspace = workspaceFor(placements, choices, input.pieces, input.width, input.height)
-  if (!workspace || !placementsDoNotOverlap(placements, choices, input.pieces))
-    throw new Error('could not place small four-sided layout')
-  return { placements, workspace, boardPixels: score(input.width, input.height, workspace) }
-}
-
 export function packFourSides(input: LayoutInput): FourSidedLayout {
   const boxes = pieceBoxes(input.pieces)
-  if (input.pieces.length < 4) {
-    const layout = smallLayout(input, boxes)
-    const placements = completePlacements(layout.placements)
-    if (!placements) throw new Error('could not complete small four-sided layout')
-    return { placements, workspace: layout.workspace }
-  }
-
   const pieceCount = input.pieces.length
   const evenCount = pieceCount - (pieceCount % 2)
-  const order = input.pieces
-    .map((_, index) => index)
-    .sort((left, right) => {
-      const leftBox = required(required(boxes, left), 0)
-      const rightBox = required(required(boxes, right), 0)
-      const areaDelta = rightBox.width * rightBox.height - leftBox.width * leftBox.height
-      return areaDelta || left - right
-    })
+  const order = input.pieces.map((_, index) => index).sort(byAreaDescending(boxes))
   const pairedIndexes = order.slice(0, evenCount)
   const extraIndex = order[evenCount]
   let best: PlannedLayout | null = null

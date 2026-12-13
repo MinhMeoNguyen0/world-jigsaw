@@ -932,23 +932,21 @@ function buildWithArtwork(
       if (!moved) return null
       objectIndexes.add(closestSite(sites, moved))
     }
-    const mindTrick = configuration.mindTrickPlacement?.moveVertex
-    if (mindTrick) {
-      const from = normalizedPoint(mindTrick.from, configuration, input.width, input.height)
-      const target = normalizedPoint(mindTrick.to, configuration, input.width, input.height)
-      const moved = moveNearestVertex(
-        canonical.vertices,
-        from,
-        mindTrick.maxSnapDistanceInCells *
-          Math.min(input.width / input.columns, input.height / input.rows),
-        input.width,
-        input.height,
-      )
-      if (!moved) return null
-      moved.x = Math.round(target.x)
-      moved.y = Math.round(target.y)
-      objectIndexes.add(closestSite(sites, moved))
-    }
+    const mindTrick = configuration.mindTrickPlacement.moveVertex
+    const from = normalizedPoint(mindTrick.from, configuration, input.width, input.height)
+    const target = normalizedPoint(mindTrick.to, configuration, input.width, input.height)
+    const moved = moveNearestVertex(
+      canonical.vertices,
+      from,
+      mindTrick.maxSnapDistanceInCells *
+        Math.min(input.width / input.columns, input.height / input.rows),
+      input.width,
+      input.height,
+    )
+    if (!moved) return null
+    moved.x = Math.round(target.x)
+    moved.y = Math.round(target.y)
+    objectIndexes.add(closestSite(sites, moved))
     if (!scale) return null
   }
 
@@ -976,7 +974,7 @@ export function generateMosaicGeometry(input: MosaicInput): MosaicGeometry {
     return {
       pieces: shaped.pieces,
       objectPieceIds: [...shaped.objectIndexes].map((index) => at(shaped.pieces, index).pieceId),
-      objectPiecesLoose: configuration.mindTrickPlacement?.objectPieces === 'scatter',
+      objectPiecesLoose: true,
       artworkApplied: true,
     }
   }

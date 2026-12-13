@@ -11,27 +11,24 @@ export interface DiscRegion {
 export interface ArtworkShapeConfiguration {
   imageUri: string
   sourceAspectRatio: number
-  imageFit: 'cover'
   discRegions: readonly DiscRegion[]
   midPeakPoints: readonly {
     point: NormalizedPoint
     maxSnapDistanceInCells: number
   }[]
   mindTrickPlacement: {
-    objectPieces: 'scatter' | 'solved'
     moveVertex: {
       from: NormalizedPoint
       to: NormalizedPoint
       maxSnapDistanceInCells: number
     }
-  } | null
+  }
 }
 
 export const ARTWORK_SHAPES = {
   'original-landscape': {
     imageUri: 'fixture://original-landscape',
     sourceAspectRatio: 1.5,
-    imageFit: 'cover',
     discRegions: [
       {
         center: { x: 0.725, y: 0.24375 },
@@ -43,7 +40,6 @@ export const ARTWORK_SHAPES = {
       { point: { x: 690 / 1200, y: 389 / 800 }, maxSnapDistanceInCells: 0.75 },
     ],
     mindTrickPlacement: {
-      objectPieces: 'scatter',
       moveVertex: {
         from: { x: 0.4, y: 1 / 6 },
         to: { x: 0.4, y: 0.0875 },

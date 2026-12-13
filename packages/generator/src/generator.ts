@@ -15,6 +15,18 @@ import type {
   Snapshot,
 } from '@world-jigsaw/contracts'
 
+export const LAYOUTS = [
+  'tray',
+  'surround',
+  'balanced',
+  'expanded',
+  'compact',
+  'offset-ribbon',
+  'classic',
+  'mosaic',
+] as const
+export type Layout = (typeof LAYOUTS)[number]
+
 /** Versioned inputs: changing the algorithm requires a new generatorVersion. */
 export interface Options {
   seed: string
@@ -26,15 +38,7 @@ export interface Options {
   artworkId?: ArtworkId
   definitionVersion?: number
   placedPieces?: number
-  layout?:
-    | 'tray'
-    | 'surround'
-    | 'balanced'
-    | 'expanded'
-    | 'compact'
-    | 'offset-ribbon'
-    | 'classic'
-    | 'mosaic'
+  layout?: Layout
 }
 export interface GeneratedBoard {
   definition: Definition
@@ -191,7 +195,7 @@ export function generate(options: Options): GeneratedBoard {
   })
   const puzzleId = uuid(`puzzle:${identity}`)
   const pieceId = (r: number, c: number) => uuid(`${puzzleId}:piece:${r}:${c}`)
-  let mosaicGeometry = mosaic
+  const mosaicGeometry = mosaic
     ? generateMosaicGeometry({
         seed,
         identity,
@@ -225,7 +229,7 @@ export function generate(options: Options): GeneratedBoard {
     point(xs[c] + Math.round((xs[c + 1] - xs[c]) / 2), ys[r] + Math.round((ys[r + 1] - ys[r]) / 2))
   const shared = new Map<string, ContourSegment[]>()
   let maxRadius = 0
-  let pieces: Piece[] = mosaicGeometry?.pieces ?? []
+  const pieces: Piece[] = mosaicGeometry?.pieces ?? []
   for (let r = 0; !mosaic && r < rows; r++)
     for (let c = 0; c < columns; c++) {
       const origin = point(xs[c], ys[r])
@@ -352,25 +356,7 @@ export function generate(options: Options): GeneratedBoard {
     ring++
   }
   const workspacePadding = classic ? Math.ceil(maxRadius + cellSize * 0.12) : step
-  let fourSidedLayout: ReturnType<typeof packFourSides> | null = null
-  if (mosaic) {
-    try {
-      fourSidedLayout = packFourSides({ pieces, seed, width, height })
-    } catch (error) {
-      if (!mosaicGeometry?.artworkApplied || !options.artworkId) throw error
-      mosaicGeometry = generateMosaicGeometry({
-        seed,
-        identity,
-        puzzleId,
-        columns,
-        rows,
-        width,
-        height,
-      })
-      pieces = mosaicGeometry.pieces
-      fourSidedLayout = packFourSides({ pieces, seed, width, height })
-    }
-  }
+  const fourSidedLayout = mosaic ? packFourSides({ pieces, seed, width, height }) : null
   const workspace =
     fourSidedLayout?.workspace ??
     (surroundLayout

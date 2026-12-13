@@ -1,21 +1,10 @@
-import { generate, type Options } from './generator.ts'
+import { generate, LAYOUTS, type Layout } from './generator.ts'
 import { isArtworkId } from './artwork-shapes.ts'
 
-const layouts: NonNullable<Options['layout']>[] = [
-  'tray',
-  'surround',
-  'balanced',
-  'expanded',
-  'compact',
-  'offset-ribbon',
-  'classic',
-  'mosaic',
-]
-function isLayout(value: string): value is NonNullable<Options['layout']> {
-  return layouts.some((candidate) => candidate === value)
+function isLayout(value: string): value is Layout {
+  return LAYOUTS.some((candidate) => candidate === value)
 }
-const usage =
-  'Usage: node src/cli.ts --seed TEXT --columns N --rows N --width N --height N --image URI [--definition-version N] [--placed-pieces N] [--layout tray|surround|balanced|expanded|compact|offset-ribbon|classic|mosaic] [--artwork-id original-landscape]'
+const usage = `Usage: node src/cli.ts --seed TEXT --columns N --rows N --width N --height N --image URI [--definition-version N] [--placed-pieces N] [--layout ${LAYOUTS.join('|')}] [--artwork-id original-landscape]`
 try {
   const args = process.argv.slice(2)
   if (args.length === 1 && args[0] === '--help') {
@@ -54,9 +43,7 @@ try {
   }
   const layout = values.layout
   if (layout !== undefined && !isLayout(layout))
-    throw new Error(
-      'layout must be tray, surround, balanced, expanded, compact, offset-ribbon, classic or mosaic',
-    )
+    throw new Error(`layout must be one of ${LAYOUTS.join(', ')}`)
   const artworkId = values['artwork-id']
   if (artworkId !== undefined && !isArtworkId(artworkId))
     throw new Error('artwork-id must be a configured artwork')

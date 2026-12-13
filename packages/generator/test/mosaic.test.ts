@@ -315,8 +315,7 @@ test('mosaic artwork cuts verify object regions, shared curves, tiling, and four
     }
     assert.ok(snappedVertices.has(`${target.x},${target.y}`))
   }
-  const mindTrick = configuration.mindTrickPlacement?.moveVertex
-  assert.ok(mindTrick)
+  const mindTrick = configuration.mindTrickPlacement.moveVertex
   const trickTarget = {
     x: Math.round(
       (mindTrick.to.x - 0.5) * configuration.sourceAspectRatio * options.height + options.width / 2,
@@ -378,7 +377,6 @@ test('cover-cropped artwork coordinates shape the owned fixture and preserve saf
     height: 800000,
     artworkId: 'original-landscape',
   })
-  assert.equal(ARTWORK_SHAPES['original-landscape'].imageFit, 'cover')
   assert.equal(croppedGeometry.artworkApplied, true)
   const croppedObjectIds = new Set(croppedGeometry.objectPieceIds)
   const croppedObjects = cropped.definition.pieces.filter((piece) =>
