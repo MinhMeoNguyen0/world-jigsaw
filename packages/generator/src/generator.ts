@@ -4,6 +4,7 @@ import { packFourSides } from './four-sided-layout.ts'
 import { generateMosaicGeometry } from './mosaic-generator.ts'
 import { ribbonJunction, ribbonSeam } from './offset-ribbon.ts'
 import { canonicalJson, checksum, digest, uuid } from './identity.ts'
+import { add, point, reverseContour, sub } from './geometry.ts'
 export { canonicalJson, checksum } from './identity.ts'
 import type {
   ContourSegment,
@@ -49,9 +50,6 @@ const SURROUND_VERSION = 'world-jigsaw-grid-6'
 const BALANCED_VERSION = 'world-jigsaw-grid-7'
 const EXPANDED_VERSION = 'world-jigsaw-grid-8'
 const COMPACT_VERSION = 'world-jigsaw-grid-9'
-const point = (x: number, y: number): Point => ({ x, y })
-const add = (a: Point, b: Point): Point => point(a.x + b.x, a.y + b.y)
-const sub = (a: Point, b: Point): Point => point(a.x - b.x, a.y - b.y)
 
 // Shared edge is built once in solved coordinates; its neighbor reverses the exact curve.
 function seam(start: Point, end: Point, key: string, depth: number): ContourSegment[] {
@@ -79,27 +77,6 @@ function seam(start: Point, end: Point, key: string, depth: number): ContourSegm
     },
     { kind: 'cubic', control1: at(0.75, depth * 0.8), control2: at(0.88, depth * 0.8), to: end },
   ]
-}
-function reverse(
-  start: Point,
-  segments: ContourSegment[],
-): { start: Point; segments: ContourSegment[] } {
-  const starts = [start, ...segments.map((segment) => segment.to)]
-  return {
-    start: starts[starts.length - 1],
-    segments: segments
-      .map((segment, i) =>
-        segment.kind === 'line'
-          ? { kind: 'line' as const, to: starts[i] }
-          : {
-              kind: 'cubic' as const,
-              control1: segment.control2,
-              control2: segment.control1,
-              to: starts[i],
-            },
-      )
-      .reverse(),
-  }
 }
 function localize(p: Point, origin: Point): Point {
   return sub(p, origin)
@@ -269,7 +246,7 @@ export function generate(options: Options): GeneratedBoard {
               )
           }
         }
-        const path = backwards ? reverse(start, segments) : { start, segments }
+        const path = backwards ? reverseContour(start, segments) : { start, segments }
         return {
           edgeId,
           neighborPieceId: inside ? pieceId(nr, nc) : null,

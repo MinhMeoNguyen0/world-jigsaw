@@ -1,5 +1,6 @@
 import type { Piece, Point, Rect } from '@world-jigsaw/contracts'
 import { digest } from './identity.ts'
+import { point } from './geometry.ts'
 
 const GAP = 15_000
 const EDGE = 26_000
@@ -41,7 +42,6 @@ interface PlannedLayout {
   boardPixels: number
 }
 
-const point = (x: number, y: number): Point => ({ x, y })
 const globalPoint = (origin: Point, local: Point): Point =>
   point(origin.x + local.x, origin.y + local.y)
 

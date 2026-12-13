@@ -6,6 +6,7 @@ import {
   type NormalizedPoint,
 } from './artwork-shapes.ts'
 import { digest, uuid } from './identity.ts'
+import { add, point, reverseContour, sub } from './geometry.ts'
 
 export interface MosaicInput {
   seed: string
@@ -41,9 +42,6 @@ interface BuiltGeometry {
   objectIndexes: Set<number>
 }
 
-const point = (x: number, y: number): Point => ({ x, y })
-const add = (left: Point, right: Point): Point => point(left.x + right.x, left.y + right.y)
-const sub = (left: Point, right: Point): Point => point(left.x - right.x, left.y - right.y)
 const cross = (origin: Point, a: Point, b: Point): number =>
   (a.x - origin.x) * (b.y - origin.y) - (a.y - origin.y) * (b.x - origin.x)
 
@@ -398,7 +396,7 @@ function arc(cx: number, cy: number, rx: number, ry: number, from: number, to: n
 
 type Curve = (u: number) => number
 
-function knob(tab: Tab, baseline: Curve, slope: Curve): UV[] {
+function knob(tab: Tab, slope: Curve): UV[] {
   const { center, depth, halfWidth, halfHeight, neck, shoulder } = tab
   const verticalCenter = depth - halfHeight
   const leftAngle = Math.PI + Math.acos(neck / halfWidth)
@@ -524,7 +522,7 @@ function seamPoints(
   }
   if (tabs && shoulder * 2 < 0.9) {
     appendBaseline(0, tab.center - tab.shoulder)
-    points.push(...knob(tab, baseline, slope).map(([u, v]): UV => [u, v + baseline(u)]))
+    points.push(...knob(tab, slope).map(([u, v]): UV => [u, v + baseline(u)]))
     appendBaseline(tab.center + tab.shoulder, 1)
   } else appendBaseline(0, 1)
 
@@ -589,22 +587,6 @@ function organicSeam(
     return organicSeam(start, end, key, siteA, siteB, cellSize, 0.6, false)
   }
   return segments
-}
-
-function reverseSeam(start: Point, segments: readonly ContourSegment[]): ContourSegment[] {
-  const starts = [start, ...segments.map((segment) => segment.to)]
-  return segments
-    .map((segment, index) =>
-      segment.kind === 'line'
-        ? { kind: 'line' as const, to: at(starts, index) }
-        : {
-            kind: 'cubic' as const,
-            control1: segment.control2,
-            control2: segment.control1,
-            to: at(starts, index),
-          },
-    )
-    .reverse()
 }
 
 function seamSelfCrosses(start: Point, segments: readonly ContourSegment[]): boolean {
@@ -709,7 +691,7 @@ function buildPieces(
           )
           seams.set(key, shared)
         }
-        segments = forward ? shared : reverseSeam(end, shared)
+        segments = forward ? shared : reverseContour(end, shared).segments
         const reverseEdgeIndex = at(cells, neighbor).indexOf(end)
         if (reverseEdgeIndex < 0) throw new Error('missing reciprocal mosaic edge')
         neighborEdgeId = `e${reverseEdgeIndex}`
