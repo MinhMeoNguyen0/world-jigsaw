@@ -589,30 +589,34 @@ function organicSeam(
   return segments
 }
 
+function cubicSamples(from: Point, control1: Point, control2: Point, to: Point): Point[] {
+  const samples: Point[] = []
+  for (let step = 1; step <= 12; step++) {
+    const t = step / 12
+    const inverse = 1 - t
+    samples.push(
+      point(
+        inverse ** 3 * from.x +
+          3 * inverse ** 2 * t * control1.x +
+          3 * inverse * t ** 2 * control2.x +
+          t ** 3 * to.x,
+        inverse ** 3 * from.y +
+          3 * inverse ** 2 * t * control1.y +
+          3 * inverse * t ** 2 * control2.y +
+          t ** 3 * to.y,
+      ),
+    )
+  }
+  return samples
+}
+
 function seamSelfCrosses(start: Point, segments: readonly ContourSegment[]): boolean {
   const points = [start]
   let from = start
   for (const segment of segments) {
     const to = segment.to
     if (segment.kind === 'line') points.push(to)
-    else {
-      for (let step = 1; step <= 12; step++) {
-        const t = step / 12
-        const inverse = 1 - t
-        points.push(
-          point(
-            inverse ** 3 * from.x +
-              3 * inverse ** 2 * t * segment.control1.x +
-              3 * inverse * t ** 2 * segment.control2.x +
-              t ** 3 * to.x,
-            inverse ** 3 * from.y +
-              3 * inverse ** 2 * t * segment.control1.y +
-              3 * inverse * t ** 2 * segment.control2.y +
-              t ** 3 * to.y,
-          ),
-        )
-      }
-    }
+    else points.push(...cubicSamples(from, segment.control1, segment.control2, to))
     from = to
   }
   for (let first = 0; first + 1 < points.length; first++)
@@ -809,7 +813,7 @@ function sharedSeamsMatch(pieces: readonly Piece[]): boolean {
   return true
 }
 
-function flattenedPiece(piece: Piece, samplesPerCurve = 12): Point[] {
+function flattenedPiece(piece: Piece): Point[] {
   const points: Point[] = []
   for (const edge of piece.edges) {
     let from = add(piece.solvedPosition, edge.start)
@@ -817,26 +821,15 @@ function flattenedPiece(piece: Piece, samplesPerCurve = 12): Point[] {
     for (const segment of edge.segments) {
       const to = add(piece.solvedPosition, segment.to)
       if (segment.kind === 'line') points.push(to)
-      else {
-        const control1 = add(piece.solvedPosition, segment.control1)
-        const control2 = add(piece.solvedPosition, segment.control2)
-        for (let step = 1; step <= samplesPerCurve; step++) {
-          const t = step / samplesPerCurve
-          const inverse = 1 - t
-          points.push(
-            point(
-              inverse ** 3 * from.x +
-                3 * inverse ** 2 * t * control1.x +
-                3 * inverse * t ** 2 * control2.x +
-                t ** 3 * to.x,
-              inverse ** 3 * from.y +
-                3 * inverse ** 2 * t * control1.y +
-                3 * inverse * t ** 2 * control2.y +
-                t ** 3 * to.y,
-            ),
-          )
-        }
-      }
+      else
+        points.push(
+          ...cubicSamples(
+            from,
+            add(piece.solvedPosition, segment.control1),
+            add(piece.solvedPosition, segment.control2),
+            to,
+          ),
+        )
       from = to
     }
   }

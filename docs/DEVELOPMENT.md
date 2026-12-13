@@ -102,7 +102,7 @@ Import each date with the startup arguments above. For scheduled imports, set
 `WORLDJIGSAW_SCHEDULE_DIRECTORY` (an absolute path) and atomically rename complete `YYYY-MM-DD.json` files into its
 read-only mount. The writer checks today/tomorrow every minute and preserves existing days.
 Legacy fixture layouts (`tray`, `surround`, `balanced`, `expanded`, `compact`, `offset-ribbon`)
-remain in the [CLI](../packages/generator/src/cli.ts). The `mosaic` layout (four sides, object-shaped pieces, `world-jigsaw-grid-12`) is opt-in: it requires `--artwork-id original-landscape` with `--image fixture://original-landscape`, and [`mosaic-60.json`](../packages/generator/fixtures/mosaic-60.json) is its checked-in fixture. Changing an issued cut needs [maintenance](OPERATIONS.md#revise-an-issued-cut).
+remain in the [CLI](../packages/generator/src/cli.ts). The `mosaic` layout (four sides, object-shaped pieces, `world-jigsaw-grid-12`) is opt-in: without `--artwork-id` it yields 60 grid pieces on all four sides, while `--artwork-id original-landscape` with `--image fixture://original-landscape` adds the object-shaped pieces, and [`mosaic-60.json`](../packages/generator/fixtures/mosaic-60.json) is its checked-in fixture. Changing an issued cut needs [maintenance](OPERATIONS.md#revise-an-issued-cut).
 
 ## Checks
 
