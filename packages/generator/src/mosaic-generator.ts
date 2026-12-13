@@ -22,7 +22,6 @@ export interface MosaicInput {
 export interface MosaicGeometry {
   pieces: Piece[]
   objectPieceIds: readonly string[]
-  artworkApplied: boolean
 }
 
 type UV = [number, number]
@@ -961,6 +960,5 @@ export function generateMosaicGeometry(input: MosaicInput): MosaicGeometry {
     objectPieceIds: shaped
       ? [...shaped.objectIndexes].map((index) => at(shaped.pieces, index).pieceId)
       : [],
-    artworkApplied: shaped !== null,
   }
 }

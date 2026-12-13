@@ -285,7 +285,6 @@ test('mosaic artwork cuts verify object regions, shared curves, tiling, and four
     board.definition.pieces.map((piece) => piece.pieceId),
   )
   assert.ok(direct.objectPieceIds.length >= 4)
-  assert.equal(direct.artworkApplied, true)
   assert.deepEqual(validateBoard(board.definition, board.snapshot), { valid: true, errors: [] })
   assertMosaicGeometry(board.definition)
 
@@ -377,7 +376,7 @@ test('cover-cropped artwork coordinates shape the owned fixture and preserve saf
     height: 800000,
     artworkId: 'original-landscape',
   })
-  assert.equal(croppedGeometry.artworkApplied, true)
+  assert.notEqual(croppedGeometry.objectPieceIds.length, 0)
   const croppedObjectIds = new Set(croppedGeometry.objectPieceIds)
   const croppedObjects = cropped.definition.pieces.filter((piece) =>
     croppedObjectIds.has(piece.pieceId),
@@ -410,7 +409,6 @@ test('cover-cropped artwork coordinates shape the owned fixture and preserve saf
     height: 800000,
     artworkId: 'original-landscape',
   })
-  assert.equal(fallback.artworkApplied, false)
   assert.equal(fallback.objectPieceIds.length, 0)
   assert.equal(fallback.pieces.length, 60)
 })
