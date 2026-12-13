@@ -243,5 +243,12 @@ mod tests {
         .unwrap();
         assert!(wire.matches("Definition", &fixture["definition"]));
         assert!(wire.matches("Snapshot", &fixture["snapshot"]));
+
+        let mosaic: Value = serde_json::from_str(include_str!(
+            "../../../../../packages/generator/fixtures/mosaic-60.json"
+        ))
+        .unwrap();
+        assert!(wire.matches("Definition", &mosaic["definition"]));
+        assert!(wire.matches("Snapshot", &mosaic["snapshot"]));
     }
 }
