@@ -538,3 +538,114 @@ test('classic tabs are deterministic, bounded and versioned without rewriting ex
     )
   }
 })
+
+test('mosaic layout packs 60 loose pieces on all four sides inside the shared workspace', () => {
+  const board = generate({
+    ...options,
+    placedPieces: 0,
+    layout: 'mosaic',
+  })
+  assert.equal(board.definition.shape.generatorVersion, 'world-jigsaw-grid-12')
+  assert.equal(board.definition.pieces.length, 60)
+  assert.deepEqual(validateBoard(board.definition, board.snapshot), { valid: true, errors: [] })
+
+  const sides = new Set<string>()
+  for (const group of board.snapshot.groups) {
+    const piece = board.definition.pieces.find((value) => value.pieceId === group.pieceIds[0])!
+    const reference = globalPoint(piece.referencePoint, piece.solvedPosition)
+    const angle = (group.transform.rotation * Math.PI) / 180000
+    const center = {
+      x: Math.round(
+        Math.cos(angle) * reference.x -
+          Math.sin(angle) * reference.y +
+          group.transform.translation.x,
+      ),
+      y: Math.round(
+        Math.sin(angle) * reference.x +
+          Math.cos(angle) * reference.y +
+          group.transform.translation.y,
+      ),
+    }
+    assert.equal(isInsideSurface(center, board.definition.playSurface), false)
+    assert.equal(isInsideSurface(center, board.definition.workspace), true)
+    assert.ok([0, 90000, 180000, 270000].includes(group.transform.rotation))
+    sides.add(
+      center.y < 0
+        ? 'top'
+        : center.y > options.height
+          ? 'bottom'
+          : center.x < 0
+            ? 'left'
+            : center.x > options.width
+              ? 'right'
+              : 'on-board',
+    )
+  }
+  assert.deepEqual(sides, new Set(['top', 'bottom', 'left', 'right']))
+})
+
+test('odd mosaic counts keep the extra piece clear of the board and all four sides represented', () => {
+  const board = generate({
+    ...options,
+    seed: 'mosaic-odd-25',
+    columns: 5,
+    rows: 5,
+    width: 1000000,
+    height: 1000000,
+    placedPieces: 0,
+    layout: 'mosaic',
+  })
+  assert.equal(board.definition.pieces.length, 25)
+  assert.deepEqual(validateBoard(board.definition, board.snapshot), { valid: true, errors: [] })
+
+  const sides = new Set<string>()
+  for (const group of board.snapshot.groups) {
+    const piece = board.definition.pieces.find((value) => value.pieceId === group.pieceIds[0])!
+    const reference = globalPoint(piece.referencePoint, piece.solvedPosition)
+    const angle = (group.transform.rotation * Math.PI) / 180000
+    const center = {
+      x:
+        Math.cos(angle) * reference.x -
+        Math.sin(angle) * reference.y +
+        group.transform.translation.x,
+      y:
+        Math.sin(angle) * reference.x +
+        Math.cos(angle) * reference.y +
+        group.transform.translation.y,
+    }
+    assert.equal(isInsideSurface(center, board.definition.playSurface), false)
+    assert.equal(isInsideSurface(center, board.definition.workspace), true)
+    sides.add(
+      center.y < 0
+        ? 'top'
+        : center.y > board.definition.playSurface.max.y
+          ? 'bottom'
+          : center.x < 0
+            ? 'left'
+            : center.x > board.definition.playSurface.max.x
+              ? 'right'
+              : 'on-board',
+    )
+  }
+  assert.deepEqual(sides, new Set(['top', 'bottom', 'left', 'right']))
+})
+
+test('mosaic layout supports the 80-piece contract limit and preserves initial placements', () => {
+  const board = generate({
+    ...options,
+    seed: 'mosaic-80',
+    rows: 8,
+    height: 960000,
+    placedPieces: 3,
+    layout: 'mosaic',
+  })
+  assert.equal(board.definition.pieces.length, 80)
+  assert.deepEqual(validateBoard(board.definition, board.snapshot), { valid: true, errors: [] })
+  assert.ok(board.snapshot.groups.slice(0, 3).every((group) => group.finalPosition))
+  assert.ok(board.snapshot.groups.slice(3).every((group) => !group.finalPosition))
+  assert.ok(
+    board.snapshot.groups.every((group) =>
+      [0, 90000, 180000, 270000].includes(group.transform.rotation),
+    ),
+  )
+})
