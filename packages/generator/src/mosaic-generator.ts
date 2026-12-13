@@ -879,6 +879,19 @@ function cellAreasTileImage(cells: readonly Cell[], width: number, height: numbe
   return Math.abs(area - width * height) <= 1
 }
 
+function unmatchedEdgesOnBoardSide(cells: readonly Cell[], width: number, height: number): boolean {
+  return cells.every((cell, own) =>
+    cell.every((start, index) => {
+      const end = at(cell, (index + 1) % cell.length)
+      if (locateNeighbor(cells, own, start, end) >= 0) return true
+      return (
+        (start.x === end.x && (start.x === 0 || start.x === width)) ||
+        (start.y === end.y && (start.y === 0 || start.y === height))
+      )
+    }),
+  )
+}
+
 function buildWithArtwork(
   input: MosaicInput,
   configuration?: ArtworkShapeConfiguration,
@@ -924,7 +937,8 @@ function buildWithArtwork(
     !canonical.cells.every((cell, index) =>
       validCell(cell, at(sites, index), input.width, input.height),
     ) ||
-    !cellAreasTileImage(canonical.cells, input.width, input.height)
+    !cellAreasTileImage(canonical.cells, input.width, input.height) ||
+    !unmatchedEdgesOnBoardSide(canonical.cells, input.width, input.height)
   )
     return null
   const geometry = buildPieces(input, sites, canonical.cells, canonical.vertexIds, objectIndexes)
