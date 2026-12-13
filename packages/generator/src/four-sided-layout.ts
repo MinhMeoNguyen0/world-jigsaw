@@ -329,8 +329,10 @@ function planEven(
         groupChoices.reduce((sum, choice) => sum + choice.box.width, 0) + GAP * (group.length - 1)
       const from = cursor
       const to = cursor + rowHeight
+      const spanFrom = side === 0 ? -to : input.height + from
+      const spanTo = side === 0 ? -from : input.height + to
       const shared = columnFrames.some((frames) =>
-        frames.some((frame) => frame.from < to && frame.to > from),
+        frames.some((frame) => frame.from < spanTo && frame.to > spanFrom),
       )
       const reach = Math.max(
         0,
