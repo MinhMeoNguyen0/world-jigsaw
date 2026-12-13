@@ -278,8 +278,6 @@ test('mosaic artwork cuts verify object regions, shared curves, tiling, and four
 
   assert.equal(board.definition.shape.generatorVersion, 'world-jigsaw-grid-12')
   assert.equal(board.definition.pieces.length, 60)
-  assert.equal(direct.artworkApplied, true)
-  assert.equal(direct.objectPiecesLoose, true)
   assert.equal(direct.pieces.length, board.definition.pieces.length)
   assert.deepEqual(
     direct.pieces.map((piece) => piece.pieceId),
@@ -377,7 +375,6 @@ test('cover-cropped artwork coordinates shape the owned fixture and unsafe crops
     height: 800000,
     artworkId: 'original-landscape',
   })
-  assert.equal(croppedGeometry.artworkApplied, true)
   const croppedObjectIds = new Set(croppedGeometry.objectPieceIds)
   const croppedObjects = cropped.definition.pieces.filter((piece) =>
     croppedObjectIds.has(piece.pieceId),

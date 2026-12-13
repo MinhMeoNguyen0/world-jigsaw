@@ -421,9 +421,7 @@ export function generate(options: Options): GeneratedBoard {
           Math.round(target.y - (Math.sin(rad) * ref.x + Math.cos(rad) * ref.y)),
         )
       })()
-    const isPlaced =
-      (!mosaicGeometry?.objectPiecesLoose || !looseObjectPieces.has(piece.pieceId)) &&
-      initiallyPlaced < placed
+    const isPlaced = !looseObjectPieces.has(piece.pieceId) && initiallyPlaced < placed
     if (isPlaced) initiallyPlaced++
     return {
       groupId: uuid(`${puzzleId}:group:${i}`),
