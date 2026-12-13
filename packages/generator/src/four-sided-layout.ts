@@ -4,7 +4,7 @@ import { digest } from './identity.ts'
 const GAP = 15_000
 const EDGE = 26_000
 const MARGIN = 60_000
-const REVIEW_VIEW = { width: 1440, height: 783 }
+export const REVIEW_VIEW = { width: 1440, height: 783 }
 
 interface Box {
   min: Point

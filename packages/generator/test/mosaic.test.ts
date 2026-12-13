@@ -6,6 +6,7 @@ import test from 'node:test'
 import { validateBoard } from '@world-jigsaw/contracts'
 import type { ContourSegment, Definition, Piece, Point } from '../../contracts/v1/index.js'
 import { ARTWORK_SHAPES } from '../src/artwork-shapes.ts'
+import { REVIEW_VIEW } from '../src/four-sided-layout.ts'
 import { generate } from '../src/generator.ts'
 import { generateMosaicGeometry } from '../src/mosaic-generator.ts'
 
@@ -349,11 +350,11 @@ test('mosaic artwork cuts verify object regions, shared curves, tiling, and four
 
   const workspace = board.definition.workspace
   const scale = Math.min(
-    1440 / (workspace.max.x - workspace.min.x),
-    783 / (workspace.max.y - workspace.min.y),
+    REVIEW_VIEW.width / (workspace.max.x - workspace.min.x),
+    REVIEW_VIEW.height / (workspace.max.y - workspace.min.y),
   )
   const boardPixels = options.width * scale
-  assert.ok(boardPixels >= 618 && boardPixels <= 645, `board fit was ${boardPixels}px`)
+  assert.ok(boardPixels >= 620 && boardPixels <= 645, `board fit was ${boardPixels}px`)
 })
 
 test('cover-cropped artwork coordinates shape the owned fixture and unsafe crops fail instead of downgrading', () => {
