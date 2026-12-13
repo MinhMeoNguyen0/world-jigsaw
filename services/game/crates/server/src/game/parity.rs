@@ -101,7 +101,14 @@ async fn draft_move(game: &mut Game, subject: &str, group: &str, offset: i64) ->
         },
         rotation: base.rotation,
     };
-    draft_move_to(game, subject, group, target).await
+    draft_move_to(game, subject, group, target, None).await
+}
+
+/// A loose group that the previewed move joins, like the client's `suggestJoin` action.
+struct JoinTarget<'a> {
+    group: &'a str,
+    piece_ids: &'a [String],
+    revision: i64,
 }
 
 async fn draft_move_to(
@@ -109,6 +116,7 @@ async fn draft_move_to(
     subject: &str,
     group: &str,
     target: Transform,
+    join: Option<JoinTarget<'_>>,
 ) -> (String, i64) {
     let puzzle_id = puzzle(game).await;
     let started = game
@@ -130,62 +138,19 @@ async fn draft_move_to(
         .into_iter()
         .find(|a| a.action_id == action)
         .unwrap();
-    game.preview(
-        subject,
-        &json!({
-            "schemaVersion": 1,
-            "type": "preview.submit",
-            "puzzleId": puzzle_id,
-            "turnId": turn,
-            "generation": generation,
-            "sequence": 1,
-            "submissionId": uuid(),
-            "action": frame.to_json(),
-        }),
-        "parity-stream",
-    )
-    .await
-    .unwrap();
-    (turn, generation)
-}
-
-/// Previews one loose group toward an adjacent target, like the client's `suggestJoin` action.
-async fn draft_join_to(
-    game: &mut Game,
-    subject: &str,
-    moving_group: &str,
-    target_group: &str,
-    target_piece_ids: &[String],
-    target_revision: i64,
-    target: Transform,
-) -> (String, i64) {
-    let puzzle_id = puzzle(game).await;
-    let started = game
-        .begin(
-            subject,
-            &json!({"schemaVersion": 1, "puzzleId": puzzle_id, "requestId": uuid()}),
-        )
-        .await
-        .unwrap();
-    let turn = started["turnId"].as_str().unwrap().to_owned();
-    let generation = started["generation"].as_i64().unwrap();
-    let action_id = uuid();
-    let drafted = game.turns[&turn]
-        .draft
-        .move_group(moving_group, &action_id, &target)
-        .unwrap();
-    let mut frames = server_actions(&drafted).unwrap();
-    let mut action = frames.remove(0).to_json();
-    for piece_id in target_piece_ids {
-        action["affectedPieceIds"]
+    let mut action = frame.to_json();
+    if let Some(join) = join {
+        for piece_id in join.piece_ids {
+            action["affectedPieceIds"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(piece_id));
+        }
+        action["baseRevisions"]
             .as_array_mut()
             .unwrap()
-            .push(json!(piece_id));
+            .push(json!({"groupId": join.group, "revision": join.revision}));
     }
-    action["baseRevisions"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({"groupId": target_group, "revision": target_revision}));
     game.preview(
         subject,
         &json!({
@@ -256,7 +221,7 @@ async fn save_move(game: &mut Game, subject: &str, group: &str, offset: i64) -> 
 
 /// Drafts, previews and saves one move to an explicit transform.
 async fn save_move_to(game: &mut Game, subject: &str, group: &str, target: Transform) -> Value {
-    let (turn, generation) = draft_move_to(game, subject, group, target).await;
+    let (turn, generation) = draft_move_to(game, subject, group, target, None).await;
     let puzzle_id = puzzle(game).await;
     let state = &game.turns[&turn];
     let actions: Vec<Value> = server_actions(&state.draft)
@@ -462,14 +427,16 @@ async fn mosaic_object_piece_preview_move_snap_and_undo_work() {
     else {
         panic!("mosaic object piece has no loose neighbour");
     };
-    let (turn, generation) = draft_join_to(
+    let (turn, generation) = draft_move_to(
         &mut game,
         ALICE,
         &moving_group,
-        &target_group,
-        &target_piece_ids,
-        target_revision,
         transform,
+        Some(JoinTarget {
+            group: &target_group,
+            piece_ids: &target_piece_ids,
+            revision: target_revision,
+        }),
     )
     .await;
     let preview_groups = game.turns[&turn].draft.groups();

@@ -329,18 +329,20 @@ function validCell(cell: readonly Point[], site: Point, width: number, height: n
 
 function moveNearestVertex(
   vertices: Point[],
-  target: Point,
+  from: Point,
+  to: Point,
   maxDistance: number,
   width: number,
   height: number,
 ): Point | null {
-  if (target.x <= 0 || target.x >= width || target.y <= 0 || target.y >= height) return null
+  const inside = (point: Point) => point.x > 0 && point.x < width && point.y > 0 && point.y < height
+  if (!inside(from) || !inside(to)) return null
   let nearest: Point | null = null
   let distance = maxDistance
   for (const candidate of vertices) {
     if (candidate.x <= 0 || candidate.x >= width || candidate.y <= 0 || candidate.y >= height)
       continue
-    const next = Math.hypot(candidate.x - target.x, candidate.y - target.y)
+    const next = Math.hypot(candidate.x - from.x, candidate.y - from.y)
     if (next < distance) {
       nearest = candidate
       distance = next
@@ -349,12 +351,12 @@ function moveNearestVertex(
   if (!nearest) return null
   if (
     vertices.some(
-      (other) => other !== nearest && Math.hypot(other.x - target.x, other.y - target.y) < 1_000,
+      (other) => other !== nearest && Math.hypot(other.x - to.x, other.y - to.y) < 1_000,
     )
   )
     return null
-  nearest.x = Math.round(target.x)
-  nearest.y = Math.round(target.y)
+  nearest.x = Math.round(to.x)
+  nearest.y = Math.round(to.y)
   return nearest
 }
 
@@ -910,6 +912,7 @@ function buildWithArtwork(
       const moved = moveNearestVertex(
         canonical.vertices,
         target,
+        target,
         peak.maxSnapDistanceInCells *
           Math.min(input.width / input.columns, input.height / input.rows),
         input.width,
@@ -920,18 +923,17 @@ function buildWithArtwork(
     }
     const mindTrick = configuration.mindTrickPlacement.moveVertex
     const from = normalizedPoint(mindTrick.from, configuration, input.width, input.height)
-    const target = normalizedPoint(mindTrick.to, configuration, input.width, input.height)
+    const to = normalizedPoint(mindTrick.to, configuration, input.width, input.height)
     const moved = moveNearestVertex(
       canonical.vertices,
       from,
+      to,
       mindTrick.maxSnapDistanceInCells *
         Math.min(input.width / input.columns, input.height / input.rows),
       input.width,
       input.height,
     )
     if (!moved) return null
-    moved.x = Math.round(target.x)
-    moved.y = Math.round(target.y)
     objectIndexes.add(closestSite(sites, moved))
   }
 
