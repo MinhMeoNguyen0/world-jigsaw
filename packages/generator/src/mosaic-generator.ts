@@ -22,6 +22,7 @@ export interface MosaicInput {
 export interface MosaicGeometry {
   pieces: Piece[]
   objectPieceIds: readonly string[]
+  artworkApplied: boolean
 }
 
 type UV = [number, number]
@@ -938,10 +939,14 @@ function buildWithArtwork(
 
 export function generateMosaicGeometry(input: MosaicInput): MosaicGeometry {
   const configuration = input.artworkId ? ARTWORK_SHAPES[input.artworkId] : undefined
-  const built = buildWithArtwork(input, configuration)
-  if (!built) throw new Error('could not create a valid mosaic geometry')
+  const shaped = configuration ? buildWithArtwork(input, configuration) : null
+  const built = shaped ?? buildWithArtwork(input)
+  if (!built) throw new Error('could not create a valid mosaic grid')
   return {
     pieces: built.pieces,
-    objectPieceIds: [...built.objectIndexes].map((index) => at(built.pieces, index).pieceId),
+    objectPieceIds: shaped
+      ? [...shaped.objectIndexes].map((index) => at(shaped.pieces, index).pieceId)
+      : [],
+    artworkApplied: shaped !== null,
   }
 }

@@ -285,6 +285,7 @@ test('mosaic artwork cuts verify object regions, shared curves, tiling, and four
     board.definition.pieces.map((piece) => piece.pieceId),
   )
   assert.ok(direct.objectPieceIds.length >= 4)
+  assert.equal(direct.artworkApplied, true)
   assert.deepEqual(validateBoard(board.definition, board.snapshot), { valid: true, errors: [] })
   assertMosaicGeometry(board.definition)
 
@@ -357,7 +358,7 @@ test('mosaic artwork cuts verify object regions, shared curves, tiling, and four
   assert.ok(boardPixels >= 620 && boardPixels <= 645, `board fit was ${boardPixels}px`)
 })
 
-test('cover-cropped artwork coordinates shape the owned fixture and unsafe crops fail instead of downgrading', () => {
+test('cover-cropped artwork coordinates shape the owned fixture and preserve safe grid fallback', () => {
   const cropped = generate({
     ...options,
     width: 1160000,
@@ -376,6 +377,7 @@ test('cover-cropped artwork coordinates shape the owned fixture and unsafe crops
     height: 800000,
     artworkId: 'original-landscape',
   })
+  assert.equal(croppedGeometry.artworkApplied, true)
   const croppedObjectIds = new Set(croppedGeometry.objectPieceIds)
   const croppedObjects = cropped.definition.pieces.filter((piece) =>
     croppedObjectIds.has(piece.pieceId),
@@ -396,24 +398,39 @@ test('cover-cropped artwork coordinates shape the owned fixture and unsafe crops
     assert.ok(pointKeys.has(`${expected.x},${expected.y}`))
   }
 
-  assert.throws(
-    () => generate({ ...options, width: 1080000, placedPieces: 0 }),
-    /could not create a valid mosaic geometry/,
-  )
-  assert.throws(
-    () =>
-      generateMosaicGeometry({
-        seed: 'review-60',
-        identity: 'unsafe-object-test',
-        puzzleId: cropped.definition.puzzleId,
-        columns: 10,
-        rows: 6,
-        width: 1080000,
-        height: 800000,
-        artworkId: 'original-landscape',
-      }),
-    /could not create a valid mosaic geometry/,
-  )
+  const unsafe = generate({ ...options, width: 1080000, placedPieces: 0 })
+  assert.deepEqual(validateBoard(unsafe.definition, unsafe.snapshot), { valid: true, errors: [] })
+  const fallback = generateMosaicGeometry({
+    seed: 'review-60',
+    identity: 'unsafe-object-test',
+    puzzleId: unsafe.definition.puzzleId,
+    columns: 10,
+    rows: 6,
+    width: 1080000,
+    height: 800000,
+    artworkId: 'original-landscape',
+  })
+  assert.equal(fallback.artworkApplied, false)
+  assert.equal(fallback.objectPieceIds.length, 0)
+  assert.equal(fallback.pieces.length, 60)
+})
+
+test('mosaic placed count honors every loose piece and rejects more', () => {
+  const probe = generate({ ...options, placedPieces: 0 })
+  const geometry = generateMosaicGeometry({
+    seed: options.seed,
+    identity: 'mosaic-test',
+    puzzleId: probe.definition.puzzleId,
+    columns: options.columns,
+    rows: options.rows,
+    width: options.width,
+    height: options.height,
+    artworkId: options.artworkId,
+  })
+  const loose = probe.definition.pieces.length - geometry.objectPieceIds.length
+  const full = generate({ ...options, placedPieces: loose })
+  assert.equal(full.snapshot.groups.filter((group) => group.finalPosition).length, loose)
+  assert.throws(() => generate({ ...options, placedPieces: loose + 1 }), /placed count exceeds/)
 })
 
 test('artwork shape configuration cannot be paired with another image', () => {

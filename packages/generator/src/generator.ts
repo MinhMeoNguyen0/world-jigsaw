@@ -375,6 +375,8 @@ export function generate(options: Options): GeneratedBoard {
   }
   const definition: Definition = { ...base, checksum: checksum(base) }
   const looseObjectPieces = new Set(mosaicGeometry?.objectPieceIds ?? [])
+  if (placed > pieces.length - looseObjectPieces.size)
+    throw new Error('placed count exceeds pieces that can start in place')
   let initiallyPlaced = 0
   const groups: Group[] = pieces.map((piece, i) => {
     const packed = fourSidedLayout?.placements[i]
