@@ -47,8 +47,6 @@ try {
   const artworkId = values['artwork-id']
   if (artworkId !== undefined && !isArtworkId(artworkId))
     throw new Error('artwork-id must be a configured artwork')
-  if (artworkId !== undefined && layout !== 'mosaic')
-    throw new Error('artwork-id requires --layout mosaic')
   const board = generate({
     seed: values.seed,
     columns: number('columns'),
