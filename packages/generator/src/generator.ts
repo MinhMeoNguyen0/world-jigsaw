@@ -1,6 +1,10 @@
 import { classicSeam } from './classic-tab.ts'
+import { ARTWORK_SHAPES, isArtworkId, type ArtworkId } from './artwork-shapes.ts'
+import { packFourSides } from './four-sided-layout.ts'
+import { generateMosaicGeometry } from './mosaic-generator.ts'
 import { ribbonJunction, ribbonSeam } from './offset-ribbon.ts'
-import { createHash } from 'node:crypto'
+import { canonicalJson, checksum, digest, uuid } from './identity.ts'
+export { canonicalJson, checksum } from './identity.ts'
 import type {
   ContourSegment,
   Definition,
@@ -19,9 +23,18 @@ export interface Options {
   width: number
   height: number
   image: string
+  artworkId?: ArtworkId
   definitionVersion?: number
   placedPieces?: number
-  layout?: 'tray' | 'surround' | 'balanced' | 'expanded' | 'compact' | 'offset-ribbon' | 'classic'
+  layout?:
+    | 'tray'
+    | 'surround'
+    | 'balanced'
+    | 'expanded'
+    | 'compact'
+    | 'offset-ribbon'
+    | 'classic'
+    | 'mosaic'
 }
 export interface GeneratedBoard {
   definition: Definition
@@ -32,27 +45,6 @@ const SURROUND_VERSION = 'world-jigsaw-grid-6'
 const BALANCED_VERSION = 'world-jigsaw-grid-7'
 const EXPANDED_VERSION = 'world-jigsaw-grid-8'
 const COMPACT_VERSION = 'world-jigsaw-grid-9'
-const digest = (s: string) => createHash('sha256').update(s).digest('hex')
-function uuid(s: string): string {
-  const h = digest(s).slice(0, 32).split('')
-  h[12] = '5'
-  h[16] = ((parseInt(h[16], 16) & 3) | 8).toString(16)
-  const x = h.join('')
-  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`
-}
-// RFC 8785 key ordering and JSON serialization for this integer-only schema.
-export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value)
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
-  const object = value as Record<string, unknown>
-  return `{${Object.keys(object)
-    .sort()
-    .map((key) => `${JSON.stringify(key)}:${canonicalJson(object[key])}`)
-    .join(',')}}`
-}
-export function checksum(definition: Omit<Definition, 'checksum'>): string {
-  return `sha256:${digest(canonicalJson(definition))}`
-}
 const point = (x: number, y: number): Point => ({ x, y })
 const add = (a: Point, b: Point): Point => point(a.x + b.x, a.y + b.y)
 const sub = (a: Point, b: Point): Point => point(a.x - b.x, a.y - b.y)
@@ -126,7 +118,8 @@ export function generate(options: Options): GeneratedBoard {
   const layout = options.layout ?? 'classic'
   const ribbon = layout === 'offset-ribbon'
   const classic = layout === 'classic'
-  const compact = layout === 'compact' || ribbon || classic
+  const mosaic = layout === 'mosaic'
+  const compact = layout === 'compact' || ribbon || classic || mosaic
   const expanded = layout === 'expanded'
   const surroundLayout = layout !== 'tray'
   const generatorVersion = {
@@ -137,6 +130,7 @@ export function generate(options: Options): GeneratedBoard {
     compact: COMPACT_VERSION,
     'offset-ribbon': 'world-jigsaw-grid-10',
     classic: 'world-jigsaw-grid-11',
+    mosaic: 'world-jigsaw-grid-12',
   }[layout]
   const version = options.definitionVersion ?? (ribbon ? 2 : 1),
     placed = options.placedPieces ?? 0
@@ -172,6 +166,18 @@ export function generate(options: Options): GeneratedBoard {
     placed > columns * rows
   )
     throw new Error('invalid grid, dimensions, definition version or placed count')
+  if (
+    options.artworkId !== undefined &&
+    (typeof options.artworkId !== 'string' || !isArtworkId(options.artworkId) || !mosaic)
+  )
+    throw new Error('artworkId must name a configured artwork and use the mosaic layout')
+  if (
+    options.artworkId !== undefined &&
+    options.image !== ARTWORK_SHAPES[options.artworkId].imageUri
+  )
+    throw new Error(
+      `artworkId ${options.artworkId} requires image ${ARTWORK_SHAPES[options.artworkId].imageUri}`,
+    )
   const identity = canonicalJson({
     generatorVersion,
     seed,
@@ -181,9 +187,22 @@ export function generate(options: Options): GeneratedBoard {
     height,
     image,
     version,
+    ...(mosaic ? { artworkId: options.artworkId ?? null } : {}),
   })
   const puzzleId = uuid(`puzzle:${identity}`)
   const pieceId = (r: number, c: number) => uuid(`${puzzleId}:piece:${r}:${c}`)
+  let mosaicGeometry = mosaic
+    ? generateMosaicGeometry({
+        seed,
+        identity,
+        puzzleId,
+        columns,
+        rows,
+        width,
+        height,
+        artworkId: options.artworkId,
+      })
+    : null
   const xs = Array.from({ length: columns + 1 }, (_, c) => Math.round((width * c) / columns))
   const ys = Array.from({ length: rows + 1 }, (_, r) => Math.round((height * r) / rows))
   const cellSize = Math.min(width / columns, height / rows)
@@ -206,8 +225,8 @@ export function generate(options: Options): GeneratedBoard {
     point(xs[c] + Math.round((xs[c + 1] - xs[c]) / 2), ys[r] + Math.round((ys[r + 1] - ys[r]) / 2))
   const shared = new Map<string, ContourSegment[]>()
   let maxRadius = 0
-  const pieces: Piece[] = []
-  for (let r = 0; r < rows; r++)
+  let pieces: Piece[] = mosaicGeometry?.pieces ?? []
+  for (let r = 0; !mosaic && r < rows; r++)
     for (let c = 0; c < columns; c++) {
       const origin = point(xs[c], ys[r])
       const reference = center(r, c)
@@ -277,8 +296,8 @@ export function generate(options: Options): GeneratedBoard {
     ),
   )
   // Classic boards keep only a narrow working margin around the image.
-  const marginX = Math.round(width * (classic ? 0.04 : expanded ? 0.65 : 0.35)),
-    marginY = Math.round(height * (classic ? 0.04 : expanded ? 0.65 : 0.3666666667))
+  const marginX = Math.round(width * (classic || mosaic ? 0.04 : expanded ? 0.65 : 0.35)),
+    marginY = Math.round(height * (classic || mosaic ? 0.04 : expanded ? 0.65 : 0.3666666667))
   const halfX = Math.ceil((width / 2 + marginX) / step),
     halfY = Math.max(
       Math.ceil((height / 2 + marginY) / step),
@@ -299,7 +318,7 @@ export function generate(options: Options): GeneratedBoard {
     }
   }
   let ring = 1
-  while (surround.length < pieces.length) {
+  while (!mosaic && surround.length < pieces.length) {
     const x = halfX + ring,
       y = halfY + ring
     const top: Point[] = [],
@@ -333,24 +352,45 @@ export function generate(options: Options): GeneratedBoard {
     ring++
   }
   const workspacePadding = classic ? Math.ceil(maxRadius + cellSize * 0.12) : step
-  const workspace = surroundLayout
-    ? {
-        min: point(
-          Math.min(0, ...surround.map((p) => p.x)) - workspacePadding,
-          Math.min(0, ...surround.map((p) => p.y)) - workspacePadding,
-        ),
-        max: point(
-          Math.max(width, ...surround.map((p) => p.x)) + workspacePadding,
-          Math.max(height, ...surround.map((p) => p.y)) + workspacePadding,
-        ),
-      }
-    : {
-        min: point(-margin, -margin),
-        max: point(
-          trayX + (trayColumns + 1) * trayStep,
-          Math.max(height + margin, (trayRows + 1) * trayStep),
-        ),
-      }
+  let fourSidedLayout: ReturnType<typeof packFourSides> | null = null
+  if (mosaic) {
+    try {
+      fourSidedLayout = packFourSides({ pieces, seed, width, height })
+    } catch (error) {
+      if (!mosaicGeometry?.artworkApplied || !options.artworkId) throw error
+      mosaicGeometry = generateMosaicGeometry({
+        seed,
+        identity,
+        puzzleId,
+        columns,
+        rows,
+        width,
+        height,
+      })
+      pieces = mosaicGeometry.pieces
+      fourSidedLayout = packFourSides({ pieces, seed, width, height })
+    }
+  }
+  const workspace =
+    fourSidedLayout?.workspace ??
+    (surroundLayout
+      ? {
+          min: point(
+            Math.min(0, ...surround.map((p) => p.x)) - workspacePadding,
+            Math.min(0, ...surround.map((p) => p.y)) - workspacePadding,
+          ),
+          max: point(
+            Math.max(width, ...surround.map((p) => p.x)) + workspacePadding,
+            Math.max(height, ...surround.map((p) => p.y)) + workspacePadding,
+          ),
+        }
+      : {
+          min: point(-margin, -margin),
+          max: point(
+            trayX + (trayColumns + 1) * trayStep,
+            Math.max(height + margin, (trayRows + 1) * trayStep),
+          ),
+        })
   const base: Omit<Definition, 'checksum'> = {
     schemaVersion: 1,
     puzzleId,
@@ -365,33 +405,48 @@ export function generate(options: Options): GeneratedBoard {
     shape: {
       generatorVersion,
       seed,
-      tabDepthPermille: ribbon ? 235 : 100,
-      tabWidthPermille: ribbon ? 325 : 340,
-      edgeWavePermille: ribbon ? 80 : 60,
+      tabDepthPermille: mosaic ? 230 : ribbon ? 235 : 100,
+      tabWidthPermille: mosaic ? 230 : ribbon ? 325 : 340,
+      edgeWavePermille: mosaic ? 40 : ribbon ? 80 : 60,
     },
   }
   const definition: Definition = { ...base, checksum: checksum(base) }
+  const looseObjectPieces = new Set(mosaicGeometry?.objectPieceIds ?? [])
+  let initiallyPlaced = 0
   const groups: Group[] = pieces.map((piece, i) => {
-    const angle = (parseInt(digest(`${identity}:rotation:${i}`).slice(0, 8), 16) % 4) * 90000
+    const packed = fourSidedLayout?.placements[i]
+    const angle =
+      packed?.rotation ??
+      (parseInt(digest(`${identity}:rotation:${i}`).slice(0, 8), 16) % 4) * 90000
     const rad = (angle * Math.PI) / 180000
     const ref = add(piece.solvedPosition, piece.referencePoint)
-    const target = surroundLayout
-      ? surround[i]
-      : point(
-          trayX + ((i % trayColumns) + 1) * trayStep,
-          (Math.floor(i / trayColumns) + 1) * trayStep,
+    const translation =
+      packed?.translation ??
+      (() => {
+        const target = surroundLayout
+          ? surround[i]
+          : point(
+              trayX + ((i % trayColumns) + 1) * trayStep,
+              (Math.floor(i / trayColumns) + 1) * trayStep,
+            )
+        if (!target) throw new Error(`missing placement for piece ${i}`)
+        return point(
+          Math.round(target.x - (Math.cos(rad) * ref.x - Math.sin(rad) * ref.y)),
+          Math.round(target.y - (Math.sin(rad) * ref.x + Math.cos(rad) * ref.y)),
         )
-    const translation = point(
-      Math.round(target.x - (Math.cos(rad) * ref.x - Math.sin(rad) * ref.y)),
-      Math.round(target.y - (Math.sin(rad) * ref.x + Math.cos(rad) * ref.y)),
-    )
+      })()
+    const isPlaced =
+      (!mosaicGeometry?.objectPiecesLoose || !looseObjectPieces.has(piece.pieceId)) &&
+      initiallyPlaced < placed
+    if (isPlaced) initiallyPlaced++
     return {
       groupId: uuid(`${puzzleId}:group:${i}`),
       revision: 0,
       pieceIds: [piece.pieceId],
-      transform:
-        i < placed ? { translation: point(0, 0), rotation: 0 } : { translation, rotation: angle },
-      finalPosition: i < placed,
+      transform: isPlaced
+        ? { translation: point(0, 0), rotation: 0 }
+        : { translation, rotation: angle },
+      finalPosition: isPlaced,
     }
   })
   return {

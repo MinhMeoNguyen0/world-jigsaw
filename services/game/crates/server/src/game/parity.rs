@@ -28,6 +28,10 @@ fn uuid() -> String {
 
 /// A fresh, empty database with today's fixture board imported.
 async fn fresh() -> (Game, Store, WriterLock) {
+    fresh_with_fixture(FIXTURE).await
+}
+
+async fn fresh_with_fixture(fixture_path: &str) -> (Game, Store, WriterLock) {
     let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL is required");
     let options: PgConnectOptions = url.parse().expect("TEST_DATABASE_URL");
     assert!(
@@ -50,7 +54,7 @@ async fn fresh() -> (Game, Store, WriterLock) {
     let (store, lock) = Store::connect(options).await.unwrap();
     let clock = Clock::fixed(Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).unwrap());
     let mut game = Game::new(clock, store.clone());
-    let path = format!("{}/../../../../{FIXTURE}", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/../../../../{fixture_path}", env!("CARGO_MANIFEST_DIR"));
     let fixture: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
     game.import(day, &fixture["definition"], &fixture["snapshot"])
@@ -137,6 +141,62 @@ async fn draft_move_to(
             "sequence": 1,
             "submissionId": uuid(),
             "action": frame.to_json(),
+        }),
+        "parity-stream",
+    )
+    .await
+    .unwrap();
+    (turn, generation)
+}
+
+/// Previews one loose group toward an adjacent target, like the client's `suggestJoin` action.
+async fn draft_join_to(
+    game: &mut Game,
+    subject: &str,
+    moving_group: &str,
+    target_group: &str,
+    target_piece_ids: &[String],
+    target_revision: i64,
+    target: Transform,
+) -> (String, i64) {
+    let puzzle_id = puzzle(game).await;
+    let started = game
+        .begin(
+            subject,
+            &json!({"schemaVersion": 1, "puzzleId": puzzle_id, "requestId": uuid()}),
+        )
+        .await
+        .unwrap();
+    let turn = started["turnId"].as_str().unwrap().to_owned();
+    let generation = started["generation"].as_i64().unwrap();
+    let action_id = uuid();
+    let drafted = game.turns[&turn]
+        .draft
+        .move_group(moving_group, &action_id, &target)
+        .unwrap();
+    let mut frames = server_actions(&drafted).unwrap();
+    let mut action = frames.remove(0).to_json();
+    for piece_id in target_piece_ids {
+        action["affectedPieceIds"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(piece_id));
+    }
+    action["baseRevisions"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"groupId": target_group, "revision": target_revision}));
+    game.preview(
+        subject,
+        &json!({
+            "schemaVersion": 1,
+            "type": "preview.submit",
+            "puzzleId": puzzle_id,
+            "turnId": turn,
+            "generation": generation,
+            "sequence": 1,
+            "submissionId": uuid(),
+            "action": action,
         }),
         "parity-stream",
     )
@@ -336,6 +396,121 @@ async fn only_the_latest_move_can_be_undone() {
     assert_eq!(
         rejected["error"]["message"],
         "Only your latest saved move can be undone"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs TEST_DATABASE_URL"]
+async fn mosaic_object_piece_preview_move_snap_and_undo_work() {
+    let (mut game, _store, _lock) =
+        fresh_with_fixture("packages/generator/fixtures/mosaic-60.json").await;
+    let live = game.live().await.unwrap();
+    assert!(
+        live.board
+            .definition
+            .pieces
+            .iter()
+            .all(|piece| (4..=9).contains(&piece.edges.len()))
+    );
+
+    let mut selected = None;
+    'pieces: for moving_piece in live
+        .board
+        .definition
+        .pieces
+        .iter()
+        .filter(|piece| piece.edges.len() >= 8)
+    {
+        let Some(moving_group) = live.snapshot.groups.iter().find(|group| {
+            !group.final_position && group.piece_ids.contains(&moving_piece.piece_id)
+        }) else {
+            continue;
+        };
+        for edge in &moving_piece.edges {
+            let Some(neighbor_id) = edge.neighbor_piece_id.as_ref() else {
+                continue;
+            };
+            let Some(target_group) = live
+                .snapshot
+                .groups
+                .iter()
+                .find(|group| !group.final_position && group.piece_ids.contains(neighbor_id))
+            else {
+                continue;
+            };
+            selected = Some((
+                moving_piece.piece_id.clone(),
+                neighbor_id.clone(),
+                moving_group.group_id.clone(),
+                target_group.group_id.clone(),
+                target_group.piece_ids.clone(),
+                target_group.revision,
+                target_group.transform,
+            ));
+            break 'pieces;
+        }
+    }
+    let Some((
+        moving_piece,
+        target_piece,
+        moving_group,
+        target_group,
+        target_piece_ids,
+        target_revision,
+        transform,
+    )) = selected
+    else {
+        panic!("mosaic object piece has no loose neighbour");
+    };
+    let (turn, generation) = draft_join_to(
+        &mut game,
+        ALICE,
+        &moving_group,
+        &target_group,
+        &target_piece_ids,
+        target_revision,
+        transform,
+    )
+    .await;
+    let preview_groups = game.turns[&turn].draft.groups();
+    assert!(preview_groups.iter().any(|group| {
+        group.group.piece_ids.contains(&moving_piece)
+            && group.group.piece_ids.contains(&target_piece)
+    }));
+
+    let puzzle_id = puzzle(&mut game).await;
+    let state = &game.turns[&turn];
+    let actions: Vec<Value> = server_actions(&state.draft)
+        .unwrap()
+        .iter()
+        .map(|action| action.to_json())
+        .collect();
+    let payload = json!({
+        "schemaVersion": 1,
+        "puzzleId": puzzle_id,
+        "turnId": turn,
+        "commandId": uuid(),
+        "turnRevision": state.revision,
+        "generation": generation,
+        "actions": actions,
+        "draftRevision": state.draft_revision,
+    });
+    let saved = game.save(ALICE, &payload).await.unwrap();
+    assert_eq!(saved["outcome"], "confirmed", "{saved}");
+    let command = saved["commandId"].as_str().unwrap().to_owned();
+    assert_eq!(
+        game.live().await.unwrap().snapshot.groups.len(),
+        live.snapshot.groups.len() - 1
+    );
+
+    let undone = game
+        .undo_move(ALICE, &undo_payload(&puzzle_id, &command))
+        .await
+        .unwrap();
+    assert_eq!(undone["outcome"], "confirmed", "{undone}");
+    assert_eq!(
+        game.live().await.unwrap().snapshot.groups.len(),
+        live.snapshot.groups.len()
     );
 }
 

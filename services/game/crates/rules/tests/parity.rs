@@ -40,6 +40,7 @@ fn every_generator_fixture_validates() {
         "hoi-an-compact-60.json",
         "hoi-an-expanded-60.json",
         "hoi-an-surround-60.json",
+        "mosaic-60.json",
         "offset-fit-4.json",
         "review-60.json",
         "sample-80.json",
@@ -54,6 +55,75 @@ fn every_generator_fixture_validates() {
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         Draft::begin(board, &snapshot, 5).unwrap_or_else(|e| panic!("{name}: {e}"));
     }
+}
+
+#[test]
+fn object_piece_neighbor_preview_and_snap_support_four_to_nine_edges() {
+    let (board, snapshot) = fixture("mosaic-60.json");
+    board.validate(&snapshot).unwrap();
+    board.validate_contours().unwrap();
+    assert!(
+        board
+            .definition
+            .pieces
+            .iter()
+            .all(|piece| (4..=9).contains(&piece.edges.len()))
+    );
+
+    let draft = Draft::begin(board.clone(), &snapshot, 5).unwrap();
+    for object_piece in board
+        .definition
+        .pieces
+        .iter()
+        .filter(|piece| piece.edges.len() >= 8)
+    {
+        let Some(moving_group) = snapshot.groups.iter().find(|group| {
+            !group.final_position
+                && group
+                    .piece_ids
+                    .iter()
+                    .any(|id| id == &object_piece.piece_id)
+        }) else {
+            continue;
+        };
+        for edge in &object_piece.edges {
+            let Some(neighbor_id) = edge.neighbor_piece_id.as_ref() else {
+                continue;
+            };
+            let Some(target_group) = snapshot.groups.iter().find(|group| {
+                !group.final_position && group.piece_ids.iter().any(|id| id == neighbor_id)
+            }) else {
+                continue;
+            };
+            let moving = draft
+                .move_group(
+                    &moving_group.group_id,
+                    "44444444-4444-4444-8444-444444444444",
+                    &target_group.transform,
+                )
+                .unwrap();
+            if !moving
+                .can_attach(&moving_group.group_id, &target_group.group_id)
+                .unwrap()
+            {
+                continue;
+            }
+            let joined = moving
+                .attach(
+                    &moving_group.group_id,
+                    &target_group.group_id,
+                    "33333333-3333-4333-8333-333333333333",
+                )
+                .unwrap();
+            let previews = joined.preview();
+            assert_eq!(previews.len(), 1);
+            assert_eq!(previews[0].piece_ids.len(), 2);
+            let confirmed = joined.confirm(&snapshot, 5).unwrap();
+            assert_eq!(confirmed.snapshot.groups.len(), snapshot.groups.len() - 1);
+            return;
+        }
+    }
+    panic!("no loose 8+ edged object piece could snap to a loose neighbour");
 }
 
 #[test]
