@@ -94,6 +94,35 @@ describe('chat message occurrences', () => {
     expect(rows()[1]).not.toBe(first)
   })
 
+  it('labels messages with the display name and never with a raw player identifier', async () => {
+    const h = await harness()
+    h.stream.receive([
+      { ...message, displayName: 'Calm Otter', text: 'animal name' },
+      { ...message, displayName: 'Calm Otter 392bc041', text: 'legacy suffix' },
+      { ...message, displayName: 'Player 392bc041', text: 'legacy fallback' },
+      {
+        ...message,
+        messageId: '00000000-0000-4000-8000-00000000000a',
+        displayName: '00000000-0000-4000-8000-000000000002',
+        text: 'bare subject',
+      },
+    ])
+    await vi.waitFor(() => {
+      expect(count()).toBe('4')
+    })
+    expect(rows().map((row) => row.querySelector('strong')?.textContent)).toEqual([
+      'Calm Otter',
+      'Calm Otter',
+      'Player',
+      t('presence.unnamed'),
+    ])
+    const rendered = rows()
+      .map((row) => row.textContent)
+      .join(' ')
+    expect(rendered).not.toContain('392bc041')
+    expect(rendered).not.toContain('00000000-0000-4000-8000-000000000002')
+  })
+
   it('expires an old occurrence while retaining a newer one with the same ID', async () => {
     const h = await harness()
     h.stream.receive([

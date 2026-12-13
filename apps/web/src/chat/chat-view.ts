@@ -1,4 +1,5 @@
 import { LiveChat, type LiveChatState } from './live-chat.ts'
+import { presentDisplayName } from '../identity/display-name.ts'
 import { t } from '../i18n/translate.ts'
 
 /** Mount once: game motion and resynchronization never rebuild the chat panel. */
@@ -52,15 +53,16 @@ export function mountChat(root: Document = document) {
       if (displayed.has(message)) continue
       const row = document.createElement('div')
       row.className = 'chat-entry'
+      const name = presentDisplayName(message.displayName) || t('presence.unnamed')
       const avatar = document.createElement('span')
       avatar.className = 'chat-avatar'
-      avatar.textContent = message.displayName.slice(0, 1)
+      avatar.textContent = name.slice(0, 1)
       const copy = document.createElement('div')
       copy.className = 'chat-copy'
       const meta = document.createElement('div')
       meta.className = 'chat-meta'
       const author = document.createElement('strong')
-      author.textContent = message.displayName
+      author.textContent = name
       const time = document.createElement('time')
       time.dateTime = message.sentAt
       time.textContent = new Date(message.sentAt).toLocaleTimeString([], {

@@ -1,6 +1,7 @@
 import { validate, type PresenceSnapshot } from '@world-jigsaw/contracts'
 import { createBoardController } from './game/board-controller.ts'
 import { CanvasBoard } from './game/canvas-board.ts'
+import { displayInitials, presentDisplayName } from './identity/display-name.ts'
 import { imageSource } from './game/image-source.ts'
 import { mountChat } from './chat/chat-view.ts'
 import { t, type MessageKey } from './i18n/translate.ts'
@@ -213,7 +214,7 @@ function render() {
   counts.title = !complete && lastCounts ? t('game.lastKnownCounts') : ''
   setText('remaining', t('home.remaining', { count: shownRemaining ?? t('game.unknownCount') }))
   setText('save-status', view.saving || state.pendingSave ? t('game.saving') : t('game.autoSave'))
-  setText('self-name', state.displayName ?? '')
+  setText('self-name', presentDisplayName(state.displayName))
   dots.forEach((dot, index) => {
     const available = shownRemaining !== null && index >= 5 - shownRemaining
     dot.classList.toggle('available', available)
@@ -340,13 +341,10 @@ async function refreshPresence() {
         const avatar = document.createElement('span')
         avatar.className = 'person-avatar'
         avatar.dataset.tone = String(index)
-        avatar.title = player.displayName
-        avatar.setAttribute('aria-label', player.displayName)
-        avatar.textContent = player.displayName
-          .split(' ')
-          .slice(0, 2)
-          .map((word) => word[0])
-          .join('')
+        const name = presentDisplayName(player.displayName) || t('presence.unnamed')
+        avatar.title = name
+        avatar.setAttribute('aria-label', name)
+        avatar.textContent = displayInitials(name)
         return avatar
       })
       avatars.replaceChildren(...nodes)

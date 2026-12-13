@@ -152,7 +152,9 @@ No paid-service dependency or third-party analytics; first-party aggregates need
 Public defaults are safe adjective–animal pairs derived from the stable anonymous subject. A
 transactional unique registry assigns a numeric suffix only when the name is already taken and
 preserves it across sessions/tabs. Existing generic Player names are upgraded without changing
-cookies, subjects, saved moves or allowance. UI initials come from the words, never UUID fragments.
+cookies, subjects, saved moves or allowance. Player-facing text (labels, cursors, initials) shows only
+the readable name: raw UUIDs and `Player <id>` fallbacks are removed by
+[display-name.ts](../apps/web/src/identity/display-name.ts) before rendering.
 The local-only chat adapter derives the same base pair; production chat uses the session name.
 
 Planned work: fading chat popups, masked-word moderation, public length/rate/repeat limits,

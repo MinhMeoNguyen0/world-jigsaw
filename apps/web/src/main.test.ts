@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Action, CurrentGame, PresenceSnapshot } from '@world-jigsaw/contracts'
 import fixture from '../../../packages/contracts/v1/fixtures/board-and-batch.json'
 import type { LiveGameState } from './game/live-game'
+import { t } from './i18n/translate.ts'
 import template from '../index.html?raw'
 
 const mock = vi.hoisted(() => ({
@@ -953,6 +954,56 @@ describe('presence request lifecycle', () => {
     await vi.advanceTimersByTimeAsync(20000)
     expect(fetcher).toHaveBeenCalledOnce()
     expect(playerNames()).toEqual([])
+  })
+
+  it('labels connected players with readable names and never with raw player ids', async () => {
+    const snapshot = {
+      schemaVersion: 1,
+      puzzleId: puzzle,
+      players: [
+        { displayName: 'Calm Otter' },
+        { displayName: 'Calm Otter 2' },
+        { displayName: 'Calm Otter 392bc041' },
+        { displayName: 'Player 392bc041' },
+        { displayName: '00000000-0000-4000-8000-000000000002' },
+      ],
+    } satisfies PresenceSnapshot
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify(snapshot)))
+    await mouseBoard(fetcher)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(playerNames()).toEqual([
+      'Calm Otter',
+      'Calm Otter 2',
+      'Calm Otter',
+      'Player',
+      t('presence.unnamed'),
+    ])
+    const rendered = document.querySelector('#avatars')?.textContent ?? ''
+    expect(rendered).not.toContain('392bc041')
+    expect(rendered).not.toContain('00000000-0000-4000-8000-000000000002')
+    expect(document.querySelector('#online')?.textContent).toBe('5 connected')
+  })
+
+  it('shows only the readable part of the local display name', async () => {
+    await mouseBoard()
+    await act(() => {
+      mock.state = { ...mock.state, displayName: 'Player 392bc041' }
+      mock.listener?.(mock.state)
+    })
+    expect(document.querySelector('#self-name')?.textContent).toBe('Player')
+    await act(() => {
+      mock.state = { ...mock.state, displayName: 'Calm Otter 392bc041' }
+      mock.listener?.(mock.state)
+    })
+    expect(document.querySelector('#self-name')?.textContent).toBe('Calm Otter')
+    await act(() => {
+      mock.state = {
+        ...mock.state,
+        displayName: '00000000-0000-4000-8000-000000000002',
+      }
+      mock.listener?.(mock.state)
+    })
+    expect(document.querySelector('#self-name')?.textContent).toBe('')
   })
 })
 

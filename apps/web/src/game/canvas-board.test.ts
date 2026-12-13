@@ -8,6 +8,7 @@ import {
   type CanvasScene,
 } from './canvas-board.ts'
 import { imageSource } from './image-source.ts'
+import { t } from '../i18n/translate.ts'
 
 const pose = (x: number, y = 0, rotation = 0): Transform => ({ translation: { x, y }, rotation })
 const piece = (id: string, x: number): Piece => ({
@@ -339,6 +340,34 @@ describe('CanvasBoard', () => {
     h.board.setScene(state)
     h.frame(240)
     expect(h.context.clearRect).toHaveBeenCalledTimes(2)
+  })
+
+  it('draws cursor labels from readable name words only', () => {
+    const h = harness(),
+      state = scene()
+    const cursor = {
+      cursorId: 'peer',
+      puzzleId: 'puzzle',
+      displayName: 'Calm Otter 392bc041',
+      position: { x: 10, y: 20 },
+      schemaVersion: 1 as const,
+      type: 'cursor.presence' as const,
+    }
+    h.board.setScene({ ...state, cursors: { peer: cursor } })
+    h.frame(100)
+    expect(h.context.fillText).toHaveBeenCalledWith('Calm Otter', 20, 24, 160)
+    const labels = h.context.fillText.mock.calls.map((call: unknown[]) => call[0])
+    expect(labels).not.toContain('Calm Otter 392bc041')
+    h.board.setScene({
+      ...state,
+      cursors: {
+        peer: { ...cursor, displayName: '00000000-0000-4000-8000-000000000002' },
+      },
+    })
+    h.frame(200)
+    const names = h.context.fillText.mock.calls.map((call: unknown[]) => call[0])
+    expect(names).not.toContain('00000000-0000-4000-8000-000000000002')
+    expect(names.at(-1)).toBe(t('presence.unnamed'))
   })
 
   it('reuses the stationary picture while a local ghost moves and releases it on destroy', () => {
