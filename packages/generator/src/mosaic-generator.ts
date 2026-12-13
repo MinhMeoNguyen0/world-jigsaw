@@ -904,21 +904,9 @@ function buildWithArtwork(
   const pinned = new Set<number>()
   const objectIndexes = new Set<number>()
   if (configuration && !discSites(sites, configuration, input, pinned, objectIndexes)) return null
-  if (
-    configuration &&
-    !pinned.size &&
-    !separateSites(
-      sites,
-      pinned,
-      Math.min(input.width / input.columns, input.height / input.rows) * 0.5,
-      input,
-    )
-  )
-    return null
 
   const canonical = canonicalCells(voronoiCells(sites, input.width, input.height))
   if (configuration) {
-    const scale = sourceHeightScale(configuration, input.width, input.height)
     for (const peak of configuration.midPeakPoints) {
       const target = normalizedPoint(peak.point, configuration, input.width, input.height)
       const moved = moveNearestVertex(
@@ -947,7 +935,6 @@ function buildWithArtwork(
     moved.x = Math.round(target.x)
     moved.y = Math.round(target.y)
     objectIndexes.add(closestSite(sites, moved))
-    if (!scale) return null
   }
 
   if (
@@ -969,21 +956,12 @@ function buildWithArtwork(
 
 export function generateMosaicGeometry(input: MosaicInput): MosaicGeometry {
   const configuration = input.artworkId ? ARTWORK_SHAPES[input.artworkId] : undefined
-  const shaped = buildWithArtwork(input, configuration)
-  if (shaped && configuration) {
-    return {
-      pieces: shaped.pieces,
-      objectPieceIds: [...shaped.objectIndexes].map((index) => at(shaped.pieces, index).pieceId),
-      objectPiecesLoose: true,
-      artworkApplied: true,
-    }
-  }
-  const grid = configuration ? buildWithArtwork(input) : shaped
-  if (!grid) throw new Error('could not create a valid mosaic grid')
+  const built = buildWithArtwork(input, configuration)
+  if (!built) throw new Error('could not create a valid mosaic geometry')
   return {
-    pieces: grid.pieces,
-    objectPieceIds: [],
-    objectPiecesLoose: false,
-    artworkApplied: false,
+    pieces: built.pieces,
+    objectPieceIds: [...built.objectIndexes].map((index) => at(built.pieces, index).pieceId),
+    objectPiecesLoose: configuration !== undefined,
+    artworkApplied: configuration !== undefined,
   }
 }

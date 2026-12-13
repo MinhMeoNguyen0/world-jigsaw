@@ -358,7 +358,7 @@ test('mosaic artwork cuts verify object regions, shared curves, tiling, and four
   assert.ok(boardPixels >= 618 && boardPixels <= 645, `board fit was ${boardPixels}px`)
 })
 
-test('cover-cropped artwork coordinates shape the owned fixture and preserve safe grid fallback', () => {
+test('cover-cropped artwork coordinates shape the owned fixture and unsafe crops fail instead of downgrading', () => {
   const cropped = generate({
     ...options,
     width: 1160000,
@@ -398,21 +398,24 @@ test('cover-cropped artwork coordinates shape the owned fixture and preserve saf
     assert.ok(pointKeys.has(`${expected.x},${expected.y}`))
   }
 
-  const unsafe = generate({ ...options, width: 1080000, placedPieces: 0 })
-  assert.deepEqual(validateBoard(unsafe.definition, unsafe.snapshot), { valid: true, errors: [] })
-  const fallback = generateMosaicGeometry({
-    seed: 'review-60',
-    identity: 'unsafe-object-test',
-    puzzleId: unsafe.definition.puzzleId,
-    columns: 10,
-    rows: 6,
-    width: 1080000,
-    height: 800000,
-    artworkId: 'original-landscape',
-  })
-  assert.equal(fallback.artworkApplied, false)
-  assert.equal(fallback.objectPieceIds.length, 0)
-  assert.equal(fallback.pieces.length, 60)
+  assert.throws(
+    () => generate({ ...options, width: 1080000, placedPieces: 0 }),
+    /could not create a valid mosaic geometry/,
+  )
+  assert.throws(
+    () =>
+      generateMosaicGeometry({
+        seed: 'review-60',
+        identity: 'unsafe-object-test',
+        puzzleId: cropped.definition.puzzleId,
+        columns: 10,
+        rows: 6,
+        width: 1080000,
+        height: 800000,
+        artworkId: 'original-landscape',
+      }),
+    /could not create a valid mosaic geometry/,
+  )
 })
 
 test('artwork shape configuration cannot be paired with another image', () => {
