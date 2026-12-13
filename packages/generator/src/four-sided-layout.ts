@@ -2,7 +2,7 @@ import type { Piece, Point, Rect } from '@world-jigsaw/contracts'
 import { digest } from './identity.ts'
 import { point } from './geometry.ts'
 
-const GAP = 15_000
+const GAP = 12_000
 const EDGE = 26_000
 const MARGIN = 60_000
 export const REVIEW_VIEW = { width: 1440, height: 783 }
@@ -284,7 +284,6 @@ function planEven(
   }
 
   const placements: (FourSidedPlacement | undefined)[] = Array.from({ length: input.pieces.length })
-  const columnFrames: { width: number; from: number; to: number }[][] = [[], []]
   for (const [side, indexesOnSide] of sidePieces.entries()) {
     const sideGroups = groups(indexesOnSide, columns, 'width', choices)
     if (!sideGroups) return null
@@ -309,11 +308,6 @@ function planEven(
         )
         y += choice.box.height + GAP
       }
-      required(columnFrames, side).push({
-        width: far,
-        from: input.height / 2 - columnHeight / 2 - GAP,
-        to: input.height / 2 + columnHeight / 2 + GAP,
-      })
       cursor = far + GAP
     }
   }
@@ -329,18 +323,6 @@ function planEven(
         groupChoices.reduce((sum, choice) => sum + choice.box.width, 0) + GAP * (group.length - 1)
       const from = cursor
       const to = cursor + rowHeight
-      const spanFrom = side === 0 ? -to : input.height + from
-      const spanTo = side === 0 ? -from : input.height + to
-      const shared = columnFrames.some((frames) =>
-        frames.some((frame) => frame.from < spanTo && frame.to > spanFrom),
-      )
-      const reach = Math.max(
-        0,
-        ...columnFrames.flatMap((frames) => frames.map((frame) => frame.width)),
-      )
-      const allowed = input.width + 2 * (shared ? EDGE - GAP : reach - GAP)
-      if (rowWidth > allowed) return null
-
       let x = input.width / 2 - rowWidth / 2
       for (const index of group) {
         const choice = required(choices, index)
