@@ -23,7 +23,7 @@ tokio = { version = "1.54.1", features = ["full"] }
 axum = { version = "0.8.9", features = ["ws"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "migrate", "macros"] }
 chrono = { version = "0.4.45", features = ["serde"] }
-jsonschema = "0.65.0"
+jsonschema = "0.66.1"
 rand = "0.10.5"
 base64 = "0.23.1"
 anyhow = "1.0.105"
